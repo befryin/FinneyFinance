@@ -23,7 +23,7 @@ export default function Dashboard() {
   const [selectedPortfolioId, setSelectedPortfolioId] = useState<string | null>(null);
 
   // FX state
-  const [cadUsdRate, setCadUsdRate] = useState<number | null>(null);
+  const [usdCadRate, setUsdCadRate] = useState<number | null>(null);
   const [fxAmount, setFxAmount] = useState('');
   const [fxDirection, setFxDirection] = useState<'CAD_TO_USD' | 'USD_TO_CAD'>('CAD_TO_USD');
 
@@ -47,11 +47,11 @@ export default function Dashboard() {
     }
   }, [portfolios, selectedPortfolioId]);
 
-  // Fetch CAD/USD rate once on mount
+  // Fetch USD/CAD rate once on mount
   useEffect(() => {
-    fetchQuotes(['CADUSD=X']).then(qs => {
-      const q = qs.find(x => x.symbol === 'CADUSD=X');
-      if (q) setCadUsdRate(q.price);
+    fetchQuotes(['USDCAD=X']).then(qs => {
+      const q = qs.find(x => x.symbol === 'USDCAD=X');
+      if (q) setUsdCadRate(q.price);
     }).catch(() => {});
   }, []);
 
@@ -71,19 +71,51 @@ export default function Dashboard() {
 
   const holdingDetails = filteredHoldings.map(h => {
     const sec = securityMap.get(h.securityId);
+    const acct = accountMap.get(h.accountId);
     const price = sec ? priceMap.get(sec.ticker) : null;
-    const marketValue = price ? h.shares * price.price : h.bookValue;
+    
+    let marketValue = h.bookValue;
+    let dayChange = 0;
+    const dayChangePct = price?.changePercent ?? 0;
+    
+    if (price && sec && acct) {
+      let rawMarketValue = h.shares * price.price;
+      let rawDayChange = h.shares * price.change;
+      const priceCcy = price.currency || sec.currency;
+      
+      // Convert to account currency first for gain calculation
+      if (priceCcy === 'USD' && acct.currency === 'CAD') {
+        rawMarketValue *= (usdCadRate || 1);
+        rawDayChange *= (usdCadRate || 1);
+      } else if (priceCcy === 'CAD' && acct.currency === 'USD') {
+        rawMarketValue /= (usdCadRate || 1);
+        rawDayChange /= (usdCadRate || 1);
+      }
+      marketValue = rawMarketValue;
+      dayChange = rawDayChange;
+    }
+    
     const gain = marketValue - h.bookValue;
     const gainPct = h.bookValue > 0 ? (gain / h.bookValue) * 100 : 0;
-    const dayChange = price ? h.shares * price.change : 0;
-    const dayChangePct = price?.changePercent ?? 0;
-    totalBookValue += h.bookValue;
-    totalMarketValue += marketValue;
-    todayChange += dayChange;
+    
+    // Add to totals, converting everything to CAD
+    let cadBook = h.bookValue;
+    let cadMarket = marketValue;
+    let cadDayChange = dayChange;
+    if (acct?.currency === 'USD') {
+      cadBook *= (usdCadRate || 1);
+      cadMarket *= (usdCadRate || 1);
+      cadDayChange *= (usdCadRate || 1);
+    }
+    
+    totalBookValue += cadBook;
+    totalMarketValue += cadMarket;
+    todayChange += cadDayChange;
+    
     return { ...h, sec, price, marketValue, gain, gainPct, dayChange, dayChangePct };
   });
 
-  const cashTotal = filteredAccounts.reduce((sum, a) => sum + a.cashBalance, 0);
+  const cashTotal = filteredAccounts.reduce((sum, a) => sum + (a.currency === 'USD' ? a.cashBalance * (usdCadRate || 1) : a.cashBalance), 0);
   const totalPortfolioValue = totalMarketValue + cashTotal;
   const { dollar: totalGain, percent: totalGainPct } = calculateDollarGainLoss(totalBookValue, totalMarketValue);
 
@@ -130,11 +162,17 @@ export default function Dashboard() {
       const sec = securityMap.get(h.securityId);
       if (!sec) { histValue += h.bookValue; continue; }
       const hp = histMap[sec.ticker];
+      const acct = accountMap.get(h.accountId);
       if (hp !== null && hp !== undefined) {
-        histValue += h.shares * hp;
+        let val = h.shares * hp;
+        // Convert to account currency
+        const priceCcy = sec.currency; // Approximate past currency
+        if (priceCcy === 'USD' && acct?.currency === 'CAD') val *= (usdCadRate || 1);
+        else if (priceCcy === 'CAD' && acct?.currency === 'USD') val /= (usdCadRate || 1);
+        histValue += acct?.currency === 'USD' ? val * (usdCadRate || 1) : val;
         hasPrices = true;
       } else {
-        histValue += h.bookValue;
+        histValue += acct?.currency === 'USD' ? h.bookValue * (usdCadRate || 1) : h.bookValue;
       }
     }
     if (!hasPrices) return null;
@@ -179,9 +217,9 @@ export default function Dashboard() {
       const allSecs = await db.securities.toArray();
       await refreshAllPrices(allHoldings, allSecs);
       // Also refresh FX rate
-      const qs = await fetchQuotes(['CADUSD=X']);
-      const q = qs.find(x => x.symbol === 'CADUSD=X');
-      if (q) setCadUsdRate(q.price);
+      const qs = await fetchQuotes(['USDCAD=X']);
+      const q = qs.find(x => x.symbol === 'USDCAD=X');
+      if (q) setUsdCadRate(q.price);
       // Reload historical
       const tickers = tickerList ? tickerList.split(',') : [];
       await loadHistoricalPrices(tickers);
@@ -205,8 +243,8 @@ export default function Dashboard() {
 
   // FX calculation
   const fxNum = parseFloat(fxAmount);
-  const fxConverted = cadUsdRate && isFinite(fxNum) && fxNum > 0
-    ? fxDirection === 'CAD_TO_USD' ? fxNum * cadUsdRate : fxNum / cadUsdRate
+  const fxConverted = usdCadRate && isFinite(fxNum) && fxNum > 0
+    ? fxDirection === 'USD_TO_CAD' ? fxNum * usdCadRate : fxNum / usdCadRate
     : null;
 
   return (
@@ -253,58 +291,62 @@ export default function Dashboard() {
       </div>
 
       {/* Summary Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
-        <Card>
-          <CardContent className="p-4">
-            <p className="text-xs text-muted-foreground uppercase tracking-wide font-medium">Market Value</p>
-            <p className="text-2xl font-bold mt-1 num">{formatCurrency(totalPortfolioValue)}</p>
-            <p className="text-xs text-muted-foreground mt-1">incl. {formatCurrency(cashTotal)} cash</p>
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-5">
+        <Card className="glass-card hover:scale-[1.02] hover:-translate-y-1 transition-all duration-300">
+          <CardContent className="p-5">
+            <p className="text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1">Market Value</p>
+            <p className="text-2xl font-extrabold tracking-tight num">{formatCurrency(totalPortfolioValue)}</p>
+            <p className="text-xs text-muted-foreground mt-2 font-medium">incl. {formatCurrency(cashTotal)} cash</p>
           </CardContent>
         </Card>
-        <Card>
-          <CardContent className="p-4">
-            <p className="text-xs text-muted-foreground uppercase tracking-wide font-medium">Book Value</p>
-            <p className="text-2xl font-bold mt-1 num">{formatCurrency(totalBookValue)}</p>
-            <p className="text-xs text-muted-foreground mt-1">Adjusted cost base</p>
+        <Card className="glass-card hover:scale-[1.02] hover:-translate-y-1 transition-all duration-300">
+          <CardContent className="p-5">
+            <p className="text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1">Book Value</p>
+            <p className="text-2xl font-extrabold tracking-tight num">{formatCurrency(totalBookValue)}</p>
+            <p className="text-xs text-muted-foreground mt-2 font-medium">Adjusted cost base</p>
           </CardContent>
         </Card>
-        <Card>
-          <CardContent className="p-4">
-            <p className="text-xs text-muted-foreground uppercase tracking-wide font-medium">Unrealized Gain</p>
-            <p className={cn('text-2xl font-bold mt-1 num', totalGain >= 0 ? 'text-emerald-600' : 'text-rose-600')}>
+        <Card className={cn("glass-card hover:scale-[1.02] hover:-translate-y-1 transition-all duration-300", totalGain >= 0 ? "bg-gradient-to-br from-emerald-500/5 to-emerald-600/5 border-emerald-500/20" : "bg-gradient-to-br from-rose-500/5 to-rose-600/5 border-rose-500/20")}>
+          <CardContent className="p-5">
+            <p className="text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1">Unrealized Gain</p>
+            <p className={cn('text-2xl font-extrabold tracking-tight num', totalGain >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400')}>
               {totalGain >= 0 ? '+' : ''}{formatCurrency(totalGain)}
             </p>
-            <p className={cn('text-xs mt-1 num', totalGain >= 0 ? 'text-emerald-500' : 'text-rose-500')}>
-              {formatPercent(totalGainPct)}
-            </p>
+            <div className="flex items-center gap-1 mt-2">
+              <div className={cn("px-1.5 py-0.5 rounded text-[10px] font-bold num", totalGain >= 0 ? "bg-emerald-500/20 text-emerald-700 dark:text-emerald-400" : "bg-rose-500/20 text-rose-700 dark:text-rose-400")}>
+                {formatPercent(totalGainPct)}
+              </div>
+            </div>
           </CardContent>
         </Card>
-        <Card>
-          <CardContent className="p-4">
-            <p className="text-xs text-muted-foreground uppercase tracking-wide font-medium">Today's Change</p>
-            <p className={cn('text-2xl font-bold mt-1 num', todayChange >= 0 ? 'text-emerald-600' : 'text-rose-600')}>
+        <Card className={cn("glass-card hover:scale-[1.02] hover:-translate-y-1 transition-all duration-300", todayChange >= 0 ? "bg-gradient-to-br from-emerald-500/5 to-emerald-600/5 border-emerald-500/20" : "bg-gradient-to-br from-rose-500/5 to-rose-600/5 border-rose-500/20")}>
+          <CardContent className="p-5">
+            <p className="text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1">Today's Change</p>
+            <p className={cn('text-2xl font-extrabold tracking-tight num', todayChange >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400')}>
               {todayChange >= 0 ? '+' : ''}{formatCurrency(todayChange)}
             </p>
-            <p className={cn('text-xs mt-1 num', todayChange >= 0 ? 'text-emerald-500' : 'text-rose-500')}>
-              {todayChange >= 0 ? '+' : ''}{formatPercent(todayChangePct)}
-            </p>
+            <div className="flex items-center gap-1 mt-2">
+              <div className={cn("px-1.5 py-0.5 rounded text-[10px] font-bold num", todayChange >= 0 ? "bg-emerald-500/20 text-emerald-700 dark:text-emerald-400" : "bg-rose-500/20 text-rose-700 dark:text-rose-400")}>
+                {todayChange >= 0 ? '+' : ''}{formatPercent(todayChangePct)}
+              </div>
+            </div>
           </CardContent>
         </Card>
-        <Card>
-          <CardContent className="p-4">
-            <p className="text-xs text-muted-foreground uppercase tracking-wide font-medium">MWR (annualized)</p>
-            <p className={cn('text-2xl font-bold mt-1 num', mwr === null ? '' : mwr >= 0 ? 'text-emerald-600' : 'text-rose-600')}>
+        <Card className="glass-card hover:scale-[1.02] hover:-translate-y-1 transition-all duration-300">
+          <CardContent className="p-5">
+            <p className="text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1">MWR (annualized)</p>
+            <p className={cn('text-2xl font-extrabold tracking-tight num', mwr === null ? '' : mwr >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400')}>
               {mwr !== null ? formatPercent(mwr * 100) : '—'}
             </p>
-            <p className="text-xs text-muted-foreground mt-1">Money-weighted return</p>
+            <p className="text-xs text-muted-foreground mt-2 font-medium">Money-weighted return</p>
           </CardContent>
         </Card>
       </div>
 
       {/* Period Change Cards */}
       <div>
-        <h2 className="text-sm font-semibold text-muted-foreground uppercase tracking-wide mb-3">Portfolio Performance</h2>
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <h2 className="text-xs font-bold text-muted-foreground uppercase tracking-widest mb-4">Portfolio Performance</h2>
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-5">
           {([
             { label: '1 Day', key: '1d' },
             { label: '3 Months', key: '3mo' },
@@ -318,30 +360,28 @@ export default function Dashboard() {
             const pct = hasData ? (c.pct as number) : 0;
             const isPositive = dollar >= 0;
             return (
-              <Card key={key}>
-                <CardContent className="p-4">
-                  <p className="text-xs text-muted-foreground uppercase tracking-wide font-medium">{label}</p>
+              <Card key={key} className={cn("glass-card hover:scale-[1.02] hover:-translate-y-1 transition-all duration-300", hasData && isPositive ? "bg-gradient-to-br from-emerald-500/5 to-emerald-600/5 border-emerald-500/20" : hasData && !isPositive ? "bg-gradient-to-br from-rose-500/5 to-rose-600/5 border-rose-500/20" : "")}>
+                <CardContent className="p-5">
+                  <p className="text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1">{label}</p>
                   {loading ? (
-                    <div className="mt-2 space-y-1.5">
-                      <div className="h-6 w-24 bg-muted animate-pulse rounded" />
-                      <div className="h-3.5 w-16 bg-muted animate-pulse rounded" />
+                    <div className="mt-2 space-y-2">
+                      <div className="h-7 w-24 bg-muted animate-pulse rounded" />
+                      <div className="h-4 w-16 bg-muted animate-pulse rounded" />
                     </div>
                   ) : hasData ? (
                     <>
-                      <p className={cn('text-xl font-bold mt-1 num', isPositive ? 'text-emerald-600' : 'text-rose-600')}>
+                      <p className={cn('text-2xl font-extrabold tracking-tight num', isPositive ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400')}>
                         {isPositive ? '+' : ''}{formatCurrency(dollar)}
                       </p>
-                      <div className="flex items-center gap-1 mt-0.5">
-                        {isPositive
-                          ? <TrendingUp className="h-3 w-3 text-emerald-500 flex-shrink-0" />
-                          : <TrendingDown className="h-3 w-3 text-rose-500 flex-shrink-0" />}
-                        <p className={cn('text-xs num', isPositive ? 'text-emerald-500' : 'text-rose-500')}>
+                      <div className="flex items-center gap-1 mt-2">
+                        <div className={cn("flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold num", isPositive ? "bg-emerald-500/20 text-emerald-700 dark:text-emerald-400" : "bg-rose-500/20 text-rose-700 dark:text-rose-400")}>
+                          {isPositive ? <TrendingUp className="h-3 w-3 flex-shrink-0" /> : <TrendingDown className="h-3 w-3 flex-shrink-0" />}
                           {isPositive ? '+' : ''}{formatPercent(pct)}
-                        </p>
+                        </div>
                       </div>
                     </>
                   ) : (
-                    <p className="text-xl font-bold mt-1 text-muted-foreground">—</p>
+                    <p className="text-2xl font-extrabold mt-1 text-muted-foreground/50 tracking-tight">—</p>
                   )}
                 </CardContent>
               </Card>
@@ -507,10 +547,10 @@ export default function Dashboard() {
             {/* Live rate */}
             <div className="flex items-center justify-between rounded-lg bg-muted/50 px-3 py-2">
               <span className="text-xs text-muted-foreground font-medium">Live Rate</span>
-              {cadUsdRate ? (
+              {usdCadRate ? (
                 <div className="text-right">
-                  <p className="text-sm font-semibold num">1 CAD = {cadUsdRate.toFixed(4)} USD</p>
-                  <p className="text-xs text-muted-foreground num">1 USD = {(1 / cadUsdRate).toFixed(4)} CAD</p>
+                  <p className="text-sm font-semibold num">1 USD = {usdCadRate.toFixed(4)} CAD</p>
+                  <p className="text-xs text-muted-foreground num">1 CAD = {(1 / usdCadRate).toFixed(4)} USD</p>
                 </div>
               ) : (
                 <div className="h-4 w-36 bg-muted animate-pulse rounded" />
@@ -570,7 +610,7 @@ export default function Dashboard() {
                 </p>
               </div>
             </div>
-            {!cadUsdRate && (
+            {!usdCadRate && (
               <p className="text-xs text-muted-foreground text-center">
                 Click Refresh Prices to load the live rate
               </p>

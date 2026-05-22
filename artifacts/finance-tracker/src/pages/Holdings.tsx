@@ -38,12 +38,26 @@ export default function Holdings() {
     return true;
   });
 
+  const usdCadRate = priceMap.get('USDCAD=X')?.price || 1;
+
   const enriched = baseHoldings.map(h => {
     const sec = securityMap.get(h.securityId);
     const acct = accountMap.get(h.accountId);
     const portfolio = acct ? portfolioMap.get(acct.portfolioId) : null;
     const price = sec ? priceMap.get(sec.ticker) : null;
-    const marketValue = price ? h.shares * price.price : h.bookValue;
+    
+    let marketValue = h.bookValue;
+    if (price && sec && acct) {
+      let rawMarketValue = h.shares * price.price;
+      const priceCcy = price.currency || sec.currency;
+      if (priceCcy === 'USD' && acct.currency === 'CAD') {
+        rawMarketValue *= usdCadRate;
+      } else if (priceCcy === 'CAD' && acct.currency === 'USD') {
+        rawMarketValue /= usdCadRate;
+      }
+      marketValue = rawMarketValue;
+    }
+    
     const gain = marketValue - h.bookValue;
     const gainPct = h.bookValue > 0 ? (gain / h.bookValue) * 100 : 0;
     return { ...h, sec, acct, portfolio, price, marketValue, gain, gainPct };
@@ -68,8 +82,8 @@ export default function Holdings() {
     rows = Array.from(map.values());
   }
 
-  const totalMarket = rows.reduce((s, r) => s + r.marketValue, 0);
-  const totalBook = rows.reduce((s, r) => s + r.bookValue, 0);
+  const totalMarket = rows.reduce((s, r) => s + (r.acct?.currency === 'USD' ? r.marketValue * usdCadRate : r.marketValue), 0);
+  const totalBook = rows.reduce((s, r) => s + (r.acct?.currency === 'USD' ? r.bookValue * usdCadRate : r.bookValue), 0);
   const totalGain = totalMarket - totalBook;
 
   async function handleRefresh() {
@@ -133,43 +147,43 @@ export default function Holdings() {
       </div>
 
       {/* Summary row */}
-      <div className="flex gap-6 px-1">
+      <div className="flex gap-6 px-4 py-4 mb-4 glass-card rounded-lg">
         <div>
-          <p className="text-xs text-muted-foreground">Market Value</p>
-          <p className="text-lg font-bold">{formatCurrency(totalMarket)}</p>
+          <p className="text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1">Market Value</p>
+          <p className="text-xl font-extrabold tracking-tight num">{formatCurrency(totalMarket)}</p>
         </div>
         <div>
-          <p className="text-xs text-muted-foreground">Book Value</p>
-          <p className="text-lg font-bold">{formatCurrency(totalBook)}</p>
+          <p className="text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1">Book Value</p>
+          <p className="text-xl font-extrabold tracking-tight num">{formatCurrency(totalBook)}</p>
         </div>
         <div>
-          <p className="text-xs text-muted-foreground">Unrealized Gain/Loss</p>
-          <p className={cn('text-lg font-bold', totalGain >= 0 ? 'text-emerald-600' : 'text-rose-600')}>
+          <p className="text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1">Unrealized Gain</p>
+          <p className={cn('text-xl font-extrabold tracking-tight num', totalGain >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400')}>
             {totalGain >= 0 ? '+' : ''}{formatCurrency(totalGain)}
           </p>
         </div>
       </div>
 
       {/* Table */}
-      <div className="rounded-lg border border-border overflow-hidden">
-        <div className="overflow-x-auto">
+      <div className="glass-card rounded-lg overflow-hidden">
+        <div className="overflow-x-auto max-h-[600px] custom-scrollbar">
           <table className="w-full text-sm">
-            <thead>
-              <tr className="bg-muted/50 border-b border-border">
-                {!consolidated && <th className="text-left px-3 py-2.5 text-xs font-medium text-muted-foreground">Account</th>}
-                <th className="text-left px-3 py-2.5 text-xs font-medium text-muted-foreground">Security</th>
-                <th className="text-left px-3 py-2.5 text-xs font-medium text-muted-foreground">Ticker</th>
-                <th className="text-right px-3 py-2.5 text-xs font-medium text-muted-foreground">Shares</th>
-                <th className="text-right px-3 py-2.5 text-xs font-medium text-muted-foreground">Avg Cost</th>
-                <th className="text-right px-3 py-2.5 text-xs font-medium text-muted-foreground">Book Value</th>
-                <th className="text-right px-3 py-2.5 text-xs font-medium text-muted-foreground">Mkt Price</th>
-                <th className="text-right px-3 py-2.5 text-xs font-medium text-muted-foreground">Mkt Value</th>
-                <th className="text-right px-3 py-2.5 text-xs font-medium text-muted-foreground">Gain/Loss $</th>
-                <th className="text-right px-3 py-2.5 text-xs font-medium text-muted-foreground">Gain/Loss %</th>
-                <th className="text-right px-3 py-2.5 text-xs font-medium text-muted-foreground">Day Chg</th>
+            <thead className="sticky top-0 bg-background/95 backdrop-blur-sm z-10 shadow-sm border-b border-border/50">
+              <tr>
+                {!consolidated && <th className="text-left px-4 py-3 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Account</th>}
+                <th className="text-left px-4 py-3 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Security</th>
+                <th className="text-left px-4 py-3 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Ticker</th>
+                <th className="text-right px-4 py-3 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Shares</th>
+                <th className="text-right px-4 py-3 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Avg Cost</th>
+                <th className="text-right px-4 py-3 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Book Value</th>
+                <th className="text-right px-4 py-3 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Mkt Price</th>
+                <th className="text-right px-4 py-3 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Mkt Value</th>
+                <th className="text-right px-4 py-3 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Gain/Loss $</th>
+                <th className="text-right px-4 py-3 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Gain/Loss %</th>
+                <th className="text-right px-4 py-3 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Day Chg</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody className="divide-y divide-border/50">
               {rows.length === 0 && (
                 <tr>
                   <td colSpan={11} className="text-center py-12 text-muted-foreground">No holdings found</td>

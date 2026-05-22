@@ -19,7 +19,7 @@ export default function OverviewDashboard() {
   const [customStart, setCustomStart] = useState('');
   const [customEnd, setCustomEnd] = useState('');
   
-  const [cadUsdRate, setCadUsdRate] = useState<number | null>(null);
+  const [usdCadRate, setUsdCadRate] = useState<number | null>(null);
 
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
 
@@ -35,9 +35,9 @@ export default function OverviewDashboard() {
   const investmentTransactions = useLiveQuery(() => db.transactions.toArray(), []);
 
   useEffect(() => {
-    fetchQuotes(['CADUSD=X']).then(qs => {
-      const q = qs.find(x => x.symbol === 'CADUSD=X');
-      if (q) setCadUsdRate(q.price);
+    fetchQuotes(['USDCAD=X']).then(qs => {
+      const q = qs.find(x => x.symbol === 'USDCAD=X');
+      if (q) setUsdCadRate(q.price);
     }).catch(() => {});
   }, []);
 
@@ -85,16 +85,31 @@ export default function OverviewDashboard() {
     const investmentAccounts = (accounts || []).filter(a => !!a.portfolioId);
     
     for (const acc of investmentAccounts) {
-      cashTotal += acc.cashBalance;
+      cashTotal += acc.currency === 'USD' ? acc.cashBalance * (usdCadRate || 1) : acc.cashBalance;
     }
 
     const accIds = new Set(investmentAccounts.map(a => a.id));
+    const accMap = new Map(investmentAccounts.map(a => [a.id, a]));
     const activeHoldings = (holdings || []).filter(h => accIds.has(h.accountId));
 
     for (const h of activeHoldings) {
       const sec = securityMap.get(h.securityId);
       const price = sec ? priceMap.get(sec.ticker) : null;
-      totalMarketValue += price ? h.shares * price.price : h.bookValue;
+      const acct = accMap.get(h.accountId);
+      
+      let marketValue = h.bookValue;
+      if (price && sec && acct) {
+        let rawMarketValue = h.shares * price.price;
+        const priceCcy = price.currency || sec.currency;
+        if (priceCcy === 'USD' && acct.currency === 'CAD') {
+          rawMarketValue *= (usdCadRate || 1);
+        } else if (priceCcy === 'CAD' && acct.currency === 'USD') {
+          rawMarketValue /= (usdCadRate || 1);
+        }
+        marketValue = rawMarketValue;
+      }
+      
+      totalMarketValue += acct?.currency === 'USD' ? marketValue * (usdCadRate || 1) : marketValue;
     }
 
     // Since we don't have historical portfolio value snapshots natively without calling historical prices,
@@ -103,7 +118,7 @@ export default function OverviewDashboard() {
       totalMarketValue: totalMarketValue + cashTotal,
       cashTotal
     };
-  }, [accounts, holdings, securities, prices]);
+  }, [accounts, holdings, securities, prices, usdCadRate]);
 
   // Banking / Expense Calculations
   const bankingData = useMemo(() => {
@@ -112,7 +127,7 @@ export default function OverviewDashboard() {
     for (const acc of bankingAccounts) {
       // Very basic net cash. (Line of Credit and CC should ideally be negative in cashBalance or tracked via ledger, 
       // but for simplicity we sum cashBalance).
-      totalCash += acc.cashBalance;
+      totalCash += acc.currency === 'USD' ? acc.cashBalance * (usdCadRate || 1) : acc.cashBalance;
     }
 
     const catMap = new Map((categories || []).map(c => [c.id, c]));
@@ -201,7 +216,7 @@ export default function OverviewDashboard() {
       expensesByCategory,
       catDetails
     };
-  }, [accounts, ledgerTx, ledgerSplits, categories, investmentTransactions, dateRange]);
+  }, [accounts, ledgerTx, ledgerSplits, categories, investmentTransactions, dateRange, usdCadRate]);
 
   const totalNetWorth = investmentData.totalMarketValue + bankingData.totalCash;
 
@@ -261,43 +276,48 @@ export default function OverviewDashboard() {
       </div>
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-        <Card className="bg-primary text-primary-foreground border-none">
-          <CardContent className="p-5">
-            <p className="text-xs text-primary-foreground/80 uppercase font-semibold flex items-center gap-1.5 mb-1">
-              <Briefcase className="h-4 w-4" /> Total Net Worth
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
+        <Card className="glass-card bg-gradient-to-br from-indigo-500 to-blue-700 text-white border-none shadow-lg shadow-blue-500/20 hover:scale-[1.02] hover:-translate-y-1 transition-all duration-300">
+          <CardContent className="p-6">
+            <p className="text-xs text-white/80 uppercase tracking-widest font-bold flex items-center gap-2 mb-2">
+              <div className="p-1.5 bg-white/20 rounded-md backdrop-blur-md"><Briefcase className="h-4 w-4 text-white" /></div> Total Net Worth
             </p>
-            <p className="text-3xl font-bold num">{formatCurrency(totalNetWorth)}</p>
-            <p className="text-xs text-primary-foreground/70 mt-1">Investments + Bank Balances</p>
+            <p className="text-4xl font-extrabold tracking-tight num drop-shadow-sm">{formatCurrency(totalNetWorth)}</p>
+            <p className="text-xs text-white/70 mt-2 font-medium">Investments + Bank Balances</p>
           </CardContent>
         </Card>
-        <Card className="bg-emerald-50 border-emerald-100 dark:bg-emerald-950/20 dark:border-emerald-900/50">
-          <CardContent className="p-5">
-            <p className="text-xs text-emerald-600 dark:text-emerald-400 uppercase font-semibold flex items-center gap-1.5 mb-1">
-              <TrendingUp className="h-4 w-4" /> Total Income
+        <Card className="glass-card hover:scale-[1.02] hover:-translate-y-1 transition-all duration-300 bg-gradient-to-br from-emerald-500/10 to-emerald-600/5 dark:from-emerald-500/20 dark:to-emerald-900/10 border-emerald-200/50 dark:border-emerald-800/50">
+          <CardContent className="p-6">
+            <p className="text-xs text-emerald-600 dark:text-emerald-400 uppercase tracking-widest font-bold flex items-center gap-2 mb-2">
+              <div className="p-1.5 bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 rounded-md"><TrendingUp className="h-4 w-4" /></div> Total Income
             </p>
-            <p className="text-3xl font-bold text-emerald-700 dark:text-emerald-300 num">{formatCurrency(bankingData.totalIncome)}</p>
-            <p className="text-xs text-emerald-600/70 dark:text-emerald-400/70 mt-1">For selected period</p>
+            <p className="text-4xl font-extrabold text-emerald-700 dark:text-emerald-400 num tracking-tight drop-shadow-sm">{formatCurrency(bankingData.totalIncome)}</p>
+            <p className="text-xs text-emerald-600/70 dark:text-emerald-400/70 mt-2 font-medium">For selected period</p>
           </CardContent>
         </Card>
-        <Card className="bg-rose-50 border-rose-100 dark:bg-rose-950/20 dark:border-rose-900/50">
-          <CardContent className="p-5">
-            <p className="text-xs text-rose-600 dark:text-rose-400 uppercase font-semibold flex items-center gap-1.5 mb-1">
-              <TrendingDown className="h-4 w-4" /> Total Expenses
+        <Card className="glass-card hover:scale-[1.02] hover:-translate-y-1 transition-all duration-300 bg-gradient-to-br from-rose-500/10 to-rose-600/5 dark:from-rose-500/20 dark:to-rose-900/10 border-rose-200/50 dark:border-rose-800/50">
+          <CardContent className="p-6">
+            <p className="text-xs text-rose-600 dark:text-rose-400 uppercase tracking-widest font-bold flex items-center gap-2 mb-2">
+              <div className="p-1.5 bg-rose-500/20 text-rose-600 dark:text-rose-400 rounded-md"><TrendingDown className="h-4 w-4" /></div> Total Expenses
             </p>
-            <p className="text-3xl font-bold text-rose-700 dark:text-rose-300 num">{formatCurrency(bankingData.totalExpenses)}</p>
-            <p className="text-xs text-rose-600/70 dark:text-rose-400/70 mt-1">For selected period</p>
+            <p className="text-4xl font-extrabold text-rose-700 dark:text-rose-400 num tracking-tight drop-shadow-sm">{formatCurrency(bankingData.totalExpenses)}</p>
+            <p className="text-xs text-rose-600/70 dark:text-rose-400/70 mt-2 font-medium">For selected period</p>
           </CardContent>
         </Card>
-        <Card className={cn(bankingData.netCashFlow >= 0 ? 'bg-blue-50 border-blue-100 dark:bg-blue-950/20 dark:border-blue-900/50' : 'bg-orange-50 border-orange-100 dark:bg-orange-950/20 dark:border-orange-900/50')}>
-          <CardContent className="p-5">
-            <p className={cn("text-xs uppercase font-semibold flex items-center gap-1.5 mb-1", bankingData.netCashFlow >= 0 ? "text-blue-600 dark:text-blue-400" : "text-orange-600 dark:text-orange-400")}>
-              <Activity className="h-4 w-4" /> Net Cash Flow
+        <Card className={cn(
+          "glass-card hover:scale-[1.02] hover:-translate-y-1 transition-all duration-300",
+          bankingData.netCashFlow >= 0 
+            ? 'bg-gradient-to-br from-sky-500/10 to-sky-600/5 dark:from-sky-500/20 dark:to-sky-900/10 border-sky-200/50 dark:border-sky-800/50' 
+            : 'bg-gradient-to-br from-amber-500/10 to-amber-600/5 dark:from-amber-500/20 dark:to-amber-900/10 border-amber-200/50 dark:border-amber-800/50'
+        )}>
+          <CardContent className="p-6">
+            <p className={cn("text-xs uppercase tracking-widest font-bold flex items-center gap-2 mb-2", bankingData.netCashFlow >= 0 ? "text-sky-600 dark:text-sky-400" : "text-amber-600 dark:text-amber-400")}>
+              <div className={cn("p-1.5 rounded-md", bankingData.netCashFlow >= 0 ? "bg-sky-500/20 text-sky-600 dark:text-sky-400" : "bg-amber-500/20 text-amber-600 dark:text-amber-400")}><Activity className="h-4 w-4" /></div> Net Cash Flow
             </p>
-            <p className={cn("text-3xl font-bold num", bankingData.netCashFlow >= 0 ? "text-blue-700 dark:text-blue-300" : "text-orange-700 dark:text-orange-300")}>
+            <p className={cn("text-4xl font-extrabold num tracking-tight drop-shadow-sm", bankingData.netCashFlow >= 0 ? "text-sky-700 dark:text-sky-400" : "text-amber-700 dark:text-amber-400")}>
               {formatCurrency(bankingData.netCashFlow)}
             </p>
-            <p className={cn("text-xs mt-1", bankingData.netCashFlow >= 0 ? "text-blue-600/70 dark:text-blue-400/70" : "text-orange-600/70 dark:text-orange-400/70")}>
+            <p className={cn("text-xs mt-2 font-medium", bankingData.netCashFlow >= 0 ? "text-sky-600/70 dark:text-sky-400/70" : "text-amber-600/70 dark:text-amber-400/70")}>
               Income minus Expenses
             </p>
           </CardContent>

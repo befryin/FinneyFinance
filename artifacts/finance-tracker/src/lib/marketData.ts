@@ -4,7 +4,21 @@ function apiUrl(path: string) {
   return `/api/${path}`;
 }
 
-export type Quote = { symbol: string; price: number; change: number; changePct: number };
+export type Quote = { symbol: string; price: number; change: number; changePct: number; currency?: string };
+
+export type SearchResult = { symbol: string; shortname: string; exchange: string; type: string };
+
+export async function searchSymbols(query: string): Promise<SearchResult[]> {
+  if (!query.trim()) return [];
+  try {
+    const res = await fetch(`/api/search?q=${encodeURIComponent(query)}`);
+    if (!res.ok) return [];
+    const data = await res.json();
+    return data.results || [];
+  } catch {
+    return [];
+  }
+}
 
 export async function fetchQuotes(tickers: string[]): Promise<Quote[]> {
   if (tickers.length === 0) return [];
@@ -32,7 +46,7 @@ async function fetchQuotesDirect(tickers: string[]): Promise<Quote[]> {
       if (!meta) return;
       const price = meta.regularMarketPrice ?? 0;
       const prev = meta.chartPreviousClose ?? price;
-      results.push({ symbol: ticker, price, change: price - prev, changePct: prev ? (price - prev) / prev : 0 });
+      results.push({ symbol: ticker, price, change: price - prev, changePct: prev ? (price - prev) / prev : 0, currency: meta.currency });
     } catch {
       // ignore
     }
@@ -49,7 +63,7 @@ export async function fetchPrice(ticker: string): Promise<PriceCache | null> {
     const cacheEntry: PriceCache = {
       ticker,
       price: q.price,
-      currency: ticker.endsWith('.TO') ? 'CAD' : 'USD',
+      currency: (q.currency as 'CAD' | 'USD') || (ticker.endsWith('.TO') ? 'CAD' : 'USD'),
       change: q.change,
       changePercent: q.changePct * 100,
       lastFetched: new Date().toISOString(),
@@ -74,6 +88,9 @@ export async function refreshAllPrices(holdings: Holding[], securities: Security
     }
   }
 
+  // Always fetch USD/CAD exchange rate for live conversions
+  tickersToFetch.add('USDCAD=X');
+
   const tickers = Array.from(tickersToFetch);
   if (tickers.length === 0) return;
 
@@ -87,7 +104,7 @@ export async function refreshAllPrices(holdings: Holding[], securities: Security
       const cacheEntry: PriceCache = {
         ticker,
         price: q.price,
-        currency: ticker.endsWith('.TO') ? 'CAD' : 'USD',
+        currency: (q.currency as 'CAD' | 'USD') || (ticker.endsWith('.TO') ? 'CAD' : 'USD'),
         change: q.change,
         changePercent: q.changePct * 100,
         lastFetched: new Date().toISOString(),

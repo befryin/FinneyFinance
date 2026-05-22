@@ -9,6 +9,7 @@ import { Badge } from '@/components/ui/badge';
 import { useToast } from '@/hooks/use-toast';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { cn } from '@/lib/utils';
+import { searchSymbols, type SearchResult } from '@/lib/marketData';
 
 const TX_TYPES = ['Buy', 'Sell', 'Dividend', 'Interest', 'Contribution', 'Withdrawal', 'Transfer In', 'Transfer Out', 'Distribution', 'Return of Capital', 'Capital Gain Distribution', 'Fee', 'Reinvested Dividend'] as const;
 
@@ -17,6 +18,7 @@ const APP_FIELDS = [
   { key: 'type', label: 'Transaction Type', required: true },
   { key: 'amount', label: 'Amount', required: true },
   { key: 'ticker', label: 'Ticker / Symbol', required: false },
+  { key: 'securityName', label: 'Security Name / Desc.', required: false },
   { key: 'shares', label: 'Shares / Units', required: false },
   { key: 'price', label: 'Price Per Share', required: false },
   { key: 'commission', label: 'Commission', required: false },
@@ -25,7 +27,7 @@ const APP_FIELDS = [
   { key: 'classification', label: 'Distribution Classification', required: false },
 ] as const;
 
-type Step = 'upload' | 'map' | 'map-actions' | 'preview' | 'done';
+type Step = 'upload' | 'map' | 'map-actions' | 'resolve-tickers' | 'preview' | 'done';
 
 type ParsedRow = {
   date: string | null; type: string; amount: number; ticker?: string;
@@ -46,6 +48,11 @@ export default function ImportPage() {
   const [selectedAccountId, setSelectedAccountId] = useState('');
   const [importing, setImporting] = useState(false);
 
+  // Resolution state
+  const [tickerResolutions, setTickerResolutions] = useState<Record<string, string>>({});
+  const [tickerSuggestions, setTickerSuggestions] = useState<Record<string, SearchResult[]>>({});
+  const [resolvingTickers, setResolvingTickers] = useState(false);
+
   const accounts = useLiveQuery(() => db.accounts.toArray(), []);
   const securities = useLiveQuery(() => db.securities.toArray(), []);
 
@@ -61,7 +68,8 @@ export default function ImportPage() {
           date: ['date', 'trade date', 'settlement date', 'transaction date'],
           type: ['type', 'transaction type', 'activity', 'action'],
           amount: ['amount', 'total', 'net amount', 'value'],
-          ticker: ['ticker', 'symbol', 'security', 'stock'],
+          ticker: ['ticker', 'symbol'],
+          securityName: ['security', 'name', 'description', 'fund'],
           shares: ['shares', 'units', 'quantity', 'qty'],
           price: ['price', 'unit price', 'price per share'],
           commission: ['commission', 'fee', 'fees', 'charges'],
@@ -104,8 +112,7 @@ export default function ImportPage() {
     });
     
     if (uniqueActions.size === 0) {
-      setStep('preview');
-      buildPreview();
+      prepareTickers();
       return;
     }
 
@@ -120,6 +127,47 @@ export default function ImportPage() {
     setStep('map-actions');
   }
 
+  async function prepareTickers() {
+    if (!mapping.securityName) {
+      buildPreview();
+      return;
+    }
+    const missing = new Set<string>();
+    rawRows.forEach(r => {
+      const typeRaw = (mapping.type ? r[mapping.type] : '').trim();
+      const typeStr = actionMapping[typeRaw] || typeRaw || 'Buy';
+      const isSecurityTx = ['Buy', 'Sell', 'Dividend', 'Reinvested Dividend', 'Return of Capital', 'Capital Gain Distribution'].includes(typeStr);
+      
+      const ticker = mapping.ticker ? r[mapping.ticker]?.trim() : '';
+      const secName = r[mapping.securityName]?.trim();
+      
+      if (isSecurityTx && !ticker && secName) {
+        missing.add(secName);
+      }
+    });
+
+    if (missing.size === 0) {
+      buildPreview();
+      return;
+    }
+
+    setStep('resolve-tickers');
+    setResolvingTickers(true);
+    const suggestions: Record<string, SearchResult[]> = {};
+    const resolutions: Record<string, string> = {};
+    
+    // Fetch sequentially to avoid rate limiting
+    for (const name of missing) {
+      const results = await searchSymbols(name);
+      suggestions[name] = results;
+      resolutions[name] = results.length > 0 ? results[0].symbol : '';
+    }
+    
+    setTickerSuggestions(suggestions);
+    setTickerResolutions(resolutions);
+    setResolvingTickers(false);
+  }
+
   function buildPreview() {
     const secByTicker = new Map((securities || []).map(s => [s.ticker.toUpperCase(), s]));
     const rows: ParsedRow[] = rawRows.map((r, i) => {
@@ -128,7 +176,12 @@ export default function ImportPage() {
       const rawType = (mapping.type ? r[mapping.type] : '').trim();
       const typeStr = actionMapping[rawType] || rawType || 'Buy';
       const amountRaw = parseFloat((mapping.amount ? r[mapping.amount] : '0').replace(/[$,]/g, '')) || 0;
-      const ticker = mapping.ticker ? r[mapping.ticker]?.trim().toUpperCase() : undefined;
+      let ticker = mapping.ticker ? r[mapping.ticker]?.trim().toUpperCase() : undefined;
+      const secName = mapping.securityName ? r[mapping.securityName]?.trim() : undefined;
+      
+      if (!ticker && secName && tickerResolutions[secName]) {
+        ticker = tickerResolutions[secName].toUpperCase();
+      }
       const isNewSecurity = ticker ? !secByTicker.has(ticker) : false;
       const shares = mapping.shares ? parseFloat(r[mapping.shares]) || undefined : undefined;
       const price = mapping.price ? parseFloat(r[mapping.price]?.replace(/[$,]/g, '')) || undefined : undefined;
@@ -164,9 +217,9 @@ export default function ImportPage() {
         id: crypto.randomUUID(),
         ticker: ticker,
         name: `${ticker} (Auto-added)`,
-        currency: 'CAD',
-        type: 'Stock',
-        assetClass: 'Equity',
+        currency: 'CAD' as const,
+        type: 'Stock' as const,
+        assetClass: 'Equity' as const,
         exchange: 'Unknown',
         createdAt: new Date().toISOString(),
       };
@@ -200,6 +253,7 @@ export default function ImportPage() {
     { key: 'upload', label: 'Upload' },
     { key: 'map', label: 'Map Columns' },
     { key: 'map-actions', label: 'Map Actions' },
+    { key: 'resolve-tickers', label: 'Resolve Tickers' },
     { key: 'preview', label: 'Preview' },
     { key: 'done', label: 'Complete' },
   ];
@@ -309,7 +363,83 @@ export default function ImportPage() {
           </div>
           <div className="flex gap-3 mt-6">
             <Button variant="outline" onClick={() => setStep('map')}>Back</Button>
-            <Button onClick={buildPreview}>Preview Import</Button>
+            <Button onClick={prepareTickers}>Next Step</Button>
+          </div>
+        </div>
+      )}
+
+      {/* Step 2.75: Resolve Missing Tickers */}
+      {step === 'resolve-tickers' && (
+        <div className="space-y-5">
+          <p className="text-sm text-muted-foreground">Some security transactions are missing ticker symbols. We've tried to match them based on the security name. Please review and update if necessary.</p>
+          
+          {resolvingTickers ? (
+            <div className="py-8 flex flex-col items-center justify-center space-y-3">
+              <div className="h-6 w-6 border-2 border-primary border-t-transparent rounded-full animate-spin" />
+              <p className="text-sm text-muted-foreground">Fetching ticker suggestions from Yahoo Finance...</p>
+            </div>
+          ) : (
+            <div className="space-y-4 max-h-[400px] overflow-y-auto pr-2">
+              {Object.keys(tickerResolutions).map(name => {
+                const suggestions = tickerSuggestions[name] || [];
+                return (
+                  <div key={name} className="p-4 rounded-lg border border-border bg-card space-y-3">
+                    <div className="flex justify-between items-start gap-4">
+                      <div>
+                        <p className="text-sm font-semibold">{name}</p>
+                        <p className="text-xs text-muted-foreground">Missing Ticker</p>
+                      </div>
+                    </div>
+                    
+                    <div className="space-y-2">
+                      {suggestions.length > 0 ? (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {suggestions.map(s => (
+                            <div 
+                              key={s.symbol}
+                              onClick={() => setTickerResolutions(m => ({ ...m, [name]: s.symbol }))}
+                              className={cn(
+                                "p-2 rounded-md border text-left cursor-pointer transition-colors",
+                                tickerResolutions[name] === s.symbol 
+                                  ? "border-primary bg-primary/5 ring-1 ring-primary" 
+                                  : "border-border hover:border-primary/50 hover:bg-muted/30"
+                              )}
+                            >
+                              <div className="flex justify-between items-center mb-1">
+                                <span className="font-bold text-sm">{s.symbol}</span>
+                                <Badge variant="secondary" className="text-[10px] py-0 px-1.5">{s.exchange}</Badge>
+                              </div>
+                              <p className="text-xs text-muted-foreground truncate">{s.shortname}</p>
+                              <p className="text-[10px] text-muted-foreground/70 uppercase mt-0.5">{s.type}</p>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="text-xs text-amber-600 bg-amber-50 p-2 rounded border border-amber-200">No suggestions found. Please enter manually.</p>
+                      )}
+                      
+                      <div className="pt-2">
+                        <Label className="text-xs mb-1.5 block">Custom Ticker / Override</Label>
+                        <div className="flex gap-2">
+                          <input 
+                            type="text" 
+                            className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                            placeholder="e.g. AAPL"
+                            value={tickerResolutions[name]}
+                            onChange={e => setTickerResolutions(m => ({ ...m, [name]: e.target.value.toUpperCase() }))}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="flex gap-3 mt-6">
+            <Button variant="outline" onClick={() => setStep('map-actions')} disabled={resolvingTickers}>Back</Button>
+            <Button onClick={buildPreview} disabled={resolvingTickers}>Preview Import</Button>
           </div>
         </div>
       )}

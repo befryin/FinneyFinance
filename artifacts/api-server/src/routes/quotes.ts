@@ -7,6 +7,7 @@ type YahooResult = {
   regularMarketPrice?: number;
   regularMarketChange?: number;
   regularMarketChangePercent?: number;
+  currency?: string;
 };
 
 type YahooResp = {
@@ -25,6 +26,7 @@ async function fetchYahoo(symbols: string[]) {
     price: q.regularMarketPrice ?? 0,
     change: q.regularMarketChange ?? 0,
     changePct: (q.regularMarketChangePercent ?? 0) / 100,
+    currency: q.currency,
   }));
 }
 
@@ -74,6 +76,34 @@ router.get("/quotes", async (req, res) => {
     } catch (e2) {
       res.status(502).json({ quotes: [], error: (e2 as Error).message });
     }
+  }
+});
+
+router.get("/search", async (req, res) => {
+  const q = (req.query["q"] as string | undefined) ?? "";
+  if (!q.trim()) {
+    res.json({ results: [] });
+    return;
+  }
+  try {
+    const url = `https://query2.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(q.trim())}`;
+    const r = await fetch(url, {
+      headers: { "user-agent": "Mozilla/5.0 (compatible; FolioBot/1.0)" },
+    });
+    if (!r.ok) throw new Error(`Yahoo ${r.status}`);
+    const data = await r.json();
+    const results = (data.quotes || [])
+      .filter((q: any) => q.quoteType === "EQUITY" || q.quoteType === "ETF" || q.quoteType === "MUTUALFUND")
+      .slice(0, 5)
+      .map((q: any) => ({
+        symbol: q.symbol,
+        shortname: q.shortname || q.longname,
+        exchange: q.exchDisp || q.exchange,
+        type: q.quoteType,
+      }));
+    res.json({ results });
+  } catch (e) {
+    res.status(502).json({ results: [], error: (e as Error).message });
   }
 });
 

@@ -4,6 +4,7 @@ import {
   PieChart, BarChart3, Wallet, Settings, ChevronRight, Calculator,
   Landmark, ReceiptText, Tags
 } from 'lucide-react';
+import { useState } from 'react';
 import { cn } from '@/lib/utils';
 
 const OVERVIEW_NAV_ITEMS = [
@@ -38,25 +39,38 @@ const TOOLS_NAV_ITEMS = [
 
 export default function Layout({ children }: { children: React.ReactNode }) {
   const [location] = useLocation();
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
+
+  const toggleSection = (section: string) => {
+    setCollapsedSections(prev => ({ ...prev, [section]: !prev[section] }));
+  };
 
   return (
     <div className="flex h-screen overflow-hidden bg-background">
-      <aside className="w-64 flex-shrink-0 flex flex-col bg-sidebar border-r border-sidebar-border shadow-[4px_0_24px_-12px_rgba(0,0,0,0.1)] z-10">
-        <div className="px-6 py-5 border-b border-sidebar-border/50">
+      <aside className={cn("flex-shrink-0 flex flex-col bg-sidebar border-r border-sidebar-border shadow-[4px_0_24px_-12px_rgba(0,0,0,0.1)] z-10 transition-all duration-300", isSidebarCollapsed ? "w-20" : "w-64")}>
+        <div className="px-6 py-5 border-b border-sidebar-border/50 h-[72px] flex items-center">
           <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center shadow-lg shadow-blue-500/20">
+            <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center shadow-lg shadow-blue-500/20 shrink-0">
               <span className="text-white text-sm font-bold">W</span>
             </div>
-            <div>
-              <span className="text-sidebar-foreground font-bold text-lg tracking-tight leading-none block">WealthHub</span>
-              <span className="text-sidebar-foreground/50 text-[10px] uppercase tracking-wider font-semibold">Pro Edition</span>
-            </div>
+            {!isSidebarCollapsed && (
+              <div className="whitespace-nowrap overflow-hidden transition-all duration-300">
+                <span className="text-sidebar-foreground font-bold text-lg tracking-tight leading-none block">WealthHub</span>
+                <span className="text-sidebar-foreground/50 text-[10px] uppercase tracking-wider font-semibold">Pro Edition</span>
+              </div>
+            )}
           </div>
         </div>
-        <nav className="flex-1 px-4 py-6 space-y-8 overflow-y-auto custom-scrollbar">
+        <nav className="flex-1 px-3 py-6 space-y-8 overflow-y-auto custom-scrollbar overflow-x-hidden">
           <div>
-            <div className="px-2 mb-3 text-[11px] font-bold text-sidebar-foreground/40 uppercase tracking-widest">Overview</div>
-            <div className="space-y-1">
+            {!isSidebarCollapsed && (
+              <button onClick={() => toggleSection('overview')} className="w-full flex items-center justify-between px-3 mb-3 group">
+                <span className="text-[11px] font-bold text-sidebar-foreground/40 uppercase tracking-widest whitespace-nowrap overflow-hidden group-hover:text-sidebar-foreground/70 transition-colors">Overview</span>
+                <ChevronRight className={cn("h-3.5 w-3.5 text-sidebar-foreground/40 group-hover:text-sidebar-foreground/70 transition-transform", !collapsedSections['overview'] ? "rotate-90" : "")} />
+              </button>
+            )}
+            <div className={cn("space-y-1 transition-all overflow-hidden", collapsedSections['overview'] && !isSidebarCollapsed ? "h-0 opacity-0" : "h-auto opacity-100")}>
               {OVERVIEW_NAV_ITEMS.map(({ path, label, icon: Icon }) => {
                 const active = location === '/';
                 return (
@@ -72,8 +86,8 @@ export default function Layout({ children }: { children: React.ReactNode }) {
                     )}
                   >
                     {active && <div className="absolute left-0 top-0 bottom-0 w-1 bg-blue-500 rounded-r-md" />}
-                    <Icon className={cn("h-4 w-4 flex-shrink-0 transition-colors", active ? "text-blue-500" : "group-hover:text-blue-400")} />
-                    <span className="flex-1 relative z-10">{label}</span>
+                    <Icon className={cn("h-4 w-4 shrink-0 transition-colors", active ? "text-blue-500" : "group-hover:text-blue-400")} />
+                    {!isSidebarCollapsed && <span className="flex-1 relative z-10 whitespace-nowrap overflow-hidden">{label}</span>}
                   </Link>
                 );
               })}
@@ -81,8 +95,13 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           </div>
           
           <div>
-            <div className="px-2 mb-3 text-[11px] font-bold text-sidebar-foreground/40 uppercase tracking-widest">Investments</div>
-            <div className="space-y-1">
+            {!isSidebarCollapsed && (
+              <button onClick={() => toggleSection('investments')} className="w-full flex items-center justify-between px-3 mb-3 group">
+                <span className="text-[11px] font-bold text-sidebar-foreground/40 uppercase tracking-widest whitespace-nowrap overflow-hidden group-hover:text-sidebar-foreground/70 transition-colors">Investments</span>
+                <ChevronRight className={cn("h-3.5 w-3.5 text-sidebar-foreground/40 group-hover:text-sidebar-foreground/70 transition-transform", !collapsedSections['investments'] ? "rotate-90" : "")} />
+              </button>
+            )}
+            <div className={cn("space-y-1 transition-all overflow-hidden", collapsedSections['investments'] && !isSidebarCollapsed ? "h-0 opacity-0" : "h-auto opacity-100")}>
               {INVESTMENT_NAV_ITEMS.map(({ path, label, icon: Icon }) => {
                 const active = location.startsWith(path);
                 return (
@@ -98,8 +117,8 @@ export default function Layout({ children }: { children: React.ReactNode }) {
                     )}
                   >
                     {active && <div className="absolute left-0 top-0 bottom-0 w-1 bg-emerald-500 rounded-r-md" />}
-                    <Icon className={cn("h-4 w-4 flex-shrink-0 transition-colors", active ? "text-emerald-500" : "group-hover:text-emerald-400")} />
-                    <span className="flex-1 relative z-10">{label}</span>
+                    <Icon className={cn("h-4 w-4 shrink-0 transition-colors", active ? "text-emerald-500" : "group-hover:text-emerald-400")} />
+                    {!isSidebarCollapsed && <span className="flex-1 relative z-10 whitespace-nowrap overflow-hidden">{label}</span>}
                   </Link>
                 );
               })}
@@ -107,8 +126,13 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           </div>
           
           <div>
-            <div className="px-2 mb-3 text-[11px] font-bold text-sidebar-foreground/40 uppercase tracking-widest">Everyday Finances</div>
-            <div className="space-y-1">
+            {!isSidebarCollapsed && (
+              <button onClick={() => toggleSection('finances')} className="w-full flex items-center justify-between px-3 mb-3 group">
+                <span className="text-[11px] font-bold text-sidebar-foreground/40 uppercase tracking-widest whitespace-nowrap overflow-hidden group-hover:text-sidebar-foreground/70 transition-colors">Everyday Finances</span>
+                <ChevronRight className={cn("h-3.5 w-3.5 text-sidebar-foreground/40 group-hover:text-sidebar-foreground/70 transition-transform", !collapsedSections['finances'] ? "rotate-90" : "")} />
+              </button>
+            )}
+            <div className={cn("space-y-1 transition-all overflow-hidden", collapsedSections['finances'] && !isSidebarCollapsed ? "h-0 opacity-0" : "h-auto opacity-100")}>
               {FINANCE_NAV_ITEMS.map(({ path, label, icon: Icon }) => {
                 const active = location.startsWith(path);
                 return (
@@ -124,8 +148,8 @@ export default function Layout({ children }: { children: React.ReactNode }) {
                     )}
                   >
                     {active && <div className="absolute left-0 top-0 bottom-0 w-1 bg-purple-500 rounded-r-md" />}
-                    <Icon className={cn("h-4 w-4 flex-shrink-0 transition-colors", active ? "text-purple-500" : "group-hover:text-purple-400")} />
-                    <span className="flex-1 relative z-10">{label}</span>
+                    <Icon className={cn("h-4 w-4 shrink-0 transition-colors", active ? "text-purple-500" : "group-hover:text-purple-400")} />
+                    {!isSidebarCollapsed && <span className="flex-1 relative z-10 whitespace-nowrap overflow-hidden">{label}</span>}
                   </Link>
                 );
               })}
@@ -133,8 +157,13 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           </div>
 
           <div>
-            <div className="px-2 mb-3 text-[11px] font-bold text-sidebar-foreground/40 uppercase tracking-widest">Tools</div>
-            <div className="space-y-1">
+            {!isSidebarCollapsed && (
+              <button onClick={() => toggleSection('tools')} className="w-full flex items-center justify-between px-3 mb-3 group">
+                <span className="text-[11px] font-bold text-sidebar-foreground/40 uppercase tracking-widest whitespace-nowrap overflow-hidden group-hover:text-sidebar-foreground/70 transition-colors">Tools</span>
+                <ChevronRight className={cn("h-3.5 w-3.5 text-sidebar-foreground/40 group-hover:text-sidebar-foreground/70 transition-transform", !collapsedSections['tools'] ? "rotate-90" : "")} />
+              </button>
+            )}
+            <div className={cn("space-y-1 transition-all overflow-hidden", collapsedSections['tools'] && !isSidebarCollapsed ? "h-0 opacity-0" : "h-auto opacity-100")}>
               {TOOLS_NAV_ITEMS.map(({ path, label, icon: Icon }) => {
                 const active = location.startsWith(path);
                 return (
@@ -150,19 +179,27 @@ export default function Layout({ children }: { children: React.ReactNode }) {
                     )}
                   >
                     {active && <div className="absolute left-0 top-0 bottom-0 w-1 bg-amber-500 rounded-r-md" />}
-                    <Icon className={cn("h-4 w-4 flex-shrink-0 transition-colors", active ? "text-amber-500" : "group-hover:text-amber-400")} />
-                    <span className="flex-1 relative z-10">{label}</span>
+                    <Icon className={cn("h-4 w-4 shrink-0 transition-colors", active ? "text-amber-500" : "group-hover:text-amber-400")} />
+                    {!isSidebarCollapsed && <span className="flex-1 relative z-10 whitespace-nowrap overflow-hidden">{label}</span>}
                   </Link>
                 );
               })}
             </div>
           </div>
         </nav>
-        <div className="px-6 py-4 border-t border-sidebar-border/50 bg-sidebar-accent/10">
-          <div className="flex items-center gap-2">
-            <div className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shadow-[0_0_8px_rgba(16,185,129,0.8)]" />
-            <p className="text-sidebar-foreground/60 text-xs font-medium">All data stored locally</p>
-          </div>
+        <div className="px-4 py-4 border-t border-sidebar-border/50 bg-sidebar-accent/10 flex flex-col gap-4">
+          <button
+            onClick={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
+            className="flex items-center justify-center w-8 h-8 rounded-md bg-sidebar-accent/30 text-sidebar-foreground/60 hover:text-sidebar-foreground hover:bg-sidebar-accent/50 transition-colors mx-auto"
+          >
+            {isSidebarCollapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronRight className="h-4 w-4 rotate-180" />}
+          </button>
+          {!isSidebarCollapsed && (
+            <div className="flex items-center gap-2 px-2 overflow-hidden whitespace-nowrap">
+              <div className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shadow-[0_0_8px_rgba(16,185,129,0.8)] shrink-0" />
+              <p className="text-sidebar-foreground/60 text-[10px] font-medium uppercase tracking-wider">Local Storage</p>
+            </div>
+          )}
         </div>
       </aside>
       <main className="flex-1 overflow-y-auto bg-background/50">

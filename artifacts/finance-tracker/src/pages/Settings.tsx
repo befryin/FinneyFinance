@@ -237,7 +237,7 @@ export default function SettingsPage() {
           <CardTitle className="text-base">Tax Information (Canada)</CardTitle>
         </CardHeader>
         <CardContent className="text-sm text-muted-foreground space-y-2">
-          <p>Capital gains inclusion rate: 50% (on first $250,000/yr for individuals; 2/3 above threshold as of 2024 budget proposals — verify with CRA).</p>
+          <p>Capital gains inclusion rate: 50% (verify with CRA).</p>
           <p>TFSA annual limit: $7,000 (2024). Cumulative room since 2009 for eligible Canadians: $95,000.</p>
           <p>RRSP limit: 18% of prior year earned income, up to $31,560 (2024).</p>
           <p>RESP lifetime contribution limit: $50,000 per beneficiary. CESG: 20% on first $2,500/yr = $500/yr, lifetime max $7,200.</p>

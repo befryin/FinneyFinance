@@ -33,7 +33,6 @@ const PROVINCE_RATES: Record<string, { label: string; rate: number }> = {
 
 const INCLUSION_OPTIONS = [
   { label: '50%  — standard (most investors)', value: 0.5 },
-  { label: '66⅔% — above $250k annual gain (2024 budget)', value: 2 / 3 },
 ];
 
 export default function SellCalculator() {

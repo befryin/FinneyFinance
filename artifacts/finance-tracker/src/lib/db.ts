@@ -1,4 +1,4 @@
-import Dexie, { type EntityTable } from 'dexie';
+// Types and mock db export
 
 export interface Portfolio {
   id: string;
@@ -136,39 +136,23 @@ export interface AutoCategoryRule {
   priority: number;
 }
 
-class FinanceHubDB extends Dexie {
-  portfolios!: EntityTable<Portfolio, 'id'>;
-  accounts!: EntityTable<Account, 'id'>;
-  securities!: EntityTable<Security, 'id'>;
-  transactions!: EntityTable<Transaction, 'id'>;
-  holdings!: EntityTable<Holding, 'id'>;
-  contributionRecords!: EntityTable<ContributionRecord, 'id'>;
-  priceCache!: EntityTable<PriceCache, 'ticker'>;
-  distributionImports!: EntityTable<DistributionImport, 'id'>;
-  
-  // Expense Tracking additions
-  expenseCategories!: EntityTable<ExpenseCategory, 'id'>;
-  ledgerTransactions!: EntityTable<LedgerTransaction, 'id'>;
-  ledgerSplits!: EntityTable<LedgerSplit, 'id'>;
-  autoCategoryRules!: EntityTable<AutoCategoryRule, 'id'>;
-
-  constructor() {
-    super('FinanceHubDB');
-    this.version(1).stores({
-      portfolios: 'id, name',
-      accounts: 'id, portfolioId, type',
-      securities: 'id, ticker, type',
-      transactions: 'id, accountId, securityId, date, type, approved',
-      holdings: 'id, accountId, securityId',
-      contributionRecords: 'id, accountId, year, type',
-      priceCache: 'ticker',
-      distributionImports: 'id, ticker, status',
-      expenseCategories: 'id, group, type',
-      ledgerTransactions: 'id, accountId, date, categoryId, *tags, transferAccountId, importId',
-      ledgerSplits: 'id, transactionId, categoryId',
-      autoCategoryRules: 'id, priority',
-    });
-  }
-}
-
-export const db = new FinanceHubDB();
+export const db = {
+  portfolios: { toArray: () => Promise.resolve([]) },
+  accounts: { toArray: () => Promise.resolve([]) },
+  securities: { toArray: () => Promise.resolve([]) },
+  transactions: { 
+    toArray: () => Promise.resolve([]),
+    where: () => ({ equals: () => ({ reverse: () => ({ toArray: () => Promise.resolve([]) }) }) }),
+    orderBy: () => ({ reverse: () => ({ toArray: () => Promise.resolve([]) }) })
+  },
+  holdings: { toArray: () => Promise.resolve([]) },
+  contributionRecords: { toArray: () => Promise.resolve([]) },
+  priceCache: { toArray: () => Promise.resolve([]) },
+  distributionImports: {
+    where: () => ({ equals: () => ({ toArray: () => Promise.resolve([]) }), noneOf: () => ({ toArray: () => Promise.resolve([]) }) })
+  },
+  expenseCategories: { toArray: () => Promise.resolve([]) },
+  ledgerTransactions: { toArray: () => Promise.resolve([]) },
+  ledgerSplits: { toArray: () => Promise.resolve([]) },
+  autoCategoryRules: { toArray: () => Promise.resolve([]) }
+};

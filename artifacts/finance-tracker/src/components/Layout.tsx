@@ -50,13 +50,19 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex h-screen overflow-hidden bg-background">
       <aside className={cn("flex-shrink-0 flex flex-col bg-sidebar border-r border-sidebar-border shadow-[4px_0_24px_-12px_rgba(0,0,0,0.1)] z-10 transition-all duration-300", isSidebarCollapsed ? "w-20" : "w-64")}>
-        <div className="px-6 py-5 border-b border-sidebar-border/50 h-[72px] flex items-center">
-          <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center shadow-lg shadow-blue-500/20 shrink-0">
-              <span className="text-white text-sm font-bold">W</span>
+        <div className={cn("py-5 border-b border-sidebar-border/50 h-[72px] flex items-center transition-all duration-300", isSidebarCollapsed ? "px-4" : "px-6")}>
+          <div className="flex items-center gap-2">
+            <div className="w-8 h-8 rounded-lg shrink-0 overflow-hidden shadow-lg border border-sidebar-border/50">
+              <img src="/logo.png" alt="Finney" className="w-full h-full object-cover" />
             </div>
+            <button
+              onClick={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
+              className="flex items-center justify-center w-6 h-6 rounded-md hover:bg-sidebar-accent/50 text-sidebar-foreground/60 hover:text-sidebar-foreground transition-colors"
+            >
+              {isSidebarCollapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
+            </button>
             {!isSidebarCollapsed && (
-              <div className="whitespace-nowrap overflow-hidden transition-all duration-300">
+              <div className="whitespace-nowrap overflow-hidden transition-all duration-300 ml-1">
                 <span className="text-sidebar-foreground font-bold text-lg tracking-tight leading-none block">{APP_NAME}</span>
               </div>
             )}
@@ -188,12 +194,6 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           </div>
         </nav>
         <div className="px-4 py-4 border-t border-sidebar-border/50 bg-sidebar-accent/10 flex flex-col gap-4">
-          <button
-            onClick={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
-            className="flex items-center justify-center w-8 h-8 rounded-md bg-sidebar-accent/30 text-sidebar-foreground/60 hover:text-sidebar-foreground hover:bg-sidebar-accent/50 transition-colors mx-auto"
-          >
-            {isSidebarCollapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronRight className="h-4 w-4 rotate-180" />}
-          </button>
           {!isSidebarCollapsed && (
             <div className="flex items-center gap-2 px-2 overflow-hidden whitespace-nowrap">
               <div className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shadow-[0_0_8px_rgba(16,185,129,0.8)] shrink-0" />

@@ -53,8 +53,8 @@ export default function Distributions() {
 
   const pending = useDistributionImports('pending').data || [];
   const approved = useDistributionImports('approved').data || [];
-  const history = useLiveQuery(() =>
-    db.distributionImports.where('status').anyOf(['approved', 'rejected']).reverse().toArray(), []);
+  const history = [...(approved || []), ...(useDistributionImports('rejected').data || [])]
+    .sort((a, b) => new Date(b.importedAt).getTime() - new Date(a.importedAt).getTime());
 
   // Annual tax summary — group approved distributions by year + ticker
   const annualSummary = useMemo(() => {

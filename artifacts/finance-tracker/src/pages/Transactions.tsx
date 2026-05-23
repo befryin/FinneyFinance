@@ -1,4 +1,5 @@
 import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports } from '../hooks/useFinanceData';
+import { useFormDraft } from '../hooks/useFormDraft';
 import { useState } from 'react';
 import { db, type Transaction } from '@/lib/db';
 import { formatCurrency } from '@/lib/csvUtils';
@@ -42,7 +43,7 @@ export default function Transactions() {
   const [accountFilter, setAccountFilter] = useState('all');
   const [yearFilter, setYearFilter] = useState('all');
   const [dialogOpen, setDialogOpen] = useState(false);
-  const [form, setForm] = useState<TxForm>(blankForm());
+  const [form, setForm, clearDraft] = useFormDraft<TxForm>('finney_tx_draft', blankForm());
 
   const accounts = useAccounts().data || [];
   const securities = useSecurities().data || [];
@@ -69,7 +70,11 @@ export default function Transactions() {
   const years = Array.from(new Set((allTx || []).map(t => t.date.substring(0, 4)))).sort().reverse();
 
   function openNew() {
-    setForm({ ...blankForm(), accountId: (accounts || [])[0]?.id || '' });
+    if (form.id) {
+      setForm({ ...blankForm(), accountId: (accounts || [])[0]?.id || '' });
+    } else if (!form.accountId) {
+      setForm(f => ({ ...f, accountId: (accounts || [])[0]?.id || '' }));
+    }
     setDialogOpen(true);
   }
 
@@ -97,6 +102,7 @@ export default function Transactions() {
       await db.transactions.add({ id: crypto.randomUUID(), ...data, createdAt: new Date().toISOString() });
       toast({ title: 'Transaction added' });
     }
+    clearDraft();
     setDialogOpen(false);
   }
 

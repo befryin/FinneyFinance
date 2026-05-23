@@ -1,5 +1,5 @@
 import { useState, useCallback, useMemo } from 'react';
-import { db, type LedgerTransaction } from '@/lib/db';
+import { db, type ExpenseCategory, type LedgerTransaction } from '@/lib/db';
 import { parseFile, type ParsedTransaction } from '@/lib/importUtils';
 import { parseDate } from '@/lib/csvUtils';
 import { Upload, ChevronRight, Check, AlertCircle, Wand2 } from 'lucide-react';
@@ -91,7 +91,7 @@ export default function ExpenseImport() {
 
   async function processTransactions(txs: ParsedTransaction[]) {
     try {
-      const currentDbCats = await db.expenseCategories.toArray();
+      const currentDbCats = (await db.expenseCategories.toArray()) as ExpenseCategory[];
       const rulesArr = (rules || []).sort((a,b) => b.priority - a.priority);
       
       const processed: ProcessedRow[] = [];
@@ -191,7 +191,7 @@ export default function ExpenseImport() {
     }));
     
     // Quick dedup check based on importId
-    const existing = await db.ledgerTransactions.where('accountId').equals(selectedAccountId).toArray();
+    const existing = (await db.ledgerTransactions.where('accountId').equals(selectedAccountId).toArray()) as LedgerTransaction[];
     const existingIds = new Set(existing.map(t => `${t.accountId}-${t.date}-${t.amount}-${t.payee}`));
     
     const toImport = txs.filter(t => !existingIds.has(t.importId!));

@@ -10,19 +10,21 @@ export default function Login() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
+  const [isRegistering, setIsRegistering] = useState(false);
   const { login } = useAuth();
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
     try {
-      const res = await apiFetch("/auth/login", {
+      const endpoint = isRegistering ? "/auth/register" : "/auth/login";
+      const res = await apiFetch(endpoint, {
         method: "POST",
         body: JSON.stringify({ username, password })
       });
       login(res.token, res.user);
     } catch (err: any) {
-      setError(err.message || "Failed to login");
+      setError(err.message || `Failed to ${isRegistering ? "register" : "login"}`);
     }
   };
 
@@ -31,7 +33,7 @@ export default function Login() {
       <Card className="w-[400px]">
         <form onSubmit={handleLogin}>
           <CardHeader>
-            <CardTitle className="text-2xl text-center">Login to Finney</CardTitle>
+            <CardTitle className="text-2xl text-center">{isRegistering ? "Create Finney Account" : "Login to Finney"}</CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
             {error && <div className="text-red-500 text-sm">{error}</div>}
@@ -44,8 +46,11 @@ export default function Login() {
               <Input id="password" type="password" value={password} onChange={e => setPassword(e.target.value)} required />
             </div>
           </CardContent>
-          <CardFooter>
-            <Button type="submit" className="w-full">Sign In</Button>
+          <CardFooter className="flex flex-col space-y-4">
+            <Button type="submit" className="w-full">{isRegistering ? "Register" : "Sign In"}</Button>
+            <Button type="button" variant="link" onClick={() => setIsRegistering(!isRegistering)}>
+              {isRegistering ? "Already have an account? Sign In" : "Need an account? Register"}
+            </Button>
           </CardFooter>
         </form>
       </Card>

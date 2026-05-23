@@ -1,4 +1,5 @@
 import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports } from '../hooks/useFinanceData';
+import { useFormDraft } from '../hooks/useFormDraft';
 import { useState } from 'react';
 import { db, type ExpenseCategory } from '@/lib/db';
 import { Plus, Pencil, Trash2, Tags } from 'lucide-react';
@@ -26,18 +27,20 @@ const defaultCategoryForm: CategoryForm = {
 export default function Categories() {
   const { toast } = useToast();
   const [dialog, setDialog] = useState<{ open: boolean; editing?: ExpenseCategory }>({ open: false });
-  const [form, setForm] = useState<CategoryForm>(defaultCategoryForm);
+  const [form, setForm, clearDraft] = useFormDraft<CategoryForm & { id?: string }>('finney_category_draft', defaultCategoryForm);
 
   const categories = useCategories().data || [];
 
   function openNew() {
-    setForm(defaultCategoryForm);
+    if (dialog.editing) {
+      setForm(defaultCategoryForm);
+    }
     setDialog({ open: true });
   }
 
   function openEdit(c: ExpenseCategory) {
     if (c.isSystem) return;
-    setForm({ name: c.name, group: c.group, type: c.type });
+    setForm({ id: c.id, name: c.name, group: c.group, type: c.type });
     setDialog({ open: true, editing: c });
   }
 
@@ -54,6 +57,7 @@ export default function Categories() {
       });
       toast({ title: 'Category created' });
     }
+    clearDraft();
     setDialog({ open: false });
   }
 

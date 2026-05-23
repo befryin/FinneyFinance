@@ -1,4 +1,5 @@
 import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports } from '../hooks/useFinanceData';
+import { useFormDraft } from '../hooks/useFormDraft';
 import { useState, useMemo } from 'react';
 import { db, type LedgerTransaction, type LedgerSplit } from '@/lib/db';
 import { formatCurrency } from '@/lib/csvUtils';
@@ -34,7 +35,7 @@ const defaultTxForm: TransactionForm = {
 export default function Ledger() {
   const { toast } = useToast();
   const [dialog, setDialog] = useState<{ open: boolean; editing?: LedgerTransaction; editingSplits?: LedgerSplit[] }>({ open: false });
-  const [form, setForm] = useState<TransactionForm>(defaultTxForm);
+  const [form, setForm, clearDraft] = useFormDraft<TransactionForm>('finney_ledger_draft', defaultTxForm);
   const [searchTerm, setSearchTerm] = useState('');
   const [accountFilter, setAccountFilter] = useState<string>('all');
 
@@ -63,12 +64,16 @@ export default function Ledger() {
   }, [transactions, accountFilter, searchTerm]);
 
   function openNew() {
-    setForm({ ...defaultTxForm, accountId: accountFilter !== 'all' ? accountFilter : (bankingAccounts[0]?.id || '') });
+    if (dialog.editing) {
+      setForm({ ...defaultTxForm, accountId: accountFilter !== 'all' ? accountFilter : (bankingAccounts[0]?.id || '') });
+    } else if (!form.accountId) {
+      setForm(f => ({ ...f, accountId: accountFilter !== 'all' ? accountFilter : (bankingAccounts[0]?.id || '') }));
+    }
     setDialog({ open: true });
   }
 
   async function openEdit(t: LedgerTransaction) {
-    const txSplits = t.isSplit ? await db.ledgerSplits.where('transactionId').equals(t.id).toArray() : [];
+    const txSplits = (t.isSplit ? await db.ledgerSplits.where('transactionId').equals(t.id).toArray() : []) as LedgerSplit[];
     setForm({
       accountId: t.accountId,
       date: t.date,
@@ -133,6 +138,7 @@ export default function Ledger() {
       // For now, we will compute balances on the fly in reports/accounts.
 
       toast({ title: dialog.editing ? 'Transaction updated' : 'Transaction created' });
+      clearDraft();
       setDialog({ open: false });
     } catch (e: any) {
       toast({ title: 'Error saving', description: e.message, variant: 'destructive' });

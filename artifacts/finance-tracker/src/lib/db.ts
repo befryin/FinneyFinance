@@ -136,23 +136,82 @@ export interface AutoCategoryRule {
   priority: number;
 }
 
-export const db = {
-  portfolios: { toArray: () => Promise.resolve([]) },
-  accounts: { toArray: () => Promise.resolve([]) },
-  securities: { toArray: () => Promise.resolve([]) },
-  transactions: { 
-    toArray: () => Promise.resolve([]),
-    where: () => ({ equals: () => ({ reverse: () => ({ toArray: () => Promise.resolve([]) }) }) }),
-    orderBy: () => ({ reverse: () => ({ toArray: () => Promise.resolve([]) }) })
-  },
-  holdings: { toArray: () => Promise.resolve([]) },
-  contributionRecords: { toArray: () => Promise.resolve([]) },
-  priceCache: { toArray: () => Promise.resolve([]) },
-  distributionImports: {
-    where: () => ({ equals: () => ({ toArray: () => Promise.resolve([]) }), noneOf: () => ({ toArray: () => Promise.resolve([]) }) })
-  },
-  expenseCategories: { toArray: () => Promise.resolve([]) },
-  ledgerTransactions: { toArray: () => Promise.resolve([]) },
-  ledgerSplits: { toArray: () => Promise.resolve([]) },
-  autoCategoryRules: { toArray: () => Promise.resolve([]) }
-};
+import { apiFetch } from './api';
+
+class TableProxy {
+  constructor(public tableName: string) {}
+  
+  async toArray() {
+    return apiFetch(`/db/${this.tableName}`);
+  }
+  async add(item: any) {
+    return apiFetch(`/db/${this.tableName}`, { method: 'POST', body: JSON.stringify(item) });
+  }
+  async update(id: string, changes: any) {
+    return apiFetch(`/db/${this.tableName}/${id}`, { method: 'PATCH', body: JSON.stringify(changes) });
+  }
+  async delete(id: string) {
+    return apiFetch(`/db/${this.tableName}/${id}`, { method: 'DELETE' });
+  }
+  async bulkPut(items: any[]) {
+    return apiFetch(`/db/${this.tableName}/bulk`, { method: 'PUT', body: JSON.stringify(items) });
+  }
+  async bulkAdd(items: any[]) {
+    return apiFetch(`/db/${this.tableName}/bulk`, { method: 'POST', body: JSON.stringify(items) });
+  }
+  async clear() {
+    return apiFetch(`/db/${this.tableName}`, { method: 'DELETE' });
+  }
+  async count() {
+    const data = await apiFetch(`/db/${this.tableName}`);
+    return data.length;
+  }
+  where(field: string) {
+    return {
+      equals: (value: any) => ({
+        toArray: () => apiFetch(`/db/${this.tableName}?${field}=${encodeURIComponent(value)}`),
+        delete: () => apiFetch(`/db/${this.tableName}?${field}=${encodeURIComponent(value)}`, { method: 'DELETE' }),
+        first: async () => {
+          const res = await apiFetch(`/db/${this.tableName}?${field}=${encodeURIComponent(value)}`);
+          return res[0] || null;
+        }
+      }),
+      anyOf: (values: any[]) => ({
+        toArray: () => apiFetch(`/db/${this.tableName}?${field}_in=${encodeURIComponent(values.join(','))}`),
+        delete: () => apiFetch(`/db/${this.tableName}?${field}_in=${encodeURIComponent(values.join(','))}`, { method: 'DELETE' })
+      }),
+      noneOf: (values: any[]) => ({
+        // Just mock this out as empty array for now since it's rarely used (distributionImports 'noneOf' was seen in db.ts mock)
+        toArray: () => Promise.resolve([])
+      })
+    };
+  }
+  orderBy(field: string) {
+    return {
+      toArray: () => apiFetch(`/db/${this.tableName}?sort=${field}`),
+      reverse: () => ({
+        toArray: () => apiFetch(`/db/${this.tableName}?sort=-${field}`),
+        limit: (n: number) => ({
+          toArray: () => apiFetch(`/db/${this.tableName}?sort=-${field}&limit=${n}`)
+        })
+      })
+    };
+  }
+  filter(predicate: (v: any) => boolean) {
+    return {
+      toArray: async () => {
+        const data = await apiFetch(`/db/${this.tableName}`);
+        return data.filter(predicate);
+      }
+    };
+  }
+}
+
+export const db: any = new Proxy({}, {
+  get(target, prop: string) {
+    if (prop === 'transaction') {
+      return (mode: string, ...args: any[]) => args[args.length - 1]();
+    }
+    return new TableProxy(prop);
+  }
+});

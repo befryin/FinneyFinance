@@ -8,6 +8,7 @@ import authRouter from "./auth";
 import adminRouter from "./admin";
 import financeRouter from "./finance";
 import backupRouter from "./backup";
+import dbRouter from "./db";
 
 const router: IRouter = Router();
 
@@ -21,5 +22,6 @@ router.use("/auth", authRouter);
 router.use("/admin", adminRouter);
 router.use("/finance", financeRouter);
 router.use("/backup", backupRouter);
+router.use("/db", dbRouter);
 
 export default router;

@@ -36,9 +36,8 @@ export default function Dashboard() {
   const holdings = useHoldings().data || [];
   const securities = useSecurities().data || [];
   const prices = usePrices().data || [];
-  const transactions = useLiveQuery(() =>
-    db.transactions.orderBy('date').reverse().limit(10).toArray(), []);
   const allTransactions = useTransactions('all').data || [];
+  const transactions = [...allTransactions].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()).slice(0, 10);
   const contributions = useContributions().data || [];
 
   useEffect(() => {

@@ -11,6 +11,7 @@ import { PieChart, Pie, Cell, Tooltip as RechartsTooltip, ResponsiveContainer, L
 import { TrendingUp, TrendingDown, ArrowRightLeft, DollarSign, Briefcase, Activity } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { fetchQuotes } from '@/lib/marketData';
+import { APP_NAME } from '@/config';
 
 const CHART_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#ef4444', '#06b6d4', '#ec4899', '#84cc16'];
 
@@ -248,7 +249,7 @@ export default function OverviewDashboard() {
       {/* Header & Date Range */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold">WealthHub Overview</h1>
+          <h1 className="text-2xl font-bold">{APP_NAME} Overview</h1>
           <p className="text-muted-foreground text-sm">Combined Net Worth & Cash Flow</p>
         </div>
         <div className="flex items-center gap-3">

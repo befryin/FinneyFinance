@@ -1,4 +1,5 @@
 import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports } from '../hooks/useFinanceData';
+import { useFormDraft } from '../hooks/useFormDraft';
 import { useState } from 'react';
 import { db, type Account } from '@/lib/db';
 import { formatCurrency } from '@/lib/csvUtils';
@@ -26,20 +27,21 @@ const defaultAccountForm: AccountForm = {
 export default function BankingAccounts() {
   const { toast } = useToast();
   const [accountDialog, setAccountDialog] = useState<{ open: boolean; editing?: Account }>({ open: false });
-  const [accountForm, setAccountForm] = useState<AccountForm>(defaultAccountForm);
+  const [accountForm, setAccountForm, clearDraft] = useFormDraft<AccountForm & { id?: string }>('finney_banking_draft', defaultAccountForm);
 
-  const accounts = useLiveQuery(() => 
-    db.accounts.filter(a => FINANCE_ACCOUNT_TYPES.includes(a.type as any)).toArray(), 
-  []);
+  const allAccounts = useAccounts().data || [];
+  const accounts = allAccounts.filter(a => FINANCE_ACCOUNT_TYPES.includes(a.type as any));
 
   function openNewAccount() {
-    setAccountForm(defaultAccountForm);
+    if (accountDialog.editing) {
+      setAccountForm(defaultAccountForm);
+    }
     setAccountDialog({ open: true });
   }
 
   function openEditAccount(a: Account) {
     setAccountForm({
-      name: a.name, type: a.type as any, currency: a.currency,
+      id: a.id, name: a.name, type: a.type as any, currency: a.currency,
       institution: a.institution || '', cashBalance: String(a.cashBalance),
     });
     setAccountDialog({ open: true, editing: a });
@@ -60,6 +62,7 @@ export default function BankingAccounts() {
       await db.accounts.add({ id: crypto.randomUUID(), ...data, createdAt: new Date().toISOString() });
       toast({ title: 'Account created' });
     }
+    clearDraft();
     setAccountDialog({ open: false });
   }
 

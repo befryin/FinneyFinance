@@ -77,3 +77,53 @@ export const distributionImports = sqliteTable("distribution_imports", {
   month: integer("month").notNull(),
   amount: real("amount").notNull(),
 });
+
+export const expenseCategories = sqliteTable("expense_categories", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  group: text("group_name").notNull(),
+  type: text("type").notNull(),
+  isSystem: integer("is_system", { mode: "boolean" }).default(false),
+});
+
+export const ledgerTransactions = sqliteTable("ledger_transactions", {
+  id: text("id").primaryKey(),
+  accountId: text("account_id").notNull(),
+  date: text("date").notNull(),
+  payee: text("payee").notNull(),
+  amount: real("amount").notNull(),
+  categoryId: text("category_id"),
+  isSplit: integer("is_split", { mode: "boolean" }).notNull().default(false),
+  memo: text("memo"),
+  tags: text("tags"), // JSON array string
+  status: text("status").notNull(),
+  transferAccountId: text("transfer_account_id"),
+  importId: text("import_id"),
+  createdAt: text("created_at").notNull(),
+});
+
+export const ledgerSplits = sqliteTable("ledger_splits", {
+  id: text("id").primaryKey(),
+  transactionId: text("transaction_id").notNull(),
+  categoryId: text("category_id").notNull(),
+  amount: real("amount").notNull(),
+  memo: text("memo"),
+});
+
+export const autoCategoryRules = sqliteTable("auto_category_rules", {
+  id: text("id").primaryKey(),
+  matchField: text("match_field").notNull(),
+  matchType: text("match_type").notNull(),
+  matchValue: text("match_value").notNull(),
+  assignCategoryId: text("assign_category_id").notNull(),
+  priority: integer("priority").notNull(),
+});
+
+export const priceCache = sqliteTable("price_cache", {
+  id: text("id").primaryKey(), // ticker + date
+  ticker: text("ticker").notNull(),
+  date: text("date").notNull(),
+  price: real("price").notNull(),
+  currency: text("currency").notNull(),
+  fetchedAt: text("fetched_at").notNull(),
+});

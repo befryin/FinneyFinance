@@ -51,7 +51,7 @@ export default function ExportPage() {
   async function doExport() {
     setExporting(true);
     try {
-      let txs = await db.transactions.orderBy('date').toArray();
+      let txs = (await db.transactions.orderBy('date').toArray()) as import('@/lib/db').Transaction[];
       if (accountFilter !== 'all') txs = txs.filter(t => t.accountId === accountFilter);
       if (startDate) txs = txs.filter(t => t.date >= startDate);
       if (endDate) txs = txs.filter(t => t.date <= endDate);
@@ -87,7 +87,7 @@ export default function ExportPage() {
   // Preview (first 5 rows)
   const [preview, setPreview] = useState<Record<string, unknown>[]>([]);
   async function loadPreview() {
-    let txs = await db.transactions.orderBy('date').reverse().limit(5).toArray();
+    let txs = (await db.transactions.orderBy('date').reverse().limit(5).toArray()) as import('@/lib/db').Transaction[];
     if (accountFilter !== 'all') txs = txs.filter(t => t.accountId === accountFilter);
     const rows = txs.map(t => {
       const sec = t.securityId ? secMap.get(t.securityId) : null;

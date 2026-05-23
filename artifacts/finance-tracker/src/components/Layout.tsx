@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 import { cn } from '@/lib/utils';
+import { APP_NAME } from '@/config';
 
 const OVERVIEW_NAV_ITEMS = [
   { path: '/', label: 'Overview', icon: LayoutDashboard },
@@ -56,8 +57,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             </div>
             {!isSidebarCollapsed && (
               <div className="whitespace-nowrap overflow-hidden transition-all duration-300">
-                <span className="text-sidebar-foreground font-bold text-lg tracking-tight leading-none block">WealthHub</span>
-                <span className="text-sidebar-foreground/50 text-[10px] uppercase tracking-wider font-semibold">Pro Edition</span>
+                <span className="text-sidebar-foreground font-bold text-lg tracking-tight leading-none block">{APP_NAME}</span>
               </div>
             )}
           </div>

@@ -10,6 +10,7 @@ services:
     environment:
       - PORT=3001
       - NODE_ENV=production
+      - DATABASE_URL=/app/data/finney.db
     volumes:
       - ./data:/app/data
     restart: unless-stopped

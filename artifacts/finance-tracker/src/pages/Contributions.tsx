@@ -1,4 +1,5 @@
 import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports } from '../hooks/useFinanceData';
+import { useFormDraft } from '../hooks/useFormDraft';
 import { useState } from 'react';
 import { db, type ContributionRecord, type Account } from '@/lib/db';
 import { formatCurrency } from '@/lib/csvUtils';
@@ -24,11 +25,11 @@ const blankForm = (): ContribForm => ({
 function ContribTab({ type, accounts }: { type: 'RRSP' | 'TFSA' | 'RESP'; accounts: Account[] }) {
   const { toast } = useToast();
   const [dialogOpen, setDialogOpen] = useState(false);
-  const [form, setForm] = useState<ContribForm & { id?: string }>(blankForm());
+  const [form, setForm, clearDraft] = useFormDraft<ContribForm & { id?: string }>(`finney_contrib_draft_${type}`, blankForm());
 
+  const allContributions = useContributions().data || [];
   const eligibleAccounts = accounts.filter(a => a.type === type);
-  const records = useLiveQuery(() =>
-    db.contributionRecords.where('type').equals(type).reverse().toArray(), [type]);
+  const records = allContributions.filter(c => c.type === type).sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
 
   const byYear = new Map<number, number>();
   for (const r of (records || [])) {
@@ -44,7 +45,11 @@ function ContribTab({ type, accounts }: { type: 'RRSP' | 'TFSA' | 'RESP'; accoun
 
   function openNew() {
     const defaultAccount = eligibleAccounts[0];
-    setForm({ ...blankForm(), accountId: defaultAccount?.id || '' });
+    if (form.id) {
+      setForm({ ...blankForm(), accountId: defaultAccount?.id || '' });
+    } else if (!form.accountId) {
+      setForm(f => ({ ...f, accountId: defaultAccount?.id || '' }));
+    }
     setDialogOpen(true);
   }
 
@@ -66,6 +71,7 @@ function ContribTab({ type, accounts }: { type: 'RRSP' | 'TFSA' | 'RESP'; accoun
       await db.contributionRecords.add({ id: crypto.randomUUID(), ...data });
       toast({ title: 'Contribution recorded' });
     }
+    clearDraft();
     setDialogOpen(false);
   }
 

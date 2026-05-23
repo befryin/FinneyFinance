@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { db } from '@/lib/db';
-import { useLiveQuery } from 'dexie-react-hooks';
+import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports } from '../hooks/useFinanceData';
 import { AlertTriangle, Download, Upload, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -15,7 +15,7 @@ export default function SettingsPage() {
   const [clearDialog, setClearDialog] = useState(false);
   const [clearing, setClearing] = useState(false);
   
-  const accounts = useLiveQuery(() => db.accounts.toArray(), []);
+  const accounts = useAccounts().data || [];
   const [incomeAccounts, setIncomeAccounts] = useState<string[]>(() => {
     try {
       const stored = localStorage.getItem('finhub_income_accounts');

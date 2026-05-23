@@ -1,4 +1,4 @@
-import { useLiveQuery } from 'dexie-react-hooks';
+import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports } from '../hooks/useFinanceData';
 import { useState, useMemo } from 'react';
 import { db, type LedgerTransaction, type LedgerSplit } from '@/lib/db';
 import { formatCurrency } from '@/lib/csvUtils';
@@ -38,10 +38,10 @@ export default function Ledger() {
   const [searchTerm, setSearchTerm] = useState('');
   const [accountFilter, setAccountFilter] = useState<string>('all');
 
-  const accounts = useLiveQuery(() => db.accounts.toArray(), []);
-  const categories = useLiveQuery(() => db.expenseCategories.toArray(), []);
-  const transactions = useLiveQuery(() => db.ledgerTransactions.toArray(), []);
-  const splits = useLiveQuery(() => db.ledgerSplits.toArray(), []);
+  const accounts = useAccounts().data || [];
+  const categories = useCategories().data || [];
+  const transactions = useLedgerTransactions().data || [];
+  const splits = useLedgerSplits().data || [];
 
   const bankingAccounts = useMemo(() => {
     return (accounts || []).filter(a => ['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit'].includes(a.type as string));

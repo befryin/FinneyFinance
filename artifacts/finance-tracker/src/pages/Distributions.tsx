@@ -1,4 +1,4 @@
-import { useLiveQuery } from 'dexie-react-hooks';
+import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports } from '../hooks/useFinanceData';
 import { useState, useMemo } from 'react';
 import { db, type DistributionImport } from '@/lib/db';
 import { parseCSV } from '@/lib/csvUtils';
@@ -51,8 +51,8 @@ export default function Distributions() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState<BreakdownDraft>({ totalAmount: 0, dividend: 0, capitalGain: 0, returnOfCapital: 0, foreignIncome: 0, otherIncome: 0 });
 
-  const pending = useLiveQuery(() => db.distributionImports.where('status').equals('pending').toArray(), []);
-  const approved = useLiveQuery(() => db.distributionImports.where('status').equals('approved').toArray(), []);
+  const pending = useDistributionImports('pending').data || [];
+  const approved = useDistributionImports('approved').data || [];
   const history = useLiveQuery(() =>
     db.distributionImports.where('status').anyOf(['approved', 'rejected']).reverse().toArray(), []);
 

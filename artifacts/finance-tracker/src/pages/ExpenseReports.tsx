@@ -1,4 +1,4 @@
-import { useLiveQuery } from 'dexie-react-hooks';
+import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports } from '../hooks/useFinanceData';
 import { useState, useMemo } from 'react';
 import { db, type LedgerTransaction, type LedgerSplit } from '@/lib/db';
 import { formatCurrency } from '@/lib/csvUtils';
@@ -13,9 +13,9 @@ const CHART_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#ef4444', '#0
 export default function ExpenseReports() {
   const [timeFilter, setTimeFilter] = useState<'thisMonth' | 'lastMonth' | 'thisYear' | 'all'>('thisMonth');
 
-  const categories = useLiveQuery(() => db.expenseCategories.toArray(), []);
-  const transactions = useLiveQuery(() => db.ledgerTransactions.toArray(), []);
-  const splits = useLiveQuery(() => db.ledgerSplits.toArray(), []);
+  const categories = useCategories().data || [];
+  const transactions = useLedgerTransactions().data || [];
+  const splits = useLedgerSplits().data || [];
 
   const catMap = new Map((categories || []).map(c => [c.id, c]));
 

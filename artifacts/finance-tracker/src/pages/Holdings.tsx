@@ -1,4 +1,4 @@
-import { useLiveQuery } from 'dexie-react-hooks';
+import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports } from '../hooks/useFinanceData';
 import { useState } from 'react';
 import { db } from '@/lib/db';
 import { formatCurrency, formatPercent, formatNumber } from '@/lib/csvUtils';
@@ -15,11 +15,11 @@ export default function Holdings() {
   const [accountFilter, setAccountFilter] = useState<string>('all');
   const [consolidated, setConsolidated] = useState(false);
 
-  const portfolios = useLiveQuery(() => db.portfolios.toArray(), []);
-  const accounts = useLiveQuery(() => db.accounts.toArray(), []);
-  const holdings = useLiveQuery(() => db.holdings.toArray(), []);
-  const securities = useLiveQuery(() => db.securities.toArray(), []);
-  const prices = useLiveQuery(() => db.priceCache.toArray(), []);
+  const portfolios = usePortfolios().data || [];
+  const accounts = useAccounts().data || [];
+  const holdings = useHoldings().data || [];
+  const securities = useSecurities().data || [];
+  const prices = usePrices().data || [];
 
   const priceMap = new Map((prices || []).map(p => [p.ticker, p]));
   const securityMap = new Map((securities || []).map(s => [s.id, s]));

@@ -8,7 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { useToast } from '@/hooks/use-toast';
-import { useLiveQuery } from 'dexie-react-hooks';
+import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports } from '../hooks/useFinanceData';
 import { cn } from '@/lib/utils';
 
 type Step = 'upload' | 'map' | 'preview' | 'done';
@@ -39,9 +39,9 @@ export default function ExpenseImport() {
   const [selectedAccountId, setSelectedAccountId] = useState('');
   const [importing, setImporting] = useState(false);
 
-  const accounts = useLiveQuery(() => db.accounts.toArray(), []);
-  const categories = useLiveQuery(() => db.expenseCategories.toArray(), []);
-  const rules = useLiveQuery(() => db.autoCategoryRules.toArray(), []);
+  const accounts = useAccounts().data || [];
+  const categories = useCategories().data || [];
+  const rules = useRules().data || [];
 
   const bankingAccounts = useMemo(() => {
     return (accounts || []).filter(a => ['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit'].includes(a.type as string));

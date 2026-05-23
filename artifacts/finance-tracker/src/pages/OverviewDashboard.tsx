@@ -1,4 +1,4 @@
-import { useLiveQuery } from 'dexie-react-hooks';
+import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports } from '../hooks/useFinanceData';
 import { useState, useMemo, useEffect } from 'react';
 import { db } from '@/lib/db';
 import { formatCurrency, formatPercent } from '@/lib/csvUtils';
@@ -23,16 +23,16 @@ export default function OverviewDashboard() {
 
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
 
-  const portfolios = useLiveQuery(() => db.portfolios.toArray(), []);
-  const accounts = useLiveQuery(() => db.accounts.toArray(), []);
-  const holdings = useLiveQuery(() => db.holdings.toArray(), []);
-  const securities = useLiveQuery(() => db.securities.toArray(), []);
-  const prices = useLiveQuery(() => db.priceCache.toArray(), []);
+  const portfolios = usePortfolios().data || [];
+  const accounts = useAccounts().data || [];
+  const holdings = useHoldings().data || [];
+  const securities = useSecurities().data || [];
+  const prices = usePrices().data || [];
   
-  const categories = useLiveQuery(() => db.expenseCategories.toArray(), []);
-  const ledgerTx = useLiveQuery(() => db.ledgerTransactions.toArray(), []);
-  const ledgerSplits = useLiveQuery(() => db.ledgerSplits.toArray(), []);
-  const investmentTransactions = useLiveQuery(() => db.transactions.toArray(), []);
+  const categories = useCategories().data || [];
+  const ledgerTx = useLedgerTransactions().data || [];
+  const ledgerSplits = useLedgerSplits().data || [];
+  const investmentTransactions = useTransactions('all').data || [];
 
   useEffect(() => {
     fetchQuotes(['USDCAD=X']).then(qs => {

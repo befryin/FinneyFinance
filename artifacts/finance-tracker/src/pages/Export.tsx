@@ -7,7 +7,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Input } from '@/components/ui/input';
 import { useToast } from '@/hooks/use-toast';
-import { useLiveQuery } from 'dexie-react-hooks';
+import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports } from '../hooks/useFinanceData';
 import { cn } from '@/lib/utils';
 
 const ALL_COLUMNS = [
@@ -34,8 +34,8 @@ export default function ExportPage() {
   const [selectedCols, setSelectedCols] = useState<Set<string>>(new Set(ALL_COLUMNS.map(c => c.key)));
   const [exporting, setExporting] = useState(false);
 
-  const accounts = useLiveQuery(() => db.accounts.toArray(), []);
-  const securities = useLiveQuery(() => db.securities.toArray(), []);
+  const accounts = useAccounts().data || [];
+  const securities = useSecurities().data || [];
 
   const secMap = new Map((securities || []).map(s => [s.id, s]));
   const acctMap = new Map((accounts || []).map(a => [a.id, a]));

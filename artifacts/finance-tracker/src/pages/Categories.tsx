@@ -1,4 +1,4 @@
-import { useLiveQuery } from 'dexie-react-hooks';
+import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports } from '../hooks/useFinanceData';
 import { useState } from 'react';
 import { db, type ExpenseCategory } from '@/lib/db';
 import { Plus, Pencil, Trash2, Tags } from 'lucide-react';
@@ -28,7 +28,7 @@ export default function Categories() {
   const [dialog, setDialog] = useState<{ open: boolean; editing?: ExpenseCategory }>({ open: false });
   const [form, setForm] = useState<CategoryForm>(defaultCategoryForm);
 
-  const categories = useLiveQuery(() => db.expenseCategories.toArray(), []);
+  const categories = useCategories().data || [];
 
   function openNew() {
     setForm(defaultCategoryForm);

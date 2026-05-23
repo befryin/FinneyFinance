@@ -3,6 +3,9 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Toaster } from '@/components/ui/toaster';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { useEffect } from 'react';
+import { AuthProvider, useAuth } from '@/contexts/AuthContext';
+import Login from '@/pages/Login';
+import Admin from '@/pages/Admin';
 import Layout from '@/components/Layout';
 import { seedData } from '@/lib/seedData';
 import OverviewDashboard from '@/pages/OverviewDashboard';
@@ -30,9 +33,20 @@ import ExpenseExport from '@/pages/ExpenseExport';
 const queryClient = new QueryClient();
 
 function AppRoutes() {
+  const { user, isLoading } = useAuth();
+
   useEffect(() => {
-    seedData().catch(console.error);
+    // Disable seedData as it relied on Dexie
+    // seedData().catch(console.error);
   }, []);
+
+  if (isLoading) {
+    return <div className="min-h-screen flex items-center justify-center">Loading...</div>;
+  }
+
+  if (!user) {
+    return <Login />;
+  }
 
   return (
     <Layout>
@@ -55,6 +69,7 @@ function AppRoutes() {
         <Route path="/expense-reports" component={ExpenseReports} />
         <Route path="/import-expenses" component={ExpenseImport} />
         <Route path="/export-expenses" component={ExpenseExport} />
+        <Route path="/admin" component={Admin} />
         <Route component={NotFound} />
       </Switch>
     </Layout>
@@ -65,9 +80,11 @@ export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <TooltipProvider>
-        <WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, '')}>
-          <AppRoutes />
-        </WouterRouter>
+        <AuthProvider>
+          <WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, '')}>
+            <AppRoutes />
+          </WouterRouter>
+        </AuthProvider>
         <Toaster />
       </TooltipProvider>
     </QueryClientProvider>

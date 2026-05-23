@@ -7,7 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { useToast } from '@/hooks/use-toast';
-import { useLiveQuery } from 'dexie-react-hooks';
+import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports } from '../hooks/useFinanceData';
 import { cn } from '@/lib/utils';
 import { searchSymbols, type SearchResult } from '@/lib/marketData';
 
@@ -53,8 +53,8 @@ export default function ImportPage() {
   const [tickerSuggestions, setTickerSuggestions] = useState<Record<string, SearchResult[]>>({});
   const [resolvingTickers, setResolvingTickers] = useState(false);
 
-  const accounts = useLiveQuery(() => db.accounts.toArray(), []);
-  const securities = useLiveQuery(() => db.securities.toArray(), []);
+  const accounts = useAccounts().data || [];
+  const securities = useSecurities().data || [];
 
   async function handleFile(file: File) {
     try {

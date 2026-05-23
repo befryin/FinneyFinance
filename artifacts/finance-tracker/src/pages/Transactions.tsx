@@ -1,4 +1,4 @@
-import { useLiveQuery } from 'dexie-react-hooks';
+import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports } from '../hooks/useFinanceData';
 import { useState } from 'react';
 import { db, type Transaction } from '@/lib/db';
 import { formatCurrency } from '@/lib/csvUtils';
@@ -44,9 +44,9 @@ export default function Transactions() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [form, setForm] = useState<TxForm>(blankForm());
 
-  const accounts = useLiveQuery(() => db.accounts.toArray(), []);
-  const securities = useLiveQuery(() => db.securities.toArray(), []);
-  const allTx = useLiveQuery(() => db.transactions.orderBy('date').reverse().toArray(), []);
+  const accounts = useAccounts().data || [];
+  const securities = useSecurities().data || [];
+  const allTx = useTransactions('all').data || [];
 
   const secMap = new Map((securities || []).map(s => [s.id, s]));
   const acctMap = new Map((accounts || []).map(a => [a.id, a]));

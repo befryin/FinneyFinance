@@ -4,6 +4,10 @@ import quotesRouter from "./quotes";
 import historyRouter from "./history";
 import chartRouter from "./chart";
 import proxyRouter from "./proxy";
+import authRouter from "./auth";
+import adminRouter from "./admin";
+import financeRouter from "./finance";
+import backupRouter from "./backup";
 
 const router: IRouter = Router();
 
@@ -12,5 +16,10 @@ router.use(quotesRouter);
 router.use(proxyRouter);
 router.use(historyRouter);
 router.use(chartRouter);
+
+router.use("/auth", authRouter);
+router.use("/admin", adminRouter);
+router.use("/finance", financeRouter);
+router.use("/backup", backupRouter);
 
 export default router;

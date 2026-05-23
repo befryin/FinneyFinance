@@ -1,4 +1,4 @@
-import { useLiveQuery } from 'dexie-react-hooks';
+import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports } from '../hooks/useFinanceData';
 import { useState } from 'react';
 import { db, type ContributionRecord, type Account } from '@/lib/db';
 import { formatCurrency } from '@/lib/csvUtils';
@@ -191,7 +191,7 @@ function ContribTab({ type, accounts }: { type: 'RRSP' | 'TFSA' | 'RESP'; accoun
 }
 
 export default function Contributions() {
-  const accounts = useLiveQuery(() => db.accounts.toArray(), []) || [];
+  const accounts = useAccounts().data || [] || [];
 
   return (
     <div className="p-6 space-y-5">

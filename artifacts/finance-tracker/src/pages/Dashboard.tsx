@@ -1,4 +1,4 @@
-import { useLiveQuery } from 'dexie-react-hooks';
+import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports } from '../hooks/useFinanceData';
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { db } from '@/lib/db';
 import { formatCurrency, formatPercent } from '@/lib/csvUtils';
@@ -31,15 +31,15 @@ export default function Dashboard() {
   const [histPrices, setHistPrices] = useState<Record<PeriodKey, HistMap>>({ '3mo': {}, '6mo': {}, '1y': {} });
   const [histLoading, setHistLoading] = useState(false);
 
-  const portfolios = useLiveQuery(() => db.portfolios.toArray(), []);
-  const accounts = useLiveQuery(() => db.accounts.toArray(), []);
-  const holdings = useLiveQuery(() => db.holdings.toArray(), []);
-  const securities = useLiveQuery(() => db.securities.toArray(), []);
-  const prices = useLiveQuery(() => db.priceCache.toArray(), []);
+  const portfolios = usePortfolios().data || [];
+  const accounts = useAccounts().data || [];
+  const holdings = useHoldings().data || [];
+  const securities = useSecurities().data || [];
+  const prices = usePrices().data || [];
   const transactions = useLiveQuery(() =>
     db.transactions.orderBy('date').reverse().limit(10).toArray(), []);
-  const allTransactions = useLiveQuery(() => db.transactions.toArray(), []);
-  const contributions = useLiveQuery(() => db.contributionRecords.toArray(), []);
+  const allTransactions = useTransactions('all').data || [];
+  const contributions = useContributions().data || [];
 
   useEffect(() => {
     if (portfolios && portfolios.length > 0 && !selectedPortfolioId) {

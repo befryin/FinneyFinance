@@ -6,14 +6,14 @@ import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Label } from '@/components/ui/label';
 import { Card, CardContent } from '@/components/ui/card';
-import { useLiveQuery } from 'dexie-react-hooks';
+import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports } from '../hooks/useFinanceData';
 
 export default function ExpenseExport() {
   const [selectedAccountId, setSelectedAccountId] = useState('all');
 
-  const accounts = useLiveQuery(() => db.accounts.toArray(), []);
-  const categories = useLiveQuery(() => db.expenseCategories.toArray(), []);
-  const transactions = useLiveQuery(() => db.ledgerTransactions.toArray(), []);
+  const accounts = useAccounts().data || [];
+  const categories = useCategories().data || [];
+  const transactions = useLedgerTransactions().data || [];
 
   const bankingAccounts = useMemo(() => {
     return (accounts || []).filter(a => ['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit'].includes(a.type as string));

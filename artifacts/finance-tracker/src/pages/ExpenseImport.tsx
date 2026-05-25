@@ -35,7 +35,10 @@ export default function ExpenseImport() {
   const [dragging, setDragging] = useState(false);
   const [headers, setHeaders] = useState<string[]>([]);
   const [rawRows, setRawRows] = useState<Record<string, string>[]>([]);
-  const [mapping, setMapping] = useState<Record<string, string>>({});
+  const [mapping, setMapping] = useState<Record<string, string>>(() => {
+    try { const saved = localStorage.getItem('finney_expense_col_mapping'); return saved ? JSON.parse(saved) : {}; } catch { return {}; }
+  });
+  useEffect(() => { localStorage.setItem('finney_expense_col_mapping', JSON.stringify(mapping)); }, [mapping]);
   const [parsed, setParsed] = useState<ProcessedRow[]>([]);
   const [selectedAccountId, setSelectedAccountId] = useState('');
   const [importing, setImporting] = useState(false);
@@ -80,7 +83,18 @@ export default function ExpenseImport() {
             }
           }
         }
-        setMapping(autoMap);
+        
+        const savedMappingStr = localStorage.getItem('finney_expense_col_mapping');
+        let savedMapping: Record<string, string> = {};
+        try { if (savedMappingStr) savedMapping = JSON.parse(savedMappingStr); } catch (e) {}
+        
+        const finalMap = { ...autoMap };
+        for (const key of Object.keys(savedMapping)) {
+          if (savedMapping[key] && result.headers.includes(savedMapping[key])) {
+            finalMap[key] = savedMapping[key];
+          }
+        }
+        setMapping(finalMap);
         setStep('map');
       } else {
         await processTransactions(result.txs);

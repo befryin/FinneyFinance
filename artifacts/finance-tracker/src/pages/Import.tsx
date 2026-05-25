@@ -48,8 +48,15 @@ export default function ImportPage() {
   const [dragging, setDragging] = useState(false);
   const [headers, setHeaders] = useState<string[]>([]);
   const [rawRows, setRawRows] = useState<Record<string, string>[]>([]);
-  const [mapping, setMapping] = useState<Record<string, string>>({});
-  const [actionMapping, setActionMapping] = useState<Record<string, string>>({});
+  const [mapping, setMapping] = useState<Record<string, string>>(() => {
+    try { const saved = localStorage.getItem('finney_import_col_mapping'); return saved ? JSON.parse(saved) : {}; } catch { return {}; }
+  });
+  useEffect(() => { localStorage.setItem('finney_import_col_mapping', JSON.stringify(mapping)); }, [mapping]);
+
+  const [actionMapping, setActionMapping] = useState<Record<string, string>>(() => {
+    try { const saved = localStorage.getItem('finney_import_action_mapping'); return saved ? JSON.parse(saved) : {}; } catch { return {}; }
+  });
+  useEffect(() => { localStorage.setItem('finney_import_action_mapping', JSON.stringify(actionMapping)); }, [actionMapping]);
   const [parsed, setParsed] = useState<ParsedRow[]>([]);
   const [selectedAccountId, setSelectedAccountId] = useState('');
   const [importing, setImporting] = useState(false);
@@ -140,7 +147,17 @@ export default function ImportPage() {
           }
         }
       }
-      setMapping(autoMap);
+      const savedMappingStr = localStorage.getItem('finney_import_col_mapping');
+      let savedMapping: Record<string, string> = {};
+      try { if (savedMappingStr) savedMapping = JSON.parse(savedMappingStr); } catch (e) {}
+      
+      const finalMap = { ...autoMap };
+      for (const key of Object.keys(savedMapping)) {
+        if (savedMapping[key] && h.includes(savedMapping[key])) {
+          finalMap[key] = savedMapping[key];
+        }
+      }
+      setMapping(finalMap);
       setStep('map');
     } catch {
       toast({ title: 'Error parsing CSV', variant: 'destructive' });
@@ -269,6 +286,13 @@ export default function ImportPage() {
       if (!ticker && secName && tickerResolutions[secName]) {
         ticker = tickerResolutions[secName].toUpperCase();
       }
+      
+      if (!ticker && secName) {
+        const namePart = secName.replace(/[^A-Za-z0-9]/g, '').substring(0, 4).toUpperCase();
+        let hash = 0;
+        for (let j = 0; j < secName.length; j++) hash = Math.imul(31, hash) + secName.charCodeAt(j) | 0;
+        ticker = `SYN-${namePart}-${Math.abs(hash).toString().substring(0, 4)}`;
+      }
       const isNewSecurity = ticker ? !secByTicker.has(ticker) : false;
       const shares = mapping.shares ? parseFloat(r[mapping.shares]) || undefined : undefined;
       const price = mapping.price ? parseFloat(r[mapping.price]?.replace(/[$,]/g, '')) || undefined : undefined;
@@ -310,14 +334,15 @@ export default function ImportPage() {
     });
     
     for (const ticker of missingTickers) {
+      const isSynthetic = ticker.startsWith('SYN-');
       const newSec = {
         id: generateId(),
         ticker: ticker,
-        name: `${ticker} (Auto-added)`,
+        name: isSynthetic ? `Synthetic Security (${ticker})` : `${ticker} (Auto-added)`,
         currency: 'CAD' as const,
-        type: 'Stock' as const,
+        type: isSynthetic ? 'Other' as const : 'Stock' as const,
         assetClass: 'Equity' as const,
-        exchange: 'Unknown',
+        exchange: isSynthetic ? 'None' : 'Unknown',
         createdAt: new Date().toISOString(),
       };
       await db.securities.add(newSec);

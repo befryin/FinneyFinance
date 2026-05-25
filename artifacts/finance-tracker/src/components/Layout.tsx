@@ -52,8 +52,8 @@ export default function Layout({ children }: { children: React.ReactNode }) {
       <aside className={cn("flex-shrink-0 flex flex-col bg-sidebar border-r border-sidebar-border shadow-[4px_0_24px_-12px_rgba(0,0,0,0.1)] z-10 transition-all duration-300", isSidebarCollapsed ? "w-20" : "w-64")}>
         <div className={cn("py-5 border-b border-sidebar-border/50 h-[72px] flex items-center transition-all duration-300", isSidebarCollapsed ? "px-4" : "px-6")}>
           <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-lg shrink-0 overflow-hidden shadow-lg border border-sidebar-border/50">
-              <img src="/logo.png" alt="Finney" className="w-full h-full object-cover" />
+            <div className="w-12 h-12 rounded-xl shrink-0 overflow-hidden shadow-lg border border-sidebar-border/50 bg-background flex items-center justify-center p-0.5">
+              <img src="/logo.png" alt="Finney" className="w-full h-full object-cover rounded-lg" />
             </div>
             <button
               onClick={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
@@ -63,7 +63,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             </button>
             {!isSidebarCollapsed && (
               <div className="whitespace-nowrap overflow-hidden transition-all duration-300 ml-1">
-                <span className="text-sidebar-foreground font-bold text-lg tracking-tight leading-none block">{APP_NAME}</span>
+                <span className="text-sidebar-foreground font-extrabold text-2xl tracking-tight leading-none block">{APP_NAME}</span>
               </div>
             )}
           </div>

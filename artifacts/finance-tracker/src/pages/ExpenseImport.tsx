@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
+import { Progress } from '@/components/ui/progress';
 import { useToast } from '@/hooks/use-toast';
 import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports } from '../hooks/useFinanceData';
 import { cn } from '@/lib/utils';
@@ -38,6 +39,7 @@ export default function ExpenseImport() {
   const [parsed, setParsed] = useState<ProcessedRow[]>([]);
   const [selectedAccountId, setSelectedAccountId] = useState('');
   const [importing, setImporting] = useState(false);
+  const [importProgress, setImportProgress] = useState<number | null>(null);
 
   const accounts = useAccounts().data || [];
   const categories = useCategories().data || [];
@@ -193,6 +195,8 @@ export default function ExpenseImport() {
   async function doImport() {
     if (!selectedAccountId) { toast({ title: 'Please select an account', variant: 'destructive' }); return; }
     setImporting(true);
+    setImportProgress(0);
+    await new Promise(r => setTimeout(r, 10)); // Force render before blocking
     
     const validRows = parsed.filter(r => r.valid);
     const txs: LedgerTransaction[] = validRows.map(r => ({
@@ -216,8 +220,16 @@ export default function ExpenseImport() {
     
     const toImport = txs.filter(t => !existingIds.has(t.importId!));
     
-    await db.ledgerTransactions.bulkAdd(toImport);
+    const chunkSize = 50;
+    for (let i = 0; i < toImport.length; i += chunkSize) {
+      const chunk = toImport.slice(i, i + chunkSize);
+      await db.ledgerTransactions.bulkAdd(chunk);
+      setImportProgress(Math.round(((i + chunk.length) / toImport.length) * 100));
+      await new Promise(r => setTimeout(r, 50));
+    }
+    
     setImporting(false);
+    setImportProgress(null);
     setStep('done');
     toast({ title: `Imported ${toImport.length} transactions. ${txs.length - toImport.length} duplicates skipped.` });
   }
@@ -381,11 +393,22 @@ export default function ExpenseImport() {
               </table>
             </div>
           </div>
-          <div className="flex gap-3 justify-end mt-4">
-            <Button variant="outline" onClick={() => setStep('upload')}>Back</Button>
-            <Button onClick={doImport} disabled={importing || parsed.filter(r => r.valid).length === 0 || !selectedAccountId}>
-              {importing ? 'Importing...' : `Import ${parsed.filter(r => r.valid).length} Transactions`}
-            </Button>
+          <div className="flex flex-col gap-4 mt-4 items-end">
+            <div className="flex gap-3">
+              <Button variant="outline" onClick={() => setStep('upload')} disabled={importing}>Back</Button>
+              <Button onClick={doImport} disabled={importing || parsed.filter(r => r.valid).length === 0 || !selectedAccountId}>
+                {importing ? 'Importing...' : `Import ${parsed.filter(r => r.valid).length} Transactions`}
+              </Button>
+            </div>
+            {importing && importProgress !== null && (
+              <div className="space-y-1.5 w-full max-w-sm">
+                <div className="flex justify-between text-xs text-muted-foreground font-medium">
+                  <span>Import progress</span>
+                  <span>{importProgress}%</span>
+                </div>
+                <Progress value={importProgress} className="h-2" />
+              </div>
+            )}
           </div>
         </div>
       )}

@@ -359,12 +359,12 @@ export default function ImportPage() {
       return {
         id: generateId(), accountId: selectedAccountId,
         securityId: sec?.id || null, date: r.date!, type,
-        shares: r.shares ?? null, price: r.price ?? null, amount: r.amount,
-        commission: r.commission ?? null, currency: r.currency, notes: r.notes || null,
+        shares: r.shares ?? null, pricePerShare: r.price ?? null, amount: r.amount,
+        commission: r.commission ?? null, currency: r.currency, description: r.notes || null,
         distributionClassification: (r.classification as Transaction['distributionClassification']) || null,
         splitRatio: r.splitRatio ?? null,
         approved: true, createdAt: new Date().toISOString(),
-      };
+      } as any;
     });
     
     const chunkSize = 25;
@@ -374,6 +374,12 @@ export default function ImportPage() {
       setImportProgress(Math.round(((i + chunk.length) / txs.length) * 100));
       await new Promise(r => setTimeout(r, 50));
     }
+    
+    // Recalculate holdings for the account
+    await fetch(`/api/finance/accounts/${selectedAccountId}/recalculate-holdings`, { 
+      method: 'POST',
+      headers: { 'Authorization': `Bearer ${localStorage.getItem('finney_token')}` }
+    });
     
       setImporting(false);
       setImportProgress(null);

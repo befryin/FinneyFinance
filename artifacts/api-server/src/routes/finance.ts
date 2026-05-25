@@ -130,5 +130,60 @@ router.post("/accounts/:accountId/transactions", async (req: AuthRequest, res) =
   });
   res.json({ success: true });
 });
+router.post("/accounts/:accountId/recalculate-holdings", async (req: AuthRequest, res) => {
+  const { accountId } = req.params;
+  const canEdit = await checkAccountAccess(req, accountId, "edit");
+  if (!canEdit) {
+    res.status(403).json({ error: "Forbidden" });
+    return;
+  }
+
+  const txs = await db.select().from(transactions).where(eq(transactions.accountId, accountId));
+  
+  const holdingsMap = new Map<string, { shares: number, costBase: number }>();
+  for (const tx of txs) {
+    if (!tx.securityId) continue;
+    const isBuy = tx.type === 'Buy' || tx.type === 'Reinvested Dividend';
+    const isSell = tx.type === 'Sell';
+    if (!isBuy && !isSell) continue;
+
+    const current = holdingsMap.get(tx.securityId) || { shares: 0, costBase: 0 };
+    const shares = tx.shares || 0;
+    const amount = tx.amount || 0;
+
+    if (isBuy) {
+      current.shares += shares;
+      current.costBase += amount;
+    } else if (isSell) {
+      if (current.shares > 0) {
+        const avgCost = current.costBase / current.shares;
+        current.shares -= shares;
+        current.costBase -= shares * avgCost;
+      }
+    }
+    holdingsMap.set(tx.securityId, current);
+  }
+
+  await db.delete(holdings).where(eq(holdings.accountId, accountId));
+
+  const newHoldings = [];
+  for (const [secId, data] of holdingsMap.entries()) {
+    if (data.shares > 0.0001) {
+      newHoldings.push({
+        id: crypto.randomUUID(),
+        accountId,
+        securityId: secId,
+        shares: data.shares,
+        averageCost: data.costBase / data.shares
+      });
+    }
+  }
+
+  if (newHoldings.length > 0) {
+    await db.insert(holdings).values(newHoldings);
+  }
+
+  res.json({ success: true });
+});
 
 export default router;

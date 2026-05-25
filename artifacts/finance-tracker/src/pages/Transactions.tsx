@@ -59,7 +59,7 @@ export default function Transactions() {
     if (search) {
       const sec = t.securityId ? secMap.get(t.securityId) : null;
       const q = search.toLowerCase();
-      if (!sec?.ticker.toLowerCase().includes(q) && !sec?.name.toLowerCase().includes(q) && !t.notes?.toLowerCase().includes(q)) return false;
+      if (!sec?.symbol?.toLowerCase().includes(q) && !sec?.name.toLowerCase().includes(q) && !(t as any).description?.toLowerCase().includes(q)) return false;
     }
     return true;
   });
@@ -102,12 +102,25 @@ export default function Transactions() {
       await db.transactions.add({ id: crypto.randomUUID(), ...data, createdAt: new Date().toISOString() });
       toast({ title: 'Transaction added' });
     }
+    
+    await fetch(`/api/finance/accounts/${form.accountId}/recalculate-holdings`, { 
+      method: 'POST',
+      headers: { 'Authorization': `Bearer ${localStorage.getItem('finney_token')}` }
+    });
+    
     clearDraft();
     setDialogOpen(false);
   }
 
   async function deleteTx(id: string) {
+    const t = allTx.find(x => x.id === id);
     await db.transactions.delete(id);
+    if (t?.accountId) {
+      await fetch(`/api/finance/accounts/${t.accountId}/recalculate-holdings`, { 
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${localStorage.getItem('finney_token')}` }
+      });
+    }
     toast({ title: 'Transaction deleted' });
   }
 
@@ -182,13 +195,13 @@ export default function Transactions() {
                     <td className="px-3 py-2 text-xs font-mono">{t.date.split('T')[0]}</td>
                     <td className="px-3 py-2 text-xs">{acct?.name || '—'}</td>
                     <td className="px-3 py-2 text-xs">
-                      {sec ? <span className="font-mono font-semibold bg-muted px-1.5 py-0.5 rounded">{sec.ticker}</span> : <span className="text-muted-foreground">—</span>}
+                      {sec ? <span className="font-mono font-semibold bg-muted px-1.5 py-0.5 rounded">{(sec as any).symbol || sec.ticker}</span> : <span className="text-muted-foreground">—</span>}
                     </td>
                     <td className="px-3 py-2">
                       <Badge className={cn('text-xs border-0 px-1.5 py-0', TYPE_COLORS[t.type] || 'bg-gray-100 text-gray-700')}>{t.type}</Badge>
                     </td>
                     <td className="px-3 py-2 text-right text-xs font-mono">{t.shares != null ? t.shares : '—'}</td>
-                    <td className="px-3 py-2 text-right text-xs font-mono">{t.price != null ? formatCurrency(t.price, t.currency) : '—'}</td>
+                    <td className="px-3 py-2 text-right text-xs font-mono">{((t as any).pricePerShare ?? t.price) != null ? formatCurrency(((t as any).pricePerShare ?? t.price), t.currency) : '—'}</td>
                     <td className="px-3 py-2 text-right text-xs font-mono font-semibold">{formatCurrency(t.amount, t.currency)}</td>
                     <td className="px-3 py-2 text-right text-xs font-mono">{t.commission ? formatCurrency(t.commission, t.currency) : '—'}</td>
                     <td className="px-3 py-2 text-xs text-muted-foreground">{t.distributionClassification || '—'}</td>

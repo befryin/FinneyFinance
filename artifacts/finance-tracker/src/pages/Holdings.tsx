@@ -53,7 +53,8 @@ export default function Holdings() {
     const portfolio = acct ? portfolioMap.get(acct.portfolioId) : null;
     const price = sec ? priceMap.get(sec.ticker) : null;
     
-    let marketValue = h.bookValue;
+    let bookValue = h.bookValue ?? (h.shares * h.averageCost);
+    let marketValue = bookValue;
     if (price && sec && acct) {
       let rawMarketValue = h.shares * price.price;
       const priceCcy = price.currency || sec.currency;
@@ -65,9 +66,9 @@ export default function Holdings() {
       marketValue = rawMarketValue;
     }
     
-    const gain = marketValue - h.bookValue;
-    const gainPct = h.bookValue > 0 ? (gain / h.bookValue) * 100 : 0;
-    return { ...h, sec, acct, portfolio, price, marketValue, gain, gainPct };
+    const gain = marketValue - bookValue;
+    const gainPct = bookValue > 0 ? (gain / bookValue) * 100 : 0;
+    return { ...h, bookValue, sec, acct, portfolio, price, marketValue, gain, gainPct };
   });
 
   let rows = enriched;

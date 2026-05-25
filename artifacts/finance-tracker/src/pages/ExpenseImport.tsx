@@ -205,9 +205,9 @@ export default function ExpenseImport() {
         date: r.date,
         payee: r.payee,
         amount: r.amount,
-        categoryId: r.assignedCategoryId || undefined,
+        categoryId: r.assignedCategoryId || null,
         isSplit: false,
-        memo: r.memo,
+        memo: r.memo || null,
         tags: [],
         status: 'cleared',
         importId: `${selectedAccountId}-${r.date}-${r.amount}-${r.payee}`, // Simple dup prevention

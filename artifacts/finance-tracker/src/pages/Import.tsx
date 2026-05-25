@@ -332,11 +332,11 @@ export default function ImportPage() {
       if (matched) type = matched as Transaction['type'];
       return {
         id: generateId(), accountId: selectedAccountId,
-        securityId: sec?.id, date: r.date!, type,
-        shares: r.shares, price: r.price, amount: r.amount,
-        commission: r.commission, currency: r.currency, notes: r.notes,
-        distributionClassification: r.classification as Transaction['distributionClassification'],
-        splitRatio: r.splitRatio,
+        securityId: sec?.id || null, date: r.date!, type,
+        shares: r.shares ?? null, price: r.price ?? null, amount: r.amount,
+        commission: r.commission ?? null, currency: r.currency, notes: r.notes || null,
+        distributionClassification: (r.classification as Transaction['distributionClassification']) || null,
+        splitRatio: r.splitRatio ?? null,
         approved: true, createdAt: new Date().toISOString(),
       };
     });

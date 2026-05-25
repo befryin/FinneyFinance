@@ -52,20 +52,22 @@ export default function Layout({ children }: { children: React.ReactNode }) {
       <aside className={cn("flex-shrink-0 flex flex-col bg-sidebar border-r border-sidebar-border shadow-[4px_0_24px_-12px_rgba(0,0,0,0.1)] z-10 transition-all duration-300", isSidebarCollapsed ? "w-20" : "w-64")}>
         <div className={cn("py-5 border-b border-sidebar-border/50 h-[72px] flex items-center transition-all duration-300", isSidebarCollapsed ? "px-4" : "px-6")}>
           <div className="flex items-center gap-2">
-            <div className="w-12 h-12 rounded-xl shrink-0 overflow-hidden shadow-lg border border-sidebar-border/50 bg-background flex items-center justify-center p-0.5">
-              <img src="/logo.png" alt="Finney" className="w-full h-full object-cover rounded-lg" />
-            </div>
+            <Link href="/" className="flex items-center gap-2 cursor-pointer hover:opacity-90 transition-opacity">
+              <div className="w-[52px] h-[52px] rounded-xl shrink-0 overflow-hidden shadow-lg border-2 border-sidebar-border/50 bg-background flex items-center justify-center">
+                <img src="/logo.png" alt="Finney" className="w-full h-full object-cover scale-[1.35]" />
+              </div>
+              {!isSidebarCollapsed && (
+                <div className="whitespace-nowrap overflow-hidden transition-all duration-300 ml-1">
+                  <span className="text-sidebar-foreground font-extrabold text-[32px] tracking-tight leading-none block">{APP_NAME}</span>
+                </div>
+              )}
+            </Link>
             <button
               onClick={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
-              className="flex items-center justify-center w-6 h-6 rounded-md hover:bg-sidebar-accent/50 text-sidebar-foreground/60 hover:text-sidebar-foreground transition-colors"
+              className="ml-auto flex items-center justify-center w-6 h-6 rounded-md hover:bg-sidebar-accent/50 text-sidebar-foreground/60 hover:text-sidebar-foreground transition-colors"
             >
               {isSidebarCollapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
             </button>
-            {!isSidebarCollapsed && (
-              <div className="whitespace-nowrap overflow-hidden transition-all duration-300 ml-1">
-                <span className="text-sidebar-foreground font-extrabold text-2xl tracking-tight leading-none block">{APP_NAME}</span>
-              </div>
-            )}
           </div>
         </div>
         <nav className="flex-1 px-3 py-6 space-y-8 overflow-y-auto hover-scrollbar overflow-x-hidden">

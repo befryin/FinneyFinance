@@ -261,7 +261,7 @@ export default function ImportPage() {
   }
 
   function buildPreview() {
-    const secByTicker = new Map((securities || []).map(s => [s.ticker.toUpperCase(), s]));
+    const secByTicker = new Map((securities || []).map(s => [((s as any).ticker || (s as any).symbol).toUpperCase(), s]));
     const rows: ParsedRow[] = rawRows.map((r, i) => {
       const dateRaw = mapping.date ? r[mapping.date] : '';
       const date = parseDate(dateRaw);
@@ -325,7 +325,7 @@ export default function ImportPage() {
       setImportProgress(0);
       await new Promise(r => setTimeout(r, 10)); // Force render before blocking
 
-      const secByTicker = new Map((securities || []).map(s => [s.ticker.toUpperCase(), s]));
+      const secByTicker = new Map((securities || []).map(s => [((s as any).ticker || (s as any).symbol).toUpperCase(), s]));
     const validRows = parsed.filter(r => r.valid);
     
     const missingTickers = new Set<string>();
@@ -338,6 +338,7 @@ export default function ImportPage() {
       const newSec = {
         id: generateId(),
         ticker: ticker,
+        symbol: ticker,
         name: isSynthetic ? `Synthetic Security (${ticker})` : `${ticker} (Auto-added)`,
         currency: 'CAD' as const,
         type: isSynthetic ? 'Other' as const : 'Stock' as const,
@@ -656,6 +657,11 @@ export default function ImportPage() {
               )}
             </div>
             <div className="flex items-center gap-2">
+              {parsed.filter(r => !r.valid).length > 0 && (
+                <Button variant="ghost" size="sm" className="h-8 text-rose-600 hover:text-rose-700 hover:bg-rose-50" onClick={() => setParsed(p => p.filter(r => r.valid))}>
+                  Remove Invalid
+                </Button>
+              )}
               <input 
                 type="checkbox" 
                 id="show-errors"
@@ -702,8 +708,9 @@ export default function ImportPage() {
                       </td>
                       <td className="px-3 py-1.5 text-right font-mono">{r.shares ?? '—'}</td>
                       <td className="px-3 py-1.5 text-right font-mono">{r.amount}</td>
-                      <td className="px-3 py-1.5 text-right">
+                      <td className="px-3 py-1.5 text-right flex justify-end gap-1">
                         <Button variant="ghost" size="sm" className="h-6 px-2 text-xs" onClick={() => { setResolveRowIdx(r.originalIndex); setResolveData(r); }}>Resolve</Button>
+                        <Button variant="ghost" size="sm" className="h-6 px-2 text-xs text-rose-500 hover:text-rose-600 hover:bg-rose-50" onClick={() => setParsed(p => p.filter(x => x.originalIndex !== r.originalIndex))}>Delete</Button>
                       </td>
                     </tr>
                   ))}

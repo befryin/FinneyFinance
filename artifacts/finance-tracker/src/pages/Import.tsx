@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import { db, type Transaction } from '@/lib/db';
 import { parseCSV, parseDate, type ColumnMapping } from '@/lib/csvUtils';
 import { Upload, ChevronRight, Check, AlertCircle, Wand2 } from 'lucide-react';
@@ -6,12 +6,16 @@ import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Progress } from '@/components/ui/progress';
 import { useToast } from '@/hooks/use-toast';
 import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports } from '../hooks/useFinanceData';
 import { cn } from '@/lib/utils';
 import { searchSymbols, type SearchResult } from '@/lib/marketData';
+import { generateId } from '@/lib/utils';
 
-const TX_TYPES = ['Buy', 'Sell', 'Dividend', 'Interest', 'Contribution', 'Withdrawal', 'Transfer In', 'Transfer Out', 'Distribution', 'Return of Capital', 'Capital Gain Distribution', 'Fee', 'Reinvested Dividend'] as const;
+const TX_TYPES = ['Buy', 'Sell', 'Dividend', 'Interest', 'Contribution', 'Withdrawal', 'Transfer In', 'Transfer Out', 'Distribution', 'Return of Capital', 'Capital Gain Distribution', 'Fee', 'Reinvested Dividend', 'Stock Split', 'Tax'] as const;
 
 const APP_FIELDS = [
   { key: 'date', label: 'Date', required: true },
@@ -25,14 +29,16 @@ const APP_FIELDS = [
   { key: 'currency', label: 'Currency', required: false },
   { key: 'notes', label: 'Notes', required: false },
   { key: 'classification', label: 'Distribution Classification', required: false },
+  { key: 'splitRatio', label: 'Split Ratio (e.g. 2 for 2:1)', required: false },
 ] as const;
 
 type Step = 'upload' | 'map' | 'map-actions' | 'resolve-tickers' | 'preview' | 'done';
 
 type ParsedRow = {
+  originalIndex: number;
   date: string | null; type: string; amount: number; ticker?: string;
   shares?: number; price?: number; commission?: number; currency: 'CAD' | 'USD';
-  notes?: string; classification?: string; valid: boolean; error?: string;
+  notes?: string; classification?: string; splitRatio?: number; valid: boolean; error?: string;
   isNewSecurity?: boolean;
 };
 
@@ -47,14 +53,62 @@ export default function ImportPage() {
   const [parsed, setParsed] = useState<ParsedRow[]>([]);
   const [selectedAccountId, setSelectedAccountId] = useState('');
   const [importing, setImporting] = useState(false);
+  const [autoMapCash, setAutoMapCash] = useState(true);
 
   // Resolution state
-  const [tickerResolutions, setTickerResolutions] = useState<Record<string, string>>({});
+  const [tickerResolutions, setTickerResolutions] = useState<Record<string, string>>(() => {
+    try {
+      const saved = localStorage.getItem('finney_ticker_resolutions');
+      return saved ? JSON.parse(saved) : {};
+    } catch {
+      return {};
+    }
+  });
+  
+  useEffect(() => {
+    localStorage.setItem('finney_ticker_resolutions', JSON.stringify(tickerResolutions));
+  }, [tickerResolutions]);
   const [tickerSuggestions, setTickerSuggestions] = useState<Record<string, SearchResult[]>>({});
   const [resolvingTickers, setResolvingTickers] = useState(false);
+  const [searchTimeouts, setSearchTimeouts] = useState<Record<string, NodeJS.Timeout>>({});
+  
+  // Preview enhancements
+  const [showErrorsOnly, setShowErrorsOnly] = useState(false);
+  const [sortConfig, setSortConfig] = useState<{ key: keyof ParsedRow; direction: 'asc' | 'desc' } | null>(null);
+  const [importProgress, setImportProgress] = useState<number | null>(null);
+  const [resolveRowIdx, setResolveRowIdx] = useState<number | null>(null);
+  const [resolveData, setResolveData] = useState<Partial<ParsedRow>>({});
 
-  const accounts = useAccounts().data || [];
+  const accountsData = useAccounts().data || [];
+  const accounts = [...accountsData]; 
+  const [newlyCreatedAccount, setNewlyCreatedAccount] = useState<{id: string, name: string, type: string} | null>(null);
+  
+  if (newlyCreatedAccount && !accounts.find(a => a.id === newlyCreatedAccount.id)) {
+    accounts.push(newlyCreatedAccount as any);
+  }
+
   const securities = useSecurities().data || [];
+
+  const [showCreateDialog, setShowCreateDialog] = useState(false);
+  const [newPortName, setNewPortName] = useState('');
+  const [newAccName, setNewAccName] = useState('');
+  const [newAccType, setNewAccType] = useState('RRSP');
+  const [newAccCurrency, setNewAccCurrency] = useState('CAD');
+
+  async function handleCreatePortfolioAndAccount() {
+    if (!newPortName.trim() || !newAccName.trim()) return;
+    const portId = generateId();
+    const accId = generateId();
+    await db.portfolios.add({ id: portId, name: newPortName, baseCurrency: 'CAD', createdAt: new Date().toISOString() });
+    await db.accounts.add({
+      id: accId, portfolioId: portId, name: newAccName, type: newAccType, 
+      currency: newAccCurrency, institution: '', cashBalance: 0, createdAt: new Date().toISOString()
+    });
+    setNewlyCreatedAccount({ id: accId, name: newAccName, type: newAccType });
+    setSelectedAccountId(accId);
+    setShowCreateDialog(false);
+    toast({ title: 'Portfolio and Account created!' });
+  }
 
   async function handleFile(file: File) {
     try {
@@ -76,6 +130,7 @@ export default function ImportPage() {
           currency: ['currency', 'ccy'],
           notes: ['notes', 'description', 'memo', 'comment'],
           classification: ['classification', 'income type', 'distribution type'],
+          splitRatio: ['split', 'ratio'],
         };
         const matches = patterns[field.key] || [field.key];
         for (const hdr of h) {
@@ -156,7 +211,6 @@ export default function ImportPage() {
     const suggestions: Record<string, SearchResult[]> = {};
     const resolutions: Record<string, string> = {};
     
-    // Fetch sequentially to avoid rate limiting
     for (const name of missing) {
       const results = await searchSymbols(name);
       suggestions[name] = results;
@@ -168,14 +222,47 @@ export default function ImportPage() {
     setResolvingTickers(false);
   }
 
+  function handleCustomTickerChange(name: string, value: string) {
+    setTickerResolutions(m => ({ ...m, [name]: value.toUpperCase() }));
+    if (searchTimeouts[name]) clearTimeout(searchTimeouts[name]);
+    if (value.length >= 2) {
+      const timer = setTimeout(async () => {
+        const localMatches = securities
+          .filter(s => s.ticker.toLowerCase().includes(value.toLowerCase()) || s.name.toLowerCase().includes(value.toLowerCase()))
+          .slice(0, 3)
+          .map(s => ({ symbol: s.ticker, shortname: s.name, exchange: s.exchange || 'Local', type: s.type }));
+          
+        const res = await searchSymbols(value);
+        const combined: SearchResult[] = [...localMatches];
+        for (const r of res) {
+          if (!combined.some(c => c.symbol === r.symbol)) combined.push(r);
+        }
+        setTickerSuggestions(m => ({ ...m, [name]: combined.slice(0, 6) }));
+      }, 400);
+      setSearchTimeouts(m => ({ ...m, [name]: timer }));
+    }
+  }
+
   function buildPreview() {
     const secByTicker = new Map((securities || []).map(s => [s.ticker.toUpperCase(), s]));
     const rows: ParsedRow[] = rawRows.map((r, i) => {
       const dateRaw = mapping.date ? r[mapping.date] : '';
       const date = parseDate(dateRaw);
       const rawType = (mapping.type ? r[mapping.type] : '').trim();
-      const typeStr = actionMapping[rawType] || rawType || 'Buy';
-      const amountRaw = parseFloat((mapping.amount ? r[mapping.amount] : '0').replace(/[$,]/g, '')) || 0;
+      const typeStrOriginal = actionMapping[rawType] || rawType || 'Buy';
+      
+      const amountRawStr = (mapping.amount ? r[mapping.amount] : '0').trim().replace(/[$, ]/g, '');
+      let isNegative = false;
+      let cleanAmountStr = amountRawStr;
+      if (cleanAmountStr.startsWith('(') && cleanAmountStr.endsWith(')')) {
+        isNegative = true;
+        cleanAmountStr = cleanAmountStr.substring(1, cleanAmountStr.length - 1);
+      } else if (cleanAmountStr.startsWith('-')) {
+        isNegative = true;
+        cleanAmountStr = cleanAmountStr.substring(1);
+      }
+      const amountRaw = (parseFloat(cleanAmountStr) || 0) * (isNegative ? -1 : 1);
+      let typeStr = typeStrOriginal;
       let ticker = mapping.ticker ? r[mapping.ticker]?.trim().toUpperCase() : undefined;
       const secName = mapping.securityName ? r[mapping.securityName]?.trim() : undefined;
       
@@ -189,12 +276,19 @@ export default function ImportPage() {
       const currency = (mapping.currency ? r[mapping.currency] : 'CAD') as 'CAD' | 'USD';
       const notes = mapping.notes ? r[mapping.notes] : undefined;
       const classification = mapping.classification ? r[mapping.classification] : undefined;
+      const splitRatio = mapping.splitRatio ? parseFloat(r[mapping.splitRatio]) || undefined : undefined;
+
+      if (autoMapCash && !ticker && amountRaw !== 0) {
+        if (!rawType || !actionMapping[rawType] || actionMapping[rawType] === 'Cash' || typeStrOriginal === 'Cash') {
+          typeStr = amountRaw < 0 ? 'Withdrawal' : 'Contribution';
+        }
+      }
 
       let error: string | undefined;
       if (!date) error = `Row ${i + 1}: Invalid date "${dateRaw}"`;
       if (!amountRaw && amountRaw !== 0) error = `Row ${i + 1}: Invalid amount`;
 
-      return { date, type: typeStr, amount: amountRaw, ticker, shares, price, commission, currency, notes, classification, valid: !error, error, isNewSecurity };
+      return { originalIndex: i + 2, date, type: typeStr, amount: Math.abs(amountRaw), ticker, shares, price, commission, currency, notes, classification, splitRatio, valid: !error, error, isNewSecurity };
     });
     setParsed(rows);
     setStep('preview');
@@ -202,11 +296,14 @@ export default function ImportPage() {
 
   async function doImport() {
     if (!selectedAccountId) { toast({ title: 'Please select an account', variant: 'destructive' }); return; }
-    setImporting(true);
-    const secByTicker = new Map((securities || []).map(s => [s.ticker.toUpperCase(), s]));
+    try {
+      setImporting(true);
+      setImportProgress(0);
+      await new Promise(r => setTimeout(r, 10)); // Force render before blocking
+
+      const secByTicker = new Map((securities || []).map(s => [s.ticker.toUpperCase(), s]));
     const validRows = parsed.filter(r => r.valid);
     
-    // Auto-create missing securities
     const missingTickers = new Set<string>();
     validRows.forEach(r => {
       if (r.ticker && !secByTicker.has(r.ticker)) missingTickers.add(r.ticker);
@@ -214,7 +311,7 @@ export default function ImportPage() {
     
     for (const ticker of missingTickers) {
       const newSec = {
-        id: crypto.randomUUID(),
+        id: generateId(),
         ticker: ticker,
         name: `${ticker} (Auto-added)`,
         currency: 'CAD' as const,
@@ -229,24 +326,39 @@ export default function ImportPage() {
 
     const txs: Transaction[] = validRows.map(r => {
       const sec = r.ticker ? secByTicker.get(r.ticker) : undefined;
-      // Match type
       let type: Transaction['type'] = 'Buy';
       const typeStr = r.type.trim();
       const matched = TX_TYPES.find(t => t.toLowerCase() === typeStr.toLowerCase());
-      if (matched) type = matched;
+      if (matched) type = matched as Transaction['type'];
       return {
-        id: crypto.randomUUID(), accountId: selectedAccountId,
+        id: generateId(), accountId: selectedAccountId,
         securityId: sec?.id, date: r.date!, type,
         shares: r.shares, price: r.price, amount: r.amount,
         commission: r.commission, currency: r.currency, notes: r.notes,
         distributionClassification: r.classification as Transaction['distributionClassification'],
+        splitRatio: r.splitRatio,
         approved: true, createdAt: new Date().toISOString(),
       };
     });
-    await db.transactions.bulkAdd(txs);
-    setImporting(false);
-    setStep('done');
-    toast({ title: `Imported ${txs.length} transactions` });
+    
+    const chunkSize = 25;
+    for (let i = 0; i < txs.length; i += chunkSize) {
+      const chunk = txs.slice(i, i + chunkSize);
+      await db.transactions.bulkAdd(chunk);
+      setImportProgress(Math.round(((i + chunk.length) / txs.length) * 100));
+      await new Promise(r => setTimeout(r, 50));
+    }
+    
+      setImporting(false);
+      setImportProgress(null);
+      setStep('done');
+      toast({ title: `Imported ${txs.length} transactions` });
+    } catch (err: any) {
+      console.error('Import failed', err);
+      toast({ title: 'Import failed', description: err.message || 'An error occurred during import', variant: 'destructive' });
+      setImporting(false);
+      setImportProgress(null);
+    }
   }
 
   const STEPS: { key: string; label: string }[] = [
@@ -258,10 +370,46 @@ export default function ImportPage() {
     { key: 'done', label: 'Complete' },
   ];
 
+  const sortedParsed = [...parsed].sort((a, b) => {
+    if (!sortConfig) return 0;
+    const { key, direction } = sortConfig;
+    let valA = a[key] as any;
+    let valB = b[key] as any;
+    
+    if (typeof valA === 'string' && typeof valB === 'string') {
+      return direction === 'asc' ? valA.localeCompare(valB) : valB.localeCompare(valA);
+    }
+    if (typeof valA === 'number' && typeof valB === 'number') {
+      return direction === 'asc' ? valA - valB : valB - valA;
+    }
+    if (key === 'valid') {
+      const aVal = a.valid ? 1 : 0;
+      const bVal = b.valid ? 1 : 0;
+      return direction === 'asc' ? aVal - bVal : bVal - aVal;
+    }
+    return 0;
+  });
+
+  const displayedParsed = showErrorsOnly ? sortedParsed.filter(r => !r.valid) : sortedParsed;
+
+  const handleSort = (key: keyof ParsedRow) => {
+    setSortConfig(current => {
+      if (current?.key === key) {
+        return current.direction === 'asc' ? { key, direction: 'desc' } : null;
+      }
+      return { key, direction: 'asc' };
+    });
+  };
+
+  const SortIcon = ({ column }: { column: keyof ParsedRow }) => {
+    if (sortConfig?.key !== column) return null;
+    return <span className="ml-1 inline-block text-[10px]">{sortConfig.direction === 'asc' ? '▲' : '▼'}</span>;
+  };
+
   const stepIdx = STEPS.findIndex(s => s.key === step);
 
   return (
-    <div className="p-6 space-y-6 max-w-3xl">
+    <div className="p-6 space-y-6">
       <div>
         <h1 className="text-2xl font-bold">Import Transactions</h1>
         <p className="text-muted-foreground text-sm">Import from CSV with custom column mapping</p>
@@ -327,12 +475,17 @@ export default function ImportPage() {
           </div>
           <div className="space-y-1.5">
             <Label>Import into account</Label>
-            <Select value={selectedAccountId} onValueChange={setSelectedAccountId}>
-              <SelectTrigger className="w-64" data-testid="select-import-account"><SelectValue placeholder="Select account" /></SelectTrigger>
-              <SelectContent>
-                {(accounts || []).map(a => <SelectItem key={a.id} value={a.id}>{a.name} ({a.type})</SelectItem>)}
-              </SelectContent>
-            </Select>
+            <div className="flex items-center gap-2">
+              <Select value={selectedAccountId} onValueChange={setSelectedAccountId}>
+                <SelectTrigger className="w-64" data-testid="select-import-account"><SelectValue placeholder="Select account" /></SelectTrigger>
+                <SelectContent>
+                  {(accounts || []).map(a => <SelectItem key={a.id} value={a.id}>{a.name} ({a.type})</SelectItem>)}
+                </SelectContent>
+              </Select>
+              <Button variant="outline" size="sm" onClick={() => setShowCreateDialog(true)}>
+                New Portfolio
+              </Button>
+            </div>
           </div>
           <div className="flex gap-3">
             <Button variant="outline" onClick={() => setStep('upload')} data-testid="button-import-back">Back</Button>
@@ -361,6 +514,20 @@ export default function ImportPage() {
               </div>
             ))}
           </div>
+          
+          <div className="pt-4 border-t border-border flex items-center gap-2 mt-4">
+            <input 
+              type="checkbox" 
+              id="auto-map-cash"
+              checked={autoMapCash}
+              onChange={e => setAutoMapCash(e.target.checked)}
+              className="h-4 w-4 rounded border-gray-300 text-primary focus:ring-primary"
+            />
+            <Label htmlFor="auto-map-cash" className="font-normal cursor-pointer">
+              Automatically map unmapped cash flows to Contribution / Withdrawal based on amount (+/-)
+            </Label>
+          </div>
+
           <div className="flex gap-3 mt-6">
             <Button variant="outline" onClick={() => setStep('map')}>Back</Button>
             <Button onClick={prepareTickers}>Next Step</Button>
@@ -379,61 +546,66 @@ export default function ImportPage() {
               <p className="text-sm text-muted-foreground">Fetching ticker suggestions from Yahoo Finance...</p>
             </div>
           ) : (
-            <div className="space-y-4 max-h-[400px] overflow-y-auto pr-2">
-              {Object.keys(tickerResolutions).map(name => {
-                const suggestions = tickerSuggestions[name] || [];
-                return (
-                  <div key={name} className="p-4 rounded-lg border border-border bg-card space-y-3">
-                    <div className="flex justify-between items-start gap-4">
-                      <div>
-                        <p className="text-sm font-semibold">{name}</p>
-                        <p className="text-xs text-muted-foreground">Missing Ticker</p>
-                      </div>
-                    </div>
-                    
-                    <div className="space-y-2">
-                      {suggestions.length > 0 ? (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                          {suggestions.map(s => (
-                            <div 
-                              key={s.symbol}
-                              onClick={() => setTickerResolutions(m => ({ ...m, [name]: s.symbol }))}
-                              className={cn(
-                                "p-2 rounded-md border text-left cursor-pointer transition-colors",
-                                tickerResolutions[name] === s.symbol 
-                                  ? "border-primary bg-primary/5 ring-1 ring-primary" 
-                                  : "border-border hover:border-primary/50 hover:bg-muted/30"
-                              )}
-                            >
-                              <div className="flex justify-between items-center mb-1">
-                                <span className="font-bold text-sm">{s.symbol}</span>
-                                <Badge variant="secondary" className="text-[10px] py-0 px-1.5">{s.exchange}</Badge>
+            <div className="rounded-lg border border-border overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs">
+                  <thead className="bg-muted/50 border-b border-border">
+                    <tr>
+                      <th className="text-left px-4 py-2 font-medium text-muted-foreground w-[25%]">Security Name</th>
+                      <th className="text-left px-4 py-2 font-medium text-muted-foreground w-[55%]">Suggested Tickers</th>
+                      <th className="text-left px-4 py-2 font-medium text-muted-foreground w-[20%]">Custom / Search</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {Object.keys(tickerResolutions).map(name => {
+                      const suggestions = tickerSuggestions[name] || [];
+                      return (
+                        <tr key={name} className="hover:bg-muted/30">
+                          <td className="px-4 py-3 align-top">
+                            <p className="text-sm font-semibold text-primary">{name}</p>
+                            <p className="text-[10px] text-muted-foreground mt-0.5">Missing Ticker</p>
+                          </td>
+                          <td className="px-4 py-3 align-top">
+                            {suggestions.length > 0 ? (
+                              <div className="flex flex-wrap gap-1.5">
+                                {suggestions.slice(0, 5).map(s => (
+                                  <div 
+                                    key={s.symbol}
+                                    onClick={() => setTickerResolutions(m => ({ ...m, [name]: s.symbol }))}
+                                    className={cn(
+                                      "p-1.5 rounded-md border text-left cursor-pointer transition-colors w-[140px] flex-shrink-0",
+                                      tickerResolutions[name] === s.symbol 
+                                        ? "border-primary bg-primary/10 ring-1 ring-primary" 
+                                        : "border-border hover:border-primary/50 hover:bg-muted/50 bg-background"
+                                    )}
+                                  >
+                                    <div className="flex items-center gap-1.5">
+                                      <span className="font-bold text-xs truncate max-w-[80px]">{s.symbol}</span>
+                                      <span className="text-[9px] text-muted-foreground truncate">{s.exchange}</span>
+                                    </div>
+                                    <p className="text-[10px] text-muted-foreground truncate mt-0.5" title={s.shortname}>{s.shortname}</p>
+                                  </div>
+                                ))}
                               </div>
-                              <p className="text-xs text-muted-foreground truncate">{s.shortname}</p>
-                              <p className="text-[10px] text-muted-foreground/70 uppercase mt-0.5">{s.type}</p>
-                            </div>
-                          ))}
-                        </div>
-                      ) : (
-                        <p className="text-xs text-amber-600 bg-amber-50 p-2 rounded border border-amber-200">No suggestions found. Please enter manually.</p>
-                      )}
-                      
-                      <div className="pt-2">
-                        <Label className="text-xs mb-1.5 block">Custom Ticker / Override</Label>
-                        <div className="flex gap-2">
-                          <input 
-                            type="text" 
-                            className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                            placeholder="e.g. AAPL"
-                            value={tickerResolutions[name]}
-                            onChange={e => setTickerResolutions(m => ({ ...m, [name]: e.target.value.toUpperCase() }))}
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
+                            ) : (
+                              <span className="text-[11px] font-medium text-amber-700 bg-amber-50 px-2 py-1 rounded border border-amber-200">No suggestions found.</span>
+                            )}
+                          </td>
+                          <td className="px-4 py-3 align-top">
+                            <input 
+                              type="text" 
+                              className="flex h-8 w-full rounded-md border border-input bg-transparent px-2.5 py-1 text-sm shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                              placeholder="Type to search..."
+                              value={tickerResolutions[name]}
+                              onChange={e => handleCustomTickerChange(name, e.target.value)}
+                            />
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
 
@@ -447,32 +619,49 @@ export default function ImportPage() {
       {/* Step 3: Preview */}
       {step === 'preview' && (
         <div className="space-y-4">
-          <div className="flex items-center gap-3">
-            <Badge className={cn('border-0', parsed.filter(r => r.valid).length > 0 ? 'bg-emerald-100 text-emerald-700' : 'bg-gray-100 text-gray-600')}>
-              {parsed.filter(r => r.valid).length} valid
-            </Badge>
-            {parsed.filter(r => !r.valid).length > 0 && (
-              <Badge className="border-0 bg-rose-100 text-rose-700">
-                {parsed.filter(r => !r.valid).length} errors
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <Badge className={cn('border-0', parsed.filter(r => r.valid).length > 0 ? 'bg-emerald-100 text-emerald-700' : 'bg-gray-100 text-gray-600')}>
+                {parsed.filter(r => r.valid).length} valid
               </Badge>
-            )}
+              {parsed.filter(r => !r.valid).length > 0 && (
+                <Badge className="border-0 bg-rose-100 text-rose-700">
+                  {parsed.filter(r => !r.valid).length} errors
+                </Badge>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <input 
+                type="checkbox" 
+                id="show-errors"
+                checked={showErrorsOnly}
+                onChange={e => setShowErrorsOnly(e.target.checked)}
+                className="h-4 w-4 rounded border-gray-300 text-primary focus:ring-primary"
+              />
+              <Label htmlFor="show-errors" className="font-normal cursor-pointer text-sm">
+                Show errors only
+              </Label>
+            </div>
           </div>
           <div className="rounded-lg border border-border overflow-hidden">
             <div className="overflow-x-auto max-h-[400px]">
               <table className="w-full text-xs">
                 <thead className="sticky top-0 bg-muted/80">
                   <tr className="border-b border-border">
-                    <th className="text-left px-3 py-2 font-medium text-muted-foreground">Status</th>
-                    <th className="text-left px-3 py-2 font-medium text-muted-foreground">Date</th>
-                    <th className="text-left px-3 py-2 font-medium text-muted-foreground">Type</th>
-                    <th className="text-left px-3 py-2 font-medium text-muted-foreground">Ticker</th>
-                    <th className="text-right px-3 py-2 font-medium text-muted-foreground">Shares</th>
-                    <th className="text-right px-3 py-2 font-medium text-muted-foreground">Amount</th>
+                    <th className="text-left px-3 py-2 font-medium text-muted-foreground cursor-pointer hover:bg-muted" onClick={() => handleSort('originalIndex')}>Row <SortIcon column="originalIndex"/></th>
+                    <th className="text-left px-3 py-2 font-medium text-muted-foreground cursor-pointer hover:bg-muted" onClick={() => handleSort('valid')}>Status <SortIcon column="valid"/></th>
+                    <th className="text-left px-3 py-2 font-medium text-muted-foreground cursor-pointer hover:bg-muted" onClick={() => handleSort('date')}>Date <SortIcon column="date"/></th>
+                    <th className="text-left px-3 py-2 font-medium text-muted-foreground cursor-pointer hover:bg-muted" onClick={() => handleSort('type')}>Type <SortIcon column="type"/></th>
+                    <th className="text-left px-3 py-2 font-medium text-muted-foreground cursor-pointer hover:bg-muted" onClick={() => handleSort('ticker')}>Ticker <SortIcon column="ticker"/></th>
+                    <th className="text-right px-3 py-2 font-medium text-muted-foreground cursor-pointer hover:bg-muted" onClick={() => handleSort('shares')}>Shares <SortIcon column="shares"/></th>
+                    <th className="text-right px-3 py-2 font-medium text-muted-foreground cursor-pointer hover:bg-muted" onClick={() => handleSort('amount')}>Amount <SortIcon column="amount"/></th>
+                    <th className="px-3 py-2"></th>
                   </tr>
                 </thead>
                 <tbody>
-                  {parsed.map((r, i) => (
-                    <tr key={i} data-testid={`row-preview-${i}`} className={cn('border-b border-border last:border-0', !r.valid && 'bg-rose-50')}>
+                  {displayedParsed.map((r, i) => (
+                    <tr key={r.originalIndex} data-testid={`row-preview-${r.originalIndex}`} className={cn('border-b border-border last:border-0', !r.valid && 'bg-rose-50')}>
+                      <td className="px-3 py-1.5 font-mono text-muted-foreground">{r.originalIndex}</td>
                       <td className="px-3 py-1.5">
                         {r.valid ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <AlertCircle className="h-3.5 w-3.5 text-rose-500" aria-label={r.error} />}
                       </td>
@@ -488,17 +677,31 @@ export default function ImportPage() {
                       </td>
                       <td className="px-3 py-1.5 text-right font-mono">{r.shares ?? '—'}</td>
                       <td className="px-3 py-1.5 text-right font-mono">{r.amount}</td>
+                      <td className="px-3 py-1.5 text-right">
+                        <Button variant="ghost" size="sm" className="h-6 px-2 text-xs" onClick={() => { setResolveRowIdx(r.originalIndex); setResolveData(r); }}>Resolve</Button>
+                      </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
           </div>
-          <div className="flex gap-3">
-            <Button variant="outline" onClick={() => setStep('map')} data-testid="button-preview-back">Back</Button>
-            <Button onClick={doImport} disabled={importing || parsed.filter(r => r.valid).length === 0} data-testid="button-confirm-import">
-              {importing ? 'Importing...' : `Import ${parsed.filter(r => r.valid).length} Transactions`}
-            </Button>
+          <div className="flex flex-col gap-4">
+            <div className="flex gap-3">
+              <Button variant="outline" onClick={() => setStep('map')} data-testid="button-preview-back" disabled={importing}>Back</Button>
+              <Button onClick={doImport} disabled={importing || parsed.filter(r => r.valid).length === 0} data-testid="button-confirm-import">
+                {importing ? `Importing...` : `Import ${parsed.filter(r => r.valid).length} Transactions`}
+              </Button>
+            </div>
+            {importing && importProgress !== null && (
+              <div className="space-y-1.5 max-w-sm">
+                <div className="flex justify-between text-xs text-muted-foreground font-medium">
+                  <span>Import progress</span>
+                  <span>{importProgress}%</span>
+                </div>
+                <Progress value={importProgress} className="h-2" />
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -516,6 +719,93 @@ export default function ImportPage() {
           </Button>
         </div>
       )}
+
+      {/* Create Portfolio/Account Dialog */}
+      <Dialog open={showCreateDialog} onOpenChange={setShowCreateDialog}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>New Portfolio & Account</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4 py-2">
+            <div className="space-y-1.5">
+              <Label>Portfolio Name</Label>
+              <Input value={newPortName} onChange={e => setNewPortName(e.target.value)} placeholder="e.g. Retirement Savings" />
+            </div>
+            <div className="space-y-1.5">
+              <Label>Account Name</Label>
+              <Input value={newAccName} onChange={e => setNewAccName(e.target.value)} placeholder="e.g. Wealthsimple RRSP" />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label>Account Type</Label>
+                <Select value={newAccType} onValueChange={setNewAccType}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {(['RRSP', 'TFSA', 'RESP', 'Non-Registered', 'LIRA', 'FHSA'] as const).map(t => (
+                      <SelectItem key={t} value={t}>{t}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label>Currency</Label>
+                <Select value={newAccCurrency} onValueChange={setNewAccCurrency}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="CAD">CAD</SelectItem>
+                    <SelectItem value="USD">USD</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setShowCreateDialog(false)}>Cancel</Button>
+            <Button onClick={handleCreatePortfolioAndAccount} disabled={!newPortName.trim() || !newAccName.trim()}>Create</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      
+      {/* Resolve Dialog */}
+      <Dialog open={resolveRowIdx !== null} onOpenChange={(open) => !open && setResolveRowIdx(null)}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>Resolve Row {resolveData.originalIndex}</DialogTitle></DialogHeader>
+          <div className="grid grid-cols-2 gap-4 py-4">
+            <div className="space-y-2"><Label>Date</Label><Input value={resolveData.date || ''} onChange={e => setResolveData(d => ({ ...d, date: e.target.value }))} /></div>
+            <div className="space-y-2">
+              <Label>Type</Label>
+              <Select value={resolveData.type || ''} onValueChange={v => setResolveData(d => ({ ...d, type: v }))}>
+                <SelectTrigger><SelectValue placeholder="Select type" /></SelectTrigger>
+                <SelectContent>{TX_TYPES.map(t => <SelectItem key={t} value={t}>{t}</SelectItem>)}</SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2"><Label>Ticker</Label><Input value={resolveData.ticker || ''} onChange={e => setResolveData(d => ({ ...d, ticker: e.target.value.toUpperCase() }))} /></div>
+            <div className="space-y-2"><Label>Amount</Label><Input type="number" step="0.01" value={resolveData.amount || 0} onChange={e => setResolveData(d => ({ ...d, amount: parseFloat(e.target.value) || 0 }))} /></div>
+            <div className="space-y-2"><Label>Shares</Label><Input type="number" step="0.0001" value={resolveData.shares || ''} onChange={e => setResolveData(d => ({ ...d, shares: parseFloat(e.target.value) || undefined }))} /></div>
+            <div className="space-y-2"><Label>Price</Label><Input type="number" step="0.01" value={resolveData.price || ''} onChange={e => setResolveData(d => ({ ...d, price: parseFloat(e.target.value) || undefined }))} /></div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setResolveRowIdx(null)}>Cancel</Button>
+            <Button onClick={() => {
+              if (resolveRowIdx !== null) {
+                const newParsed = [...parsed];
+                const targetIdx = newParsed.findIndex(r => r.originalIndex === resolveRowIdx);
+                if (targetIdx !== -1) {
+                  const updated = { ...newParsed[targetIdx], ...resolveData };
+                  let err;
+                  if (!parseDate(updated.date || '')) err = 'Invalid date';
+                  else if (!updated.amount && updated.amount !== 0) err = 'Invalid amount';
+                  updated.valid = !err;
+                  updated.error = err;
+                  newParsed[targetIdx] = updated as ParsedRow;
+                  setParsed(newParsed);
+                }
+              }
+              setResolveRowIdx(null);
+            }}>Save</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

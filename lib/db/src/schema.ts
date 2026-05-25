@@ -43,7 +43,7 @@ export const transactions = sqliteTable("transactions", {
   id: text("id").primaryKey(),
   accountId: text("account_id").notNull(),
   date: text("date").notNull(),
-  type: text("type").notNull(), // 'buy', 'sell', 'dividend', 'deposit', 'withdrawal', 'interest', 'fee'
+  type: text("type").notNull(), // 'buy', 'sell', 'dividend', 'deposit', 'withdrawal', 'interest', 'fee', 'Stock Split'
   amount: real("amount").notNull(),
   currency: text("currency").notNull(),
   securityId: text("security_id"),
@@ -53,6 +53,7 @@ export const transactions = sqliteTable("transactions", {
   categoryId: text("category_id"),
   description: text("description"),
   isManual: integer("is_manual", { mode: "boolean" }).notNull().default(false),
+  splitRatio: real("split_ratio"),
 });
 
 export const holdings = sqliteTable("holdings", {

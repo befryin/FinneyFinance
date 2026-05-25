@@ -35,7 +35,7 @@ export interface Transaction {
   accountId: string;
   securityId?: string; // null for cash transactions
   date: string; // ISO date
-  type: 'Buy' | 'Sell' | 'Dividend' | 'Interest' | 'Contribution' | 'Withdrawal' | 'Transfer In' | 'Transfer Out' | 'Distribution' | 'Return of Capital' | 'Capital Gain Distribution' | 'Fee' | 'Reinvested Dividend';
+  type: 'Buy' | 'Sell' | 'Dividend' | 'Interest' | 'Contribution' | 'Withdrawal' | 'Transfer In' | 'Transfer Out' | 'Distribution' | 'Return of Capital' | 'Capital Gain Distribution' | 'Fee' | 'Reinvested Dividend' | 'Stock Split';
   shares?: number;
   price?: number; // per share
   amount: number; // total dollar amount (always positive)
@@ -43,6 +43,7 @@ export interface Transaction {
   currency: 'CAD' | 'USD';
   notes?: string;
   distributionClassification?: 'Dividend' | 'Capital Gain' | 'Return of Capital' | 'Foreign Income' | 'Other Income';
+  splitRatio?: number;
   taxYear?: number;
   approved: boolean; // for pending distribution imports
   importBatch?: string;

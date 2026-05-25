@@ -11,7 +11,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
-import { cn } from '@/lib/utils';
+import { cn, generateId } from '@/lib/utils';
 
 const ACCOUNT_TYPE_COLORS: Record<string, string> = {
   RRSP: 'bg-blue-100 text-blue-700',
@@ -84,7 +84,7 @@ export default function Portfolios() {
       await db.portfolios.update(portfolioDialog.editing.id, { name: portfolioForm.name, description: portfolioForm.description });
       toast({ title: 'Portfolio updated' });
     } else {
-      await db.portfolios.add({ id: crypto.randomUUID(), name: portfolioForm.name, description: portfolioForm.description, createdAt: new Date().toISOString() });
+      await db.portfolios.add({ id: generateId(), name: portfolioForm.name, description: portfolioForm.description, baseCurrency: 'CAD', createdAt: new Date().toISOString() });
       toast({ title: 'Portfolio created' });
     }
     setPortfolioDialog({ open: false });
@@ -125,7 +125,7 @@ export default function Portfolios() {
       await db.accounts.update(accountDialog.editing.id, data);
       toast({ title: 'Account updated' });
     } else {
-      await db.accounts.add({ id: crypto.randomUUID(), ...data, createdAt: new Date().toISOString() });
+      await db.accounts.add({ id: generateId(), ...data, createdAt: new Date().toISOString() });
       toast({ title: 'Account created' });
     }
     setAccountDialog({ open: false });

@@ -87,6 +87,25 @@ router.post("/accounts", async (req: AuthRequest, res) => {
 // Transactions
 router.get("/accounts/:accountId/transactions", async (req: AuthRequest, res) => {
   const { accountId } = req.params;
+  
+  if (accountId === "all") {
+    if (req.user?.role === "admin") {
+      const txs = await db.select().from(transactions);
+      res.json(txs);
+      return;
+    } else {
+      const perms = await db.select().from(accountPermissions).where(eq(accountPermissions.userId, req.user!.id));
+      const allowedIds = perms.map(p => p.accountId);
+      if (allowedIds.length === 0) {
+        res.json([]);
+        return;
+      }
+      const txs = await db.select().from(transactions).where(inArray(transactions.accountId, allowedIds));
+      res.json(txs);
+      return;
+    }
+  }
+
   const canView = await checkAccountAccess(req, accountId, "view");
   if (!canView) {
     res.status(403).json({ error: "Forbidden" });

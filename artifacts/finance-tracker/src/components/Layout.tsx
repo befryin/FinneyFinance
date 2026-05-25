@@ -1,7 +1,7 @@
 import { Link, useLocation } from 'wouter';
 import {
   LayoutDashboard, Briefcase, TrendingUp, List, Upload, Download,
-  PieChart, BarChart3, Wallet, Settings, ChevronRight, Calculator,
+  PieChart, BarChart3, Wallet, Settings, ChevronRight, ChevronLeft, Calculator,
   Landmark, ReceiptText, Tags
 } from 'lucide-react';
 import { useState } from 'react';
@@ -68,7 +68,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             )}
           </div>
         </div>
-        <nav className="flex-1 px-3 py-6 space-y-8 overflow-y-auto custom-scrollbar overflow-x-hidden">
+        <nav className="flex-1 px-3 py-6 space-y-8 overflow-y-auto hover-scrollbar overflow-x-hidden">
           <div>
             {!isSidebarCollapsed && (
               <button onClick={() => toggleSection('overview')} className="w-full flex items-center justify-between px-3 mb-3 group">

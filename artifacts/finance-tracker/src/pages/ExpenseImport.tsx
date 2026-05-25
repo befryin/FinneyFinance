@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo } from 'react';
+import { useState, useCallback, useMemo, useEffect } from 'react';
 import { db, type ExpenseCategory, type LedgerTransaction } from '@/lib/db';
 import { parseFile, type ParsedTransaction } from '@/lib/importUtils';
 import { parseDate } from '@/lib/csvUtils';
@@ -42,6 +42,19 @@ export default function ExpenseImport() {
   const accounts = useAccounts().data || [];
   const categories = useCategories().data || [];
   const rules = useRules().data || [];
+
+  const [categoryResolutions, setCategoryResolutions] = useState<Record<string, string>>(() => {
+    try {
+      const saved = localStorage.getItem('finney_expense_category_resolutions');
+      return saved ? JSON.parse(saved) : {};
+    } catch {
+      return {};
+    }
+  });
+
+  useEffect(() => {
+    localStorage.setItem('finney_expense_category_resolutions', JSON.stringify(categoryResolutions));
+  }, [categoryResolutions]);
 
   const bankingAccounts = useMemo(() => {
     return (accounts || []).filter(a => ['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit'].includes(a.type as string));
@@ -147,6 +160,13 @@ export default function ExpenseImport() {
           }
         }
         
+        if (!assignedCategoryId) {
+          const res = categoryResolutions[tx.payee.trim()];
+          if (res) {
+            assignedCategoryId = res;
+          }
+        }
+        
         processed.push({
           ...tx,
           assignedCategoryId,
@@ -212,7 +232,7 @@ export default function ExpenseImport() {
   const stepIdx = STEPS.findIndex(s => s.key === step);
 
   return (
-    <div className="p-6 space-y-6 max-w-4xl">
+    <div className="p-6 space-y-6 ">
       <div>
         <h1 className="text-2xl font-bold">Import Everyday Transactions</h1>
         <p className="text-muted-foreground text-sm">Import from CSV, QIF, or OFX with auto-categorization</p>
@@ -330,6 +350,10 @@ export default function ExpenseImport() {
                             const newParsed = [...parsed];
                             newParsed[i].assignedCategoryId = val === 'none' ? undefined : val;
                             setParsed(newParsed);
+                            
+                            if (val !== 'none') {
+                              setCategoryResolutions(prev => ({ ...prev, [r.payee.trim()]: val }));
+                            }
                           }}
                         >
                           <SelectTrigger className="h-8 text-xs">

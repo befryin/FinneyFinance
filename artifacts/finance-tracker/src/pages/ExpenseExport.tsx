@@ -40,7 +40,7 @@ export default function ExpenseExport() {
   }
 
   return (
-    <div className="p-6 space-y-6 max-w-4xl">
+    <div className="p-6 space-y-6 ">
       <div>
         <h1 className="text-2xl font-bold">Export Everyday Transactions</h1>
         <p className="text-muted-foreground text-sm">Download your ledger data in CSV, QIF, or OFX formats.</p>
@@ -48,7 +48,7 @@ export default function ExpenseExport() {
 
       <Card>
         <CardContent className="p-6 space-y-6">
-          <div className="space-y-3 max-w-sm">
+          <div className="space-y-3 ">
             <Label>Select Account to Export</Label>
             <Select value={selectedAccountId} onValueChange={setSelectedAccountId}>
               <SelectTrigger>

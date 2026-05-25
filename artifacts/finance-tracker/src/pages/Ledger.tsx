@@ -181,7 +181,7 @@ export default function Ledger() {
       </div>
 
       <div className="flex gap-3 items-center bg-card p-3 rounded-lg border shadow-sm">
-        <div className="relative flex-1 max-w-sm">
+        <div className="relative flex-1 ">
           <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
           <Input 
             placeholder="Search payee or memo..." 
@@ -281,7 +281,7 @@ export default function Ledger() {
       </div>
 
       <Dialog open={dialog.open} onOpenChange={o => setDialog({ open: o })}>
-        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+        <DialogContent className=" max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{dialog.editing ? 'Edit Transaction' : 'New Transaction'}</DialogTitle>
           </DialogHeader>

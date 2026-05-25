@@ -97,7 +97,7 @@ router.get("/search", async (req, res) => {
       .slice(0, 5)
       .map((q: any) => ({
         symbol: q.symbol,
-        shortname: q.shortname || q.longname,
+        shortname: q.longname || q.shortname || "",
         exchange: q.exchDisp || q.exchange,
         type: q.quoteType,
       }));

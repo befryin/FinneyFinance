@@ -8,10 +8,13 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { PieChart, Pie, Cell, Tooltip as RechartsTooltip, ResponsiveContainer, Legend, LineChart, Line, XAxis, YAxis, CartesianGrid, Area, AreaChart, ComposedChart, Bar } from 'recharts';
-import { TrendingUp, TrendingDown, ArrowRightLeft, DollarSign, Briefcase, Activity } from 'lucide-react';
+import { TrendingUp, TrendingDown, ArrowRightLeft, DollarSign, Briefcase, Activity, RefreshCw } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { fetchQuotes } from '@/lib/marketData';
 import { APP_NAME } from '@/config';
+import { MarketOverview } from '@/components/MarketOverview';
+import { MarketNews } from '@/components/MarketNews';
 
 const CHART_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#ef4444', '#06b6d4', '#ec4899', '#84cc16'];
 
@@ -19,6 +22,8 @@ export default function OverviewDashboard() {
   const [period, setPeriod] = useState<string>('ytd');
   const [customStart, setCustomStart] = useState('');
   const [customEnd, setCustomEnd] = useState('');
+  const [refreshTrigger, setRefreshTrigger] = useState(0);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   
   const [usdCadRate, setUsdCadRate] = useState<number | null>(null);
 
@@ -245,13 +250,9 @@ export default function OverviewDashboard() {
   }, [selectedCategory, bankingData, accMap]);
 
   return (
-    <div className="p-6 space-y-6 max-w-7xl">
+    <div className="p-6 pt-2 space-y-4">
       {/* Header & Date Range */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold">{APP_NAME} Overview</h1>
-          <p className="text-muted-foreground text-sm">Combined Net Worth & Cash Flow</p>
-        </div>
+      <div className="flex flex-col md:flex-row md:items-center justify-end gap-4">
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-2">
             <Select value={period} onValueChange={setPeriod}>
@@ -273,11 +274,29 @@ export default function OverviewDashboard() {
               <Input type="date" value={customEnd} onChange={e => setCustomEnd(e.target.value)} className="w-36" />
             </div>
           )}
+          <Button 
+            variant="outline" 
+            size="icon" 
+            onClick={() => {
+              setIsRefreshing(true);
+              setRefreshTrigger(prev => prev + 1);
+              setTimeout(() => setIsRefreshing(false), 1000);
+            }} 
+            title="Refresh Markets"
+          >
+            <RefreshCw className={cn("h-4 w-4", isRefreshing && "animate-spin")} />
+          </Button>
         </div>
       </div>
 
-      {/* KPI Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
+      {/* Market Overview Ticker */}
+      <MarketOverview refreshTrigger={refreshTrigger} />
+
+      <div className="grid grid-cols-1 xl:grid-cols-4 gap-6">
+        
+        <div className="xl:col-span-3 space-y-6">
+          {/* KPI Cards */}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
         <Card className="glass-card bg-gradient-to-br from-indigo-500 to-blue-700 text-white border-none shadow-lg shadow-blue-500/20 hover:scale-[1.02] hover:-translate-y-1 transition-all duration-300">
           <CardContent className="p-6">
             <p className="text-xs text-white/80 uppercase tracking-widest font-bold flex items-center gap-2 mb-2">
@@ -434,8 +453,12 @@ export default function OverviewDashboard() {
             )}
           </CardContent>
         </Card>
-
       </div>
     </div>
+    <div className="xl:col-span-1">
+      <MarketNews refreshTrigger={refreshTrigger} />
+    </div>
+  </div>
+</div>
   );
 }

@@ -190,3 +190,12 @@
     @apply bg-card/60 backdrop-blur-xl border border-border shadow-sm;
   }
 }
+
+.hide-scrollbar::-webkit-scrollbar { display: none; }
+.hide-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+.hover-scrollbar::-webkit-scrollbar { width: 6px; }
+.hover-scrollbar::-webkit-scrollbar-track { background: transparent; }
+.hover-scrollbar::-webkit-scrollbar-thumb { background: transparent; border-radius: 10px; }
+.hover-scrollbar:hover::-webkit-scrollbar-thumb { background: rgba(150, 150, 150, 0.3); }
+.dark .hover-scrollbar:hover::-webkit-scrollbar-thumb { background: rgba(150, 150, 150, 0.5); }

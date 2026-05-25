@@ -9,6 +9,7 @@ import adminRouter from "./admin";
 import financeRouter from "./finance";
 import backupRouter from "./backup";
 import dbRouter from "./db";
+import marketsRouter from "./markets";
 
 const router: IRouter = Router();
 
@@ -23,5 +24,6 @@ router.use("/admin", adminRouter);
 router.use("/finance", financeRouter);
 router.use("/backup", backupRouter);
 router.use("/db", dbRouter);
+router.use("/markets", marketsRouter);
 
 export default router;

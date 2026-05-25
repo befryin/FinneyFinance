@@ -223,7 +223,7 @@ export default function Transactions() {
 
       {/* Add/Edit Dialog */}
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="max-w-lg">
+        <DialogContent className="">
           <DialogHeader><DialogTitle>{form.id ? 'Edit Transaction' : 'New Transaction'}</DialogTitle></DialogHeader>
           <div className="grid grid-cols-2 gap-3 py-2">
             <div className="space-y-1.5">

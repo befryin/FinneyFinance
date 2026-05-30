@@ -59,14 +59,14 @@ export default function Distributions() {
   // Annual tax summary — group approved distributions by year + ticker
   const annualSummary = useMemo(() => {
     const map = new Map<string, {
-      year: number; ticker: string;
+      year: number; symbol: string;
       dividend: number; capitalGain: number; roc: number;
       foreignIncome: number; otherIncome: number; total: number; count: number;
     }>();
     for (const item of (approved || [])) {
       const year = parseInt(item.exDate.slice(0, 4));
-      const key = `${year}|${item.ticker}`;
-      const e = map.get(key) ?? { year, ticker: item.ticker, dividend: 0, capitalGain: 0, roc: 0, foreignIncome: 0, otherIncome: 0, total: 0, count: 0 };
+      const key = `${year}|${item.symbol}`;
+      const e = map.get(key) ?? { year, symbol: item.symbol, dividend: 0, capitalGain: 0, roc: 0, foreignIncome: 0, otherIncome: 0, total: 0, count: 0 };
       e.dividend += item.breakdown.dividend ?? 0;
       e.capitalGain += item.breakdown.capitalGain ?? 0;
       e.roc += item.breakdown.returnOfCapital ?? 0;
@@ -76,12 +76,12 @@ export default function Distributions() {
       e.count += 1;
       map.set(key, e);
     }
-    return Array.from(map.values()).sort((a, b) => b.year - a.year || a.ticker.localeCompare(b.ticker));
+    return Array.from(map.values()).sort((a, b) => b.year - a.year || a.symbol.localeCompare(b.symbol));
   }, [approved]);
 
   async function approve(item: DistributionImport) {
     await db.distributionImports.update(item.id, { status: 'approved' });
-    const sec = await db.securities.where('ticker').equals(item.ticker.toUpperCase()).first();
+    const sec = await db.securities.where('ticker').equals(item.symbol.toUpperCase()).first();
     const accounts = await db.accounts.toArray();
     const holding = sec ? await db.holdings.where('securityId').equals(sec.id).first() : null;
     const accountId = holding?.accountId || accounts[0]?.id;
@@ -101,7 +101,7 @@ export default function Distributions() {
       
       await db.transactions.bulkAdd(txs);
     }
-    toast({ title: `Approved distribution for ${item.ticker}` });
+    toast({ title: `Approved distribution for ${item.symbol}` });
   }
 
   async function approveAll() {
@@ -176,7 +176,7 @@ export default function Distributions() {
       }
 
       const items: DistributionImport[] = rows.map(row => {
-        const ticker = (row['Ticker'] || row['ticker'] || row['Symbol'] || row['symbol'] || row['Fund'] || '').toString().trim().toUpperCase();
+        const symbol = (row['Ticker'] || row['ticker'] || row['Symbol'] || row['symbol'] || row['Fund'] || '').toString().trim().toUpperCase();
         let exDateRaw = row['Ex Date'] || row['ex_date'] || row['Ex-Date'] || row['date'] || row['Record Date'] || '';
         if (typeof exDateRaw === 'number') {
            // Excel date number
@@ -197,7 +197,7 @@ export default function Distributions() {
         const other = cleanNum(row['Other'] || row['other'] || row['Interest']);
         
         return {
-          id: crypto.randomUUID(), ticker, exDate, payDate: payDate || undefined,
+          id: crypto.randomUUID(), symbol, exDate, payDate: payDate || undefined,
           totalAmount: total || dividend + capitalGain + roc + foreign + other,
           breakdown: {
             dividend: dividend || undefined, capitalGain: capitalGain || undefined,
@@ -205,7 +205,7 @@ export default function Distributions() {
           },
           status: 'pending' as const, importedAt: new Date().toISOString(),
         };
-      }).filter((i: any) => i.ticker && i.exDate);
+      }).filter((i: any) => i.symbol && i.exDate);
       await db.distributionImports.bulkAdd(items);
       toast({ title: `Imported ${items.length} distribution records` });
     } catch (e) {
@@ -241,7 +241,7 @@ export default function Distributions() {
   async function importFetched() {
     const items: DistributionImport[] = fetchedPreview.map(d => ({
       id: crypto.randomUUID(),
-      ticker: d.symbol,
+      symbol: d.symbol,
       exDate: d.ex_date || new Date().toISOString().split('T')[0]!,
       payDate: d.pay_date,
       totalAmount: d.per_unit,
@@ -331,7 +331,7 @@ export default function Distributions() {
                       editingId === item.id ? (
                         /* ── Inline Edit Row ── */
                         <tr key={item.id} className="border-b border-border bg-blue-50">
-                          <td className="px-3 py-2 num font-semibold text-xs">{item.ticker}</td>
+                          <td className="px-3 py-2 num font-semibold text-xs">{item.symbol}</td>
                           <td className="px-3 py-2 text-xs text-muted-foreground">{item.exDate}</td>
                           <td colSpan={6} className="px-3 py-2">
                             <div className="flex flex-wrap gap-3 items-end">
@@ -364,7 +364,7 @@ export default function Distributions() {
                       ) : (
                         /* ── Normal Row ── */
                         <tr key={item.id} className="border-b border-border last:border-0 hover:bg-muted/20">
-                          <td className="px-3 py-2 num font-semibold text-xs">{item.ticker}</td>
+                          <td className="px-3 py-2 num font-semibold text-xs">{item.symbol}</td>
                           <td className="px-3 py-2 text-xs">{item.exDate}</td>
                           <td className="px-3 py-2 text-right text-xs font-semibold num">{formatCurrency(item.totalAmount)}</td>
                           <td className="px-3 py-2 text-right text-xs text-muted-foreground num">{item.breakdown.dividend ? formatCurrency(item.breakdown.dividend) : '—'}</td>
@@ -450,8 +450,8 @@ export default function Distributions() {
                         </thead>
                         <tbody>
                           {rows.map(r => (
-                            <tr key={r.ticker} className="border-b border-border last:border-0 hover:bg-muted/10">
-                              <td className="px-3 py-1.5 font-semibold num">{r.ticker}</td>
+                            <tr key={r.symbol} className="border-b border-border last:border-0 hover:bg-muted/10">
+                              <td className="px-3 py-1.5 font-semibold num">{r.symbol}</td>
                               <td className="px-3 py-1.5 text-right num text-muted-foreground">{r.dividend > 0 ? formatCurrency(r.dividend) : '—'}</td>
                               <td className="px-3 py-1.5 text-right num text-muted-foreground">{r.capitalGain > 0 ? formatCurrency(r.capitalGain) : '—'}</td>
                               <td className="px-3 py-1.5 text-right num">
@@ -555,7 +555,7 @@ export default function Distributions() {
                 <tbody>
                   {(history || []).map(item => (
                     <tr key={item.id} className="border-b border-border last:border-0 hover:bg-muted/20">
-                      <td className="px-3 py-2 num font-semibold text-xs">{item.ticker}</td>
+                      <td className="px-3 py-2 num font-semibold text-xs">{item.symbol}</td>
                       <td className="px-3 py-2 text-xs">{item.exDate}</td>
                       <td className="px-3 py-2 text-right text-xs font-semibold num">{formatCurrency(item.totalAmount)}</td>
                       <td className="px-3 py-2 text-right text-xs num">

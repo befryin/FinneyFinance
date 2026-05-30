@@ -1,5 +1,6 @@
-import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports } from '../hooks/useFinanceData';
+import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useAssetCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useAppSettings } from '../hooks/useFinanceData';
 import { useState, useMemo, useEffect } from 'react';
+import { useRefreshTimer } from '../hooks/useRefreshTimer';
 import { db } from '@/lib/db';
 import { formatCurrency, formatPercent } from '@/lib/csvUtils';
 import { startOfYear, endOfYear, startOfMonth, endOfMonth, subMonths, subYears, isWithinInterval, parseISO } from 'date-fns';
@@ -19,7 +20,8 @@ import { MarketNews } from '@/components/MarketNews';
 const CHART_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#ef4444', '#06b6d4', '#ec4899', '#84cc16'];
 
 export default function OverviewDashboard() {
-  const [period, setPeriod] = useState<string>('ytd');
+  const { timeAgo, updateRefreshTime } = useRefreshTimer();
+const [period, setPeriod] = useState<string>('ytd');
   const [customStart, setCustomStart] = useState('');
   const [customEnd, setCustomEnd] = useState('');
   const [refreshTrigger, setRefreshTrigger] = useState(0);
@@ -29,16 +31,35 @@ export default function OverviewDashboard() {
 
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
 
-  const portfolios = usePortfolios().data || [];
-  const accounts = useAccounts().data || [];
-  const holdings = useHoldings().data || [];
-  const securities = useSecurities().data || [];
-  const prices = usePrices().data || [];
+  const portfoliosQuery = usePortfolios();
+  const accountsQuery = useAccounts();
+  const holdingsQuery = useHoldings();
+  const securitiesQuery = useSecurities();
+  const pricesQuery = usePrices();
+  const contributionsQuery = useContributions();
+  const categoriesQuery = useCategories();
+  const assetCategoriesQuery = useAssetCategories();
+  const ledgerTxQuery = useLedgerTransactions();
+  const ledgerSplitsQuery = useLedgerSplits();
+  const allTransactionsQuery = useTransactions('all');
+  const appSettingsQuery = useAppSettings();
+
+  const homeCurrency = appSettingsQuery.data?.homeCurrency || 'CAD';
+
+  const portfolios = portfoliosQuery.data || [];
+  const accounts = accountsQuery.data || [];
+  const holdings = holdingsQuery.data || [];
+  const securities = securitiesQuery.data || [];
+  const prices = pricesQuery.data || [];
   
-  const categories = useCategories().data || [];
-  const ledgerTx = useLedgerTransactions().data || [];
-  const ledgerSplits = useLedgerSplits().data || [];
-  const investmentTransactions = useTransactions('all').data || [];
+  const contributions = contributionsQuery.data || [];
+  const categories = categoriesQuery.data || [];
+  const assetCategories = assetCategoriesQuery.data || [];
+  const ledgerTx = ledgerTxQuery.data || [];
+  const ledgerSplits = ledgerSplitsQuery.data || [];
+  const investmentTransactions = allTransactionsQuery.data || [];
+
+  const isLoading = portfoliosQuery.isLoading || accountsQuery.isLoading || holdingsQuery.isLoading || securitiesQuery.isLoading || pricesQuery.isLoading || contributionsQuery.isLoading || categoriesQuery.isLoading || assetCategoriesQuery.isLoading || ledgerTxQuery.isLoading || ledgerSplitsQuery.isLoading || allTransactionsQuery.isLoading || appSettingsQuery.isLoading;
 
   useEffect(() => {
     fetchQuotes(['USDCAD=X']).then(qs => {
@@ -81,59 +102,73 @@ export default function OverviewDashboard() {
 
   // Investment Calculations
   const investmentData = useMemo(() => {
-    const priceMap = new Map((prices || []).map(p => [p.ticker, p]));
+    const priceMap = new Map((prices || []).map(p => [p.symbol, p]));
     const securityMap = new Map((securities || []).map(s => [s.id, s]));
+    const accMap = new Map((accounts || []).filter(a => !!a.portfolioId).map(a => [a.id, a]));
     
     let totalMarketValue = 0;
     let cashTotal = 0;
+    const rate = usdCadRate || 1;
 
-    // Filter investment accounts vs banking accounts
-    const investmentAccounts = (accounts || []).filter(a => !!a.portfolioId);
-    
-    for (const acc of investmentAccounts) {
-      cashTotal += acc.currency === 'USD' ? acc.cashBalance * (usdCadRate || 1) : acc.cashBalance;
+    for (const acc of accMap.values()) {
+      if (acc.balances) {
+        if (homeCurrency === 'CAD') {
+          cashTotal += (acc.balances['CAD'] || 0) + (acc.balances['USD'] || 0) * rate;
+        } else {
+          cashTotal += (acc.balances['USD'] || 0) + (acc.balances['CAD'] || 0) / rate;
+        }
+      }
     }
 
-    const accIds = new Set(investmentAccounts.map(a => a.id));
-    const accMap = new Map(investmentAccounts.map(a => [a.id, a]));
-    const activeHoldings = (holdings || []).filter(h => accIds.has(h.accountId));
+    const activeHoldings = (holdings || []).filter(h => accMap.has(h.accountId));
 
     for (const h of activeHoldings) {
       const sec = securityMap.get(h.securityId);
-      const price = sec ? priceMap.get(sec.ticker) : null;
+      const price = sec ? priceMap.get(sec.symbol) : null;
       const acct = accMap.get(h.accountId);
       
-      let marketValue = h.bookValue;
+      const shares = Number(h.shares) || 0;
+      const avgCost = Number(h.averageCost) || 0;
+      const bookVal = (h.bookValue != null && !isNaN(Number(h.bookValue))) ? Number(h.bookValue) : (shares * avgCost);
+      let marketValue = bookVal;
+
       if (price && sec && acct) {
-        let rawMarketValue = h.shares * price.price;
         const priceCcy = price.currency || sec.currency;
-        if (priceCcy === 'USD' && acct.currency === 'CAD') {
-          rawMarketValue *= (usdCadRate || 1);
-        } else if (priceCcy === 'CAD' && acct.currency === 'USD') {
-          rawMarketValue /= (usdCadRate || 1);
-        }
-        marketValue = rawMarketValue;
+        let rawMV = shares * price.price;
+        // Step 1: price currency → account currency
+        if (priceCcy === 'USD' && acct.currency === 'CAD') rawMV *= rate;
+        else if (priceCcy === 'CAD' && acct.currency === 'USD') rawMV /= rate;
+        // Step 2: account currency → home currency
+        if (homeCurrency === 'CAD' && acct.currency === 'USD') rawMV *= rate;
+        else if (homeCurrency === 'USD' && acct.currency === 'CAD') rawMV /= rate;
+        marketValue = rawMV;
+      } else if (acct) {
+        // Fallback: convert book value from account currency to home currency
+        if (homeCurrency === 'CAD' && acct.currency === 'USD') marketValue *= rate;
+        else if (homeCurrency === 'USD' && acct.currency === 'CAD') marketValue /= rate;
       }
       
-      totalMarketValue += acct?.currency === 'USD' ? marketValue * (usdCadRate || 1) : marketValue;
+      totalMarketValue += isNaN(marketValue) ? 0 : marketValue;
     }
 
-    // Since we don't have historical portfolio value snapshots natively without calling historical prices,
-    // we just use current value for the KPI.
     return {
       totalMarketValue: totalMarketValue + cashTotal,
       cashTotal
     };
-  }, [accounts, holdings, securities, prices, usdCadRate]);
+  }, [accounts, holdings, securities, prices, usdCadRate, homeCurrency]);
 
   // Banking / Expense Calculations
   const bankingData = useMemo(() => {
     const bankingAccounts = (accounts || []).filter(a => !a.portfolioId);
     let totalCash = 0;
     for (const acc of bankingAccounts) {
-      // Very basic net cash. (Line of Credit and CC should ideally be negative in cashBalance or tracked via ledger, 
-      // but for simplicity we sum cashBalance).
-      totalCash += acc.currency === 'USD' ? acc.cashBalance * (usdCadRate || 1) : acc.cashBalance;
+      if (acc.balances) {
+        if (homeCurrency === 'CAD') {
+          totalCash += (acc.balances['CAD'] || 0) + (acc.balances['USD'] || 0) * (usdCadRate || 1);
+        } else {
+          totalCash += (acc.balances['USD'] || 0) + (acc.balances['CAD'] || 0) / (usdCadRate || 1);
+        }
+      }
     }
 
     const catMap = new Map((categories || []).map(c => [c.id, c]));
@@ -165,8 +200,8 @@ export default function OverviewDashboard() {
       totalIncome += t.amount;
     }
     
-    const expMap = new Map<string, number>(); // category -> amount
-    const catDetails = new Map<string, any[]>(); // category -> tx list
+    const expMap = new Map<string, number>();
+    const catDetails = new Map<string, any[]>();
 
     const validTxs = (ledgerTx || []).filter(t => {
       try {
@@ -176,7 +211,7 @@ export default function OverviewDashboard() {
     });
 
     for (const t of validTxs) {
-      if (t.transferAccountId) continue; // skip transfers
+      if (t.transferAccountId) continue;
 
       if (t.isSplit && ledgerSplits) {
         const txSplits = ledgerSplits.filter(s => s.transactionId === t.id);
@@ -222,11 +257,10 @@ export default function OverviewDashboard() {
       expensesByCategory,
       catDetails
     };
-  }, [accounts, ledgerTx, ledgerSplits, categories, investmentTransactions, dateRange, usdCadRate]);
+  }, [accounts, ledgerTx, ledgerSplits, categories, investmentTransactions, dateRange, usdCadRate, homeCurrency]);
 
   const totalNetWorth = investmentData.totalMarketValue + bankingData.totalCash;
 
-  // Build drill-down data
   const accMap = new Map((accounts || []).map(a => [a.id, a]));
   
   const drillDownDetails = useMemo(() => {
@@ -234,7 +268,6 @@ export default function OverviewDashboard() {
     
     const txs = bankingData.catDetails.get(selectedCategory) || [];
     
-    // Group by account
     const byAcc = new Map<string, number>();
     for (const t of txs) {
       const accName = accMap.get(t.accountId)?.name || 'Unknown';
@@ -245,13 +278,16 @@ export default function OverviewDashboard() {
       category: selectedCategory,
       total: bankingData.expensesByCategory.find(e => e.name === selectedCategory)?.value || 0,
       byAccount: Array.from(byAcc.entries()).map(([name, value]) => ({ name, value })).sort((a,b) => b.value - a.value),
-      transactions: [...txs].sort((a,b) => new Date(b.date).getTime() - new Date(a.date).getTime()).slice(0, 15) // top 15 recent
+      transactions: [...txs].sort((a,b) => new Date(b.date).getTime() - new Date(a.date).getTime()).slice(0, 15)
     };
   }, [selectedCategory, bankingData, accMap]);
 
+  if (isLoading) {
+    return <div className="p-8 flex justify-center"><RefreshCw className="h-6 w-6 animate-spin text-muted-foreground" /></div>;
+  }
+
   return (
     <div className="p-6 pt-2 space-y-4">
-      {/* Header & Date Range */}
       <div className="flex flex-col md:flex-row md:items-center justify-end gap-4">
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-2">
@@ -289,21 +325,19 @@ export default function OverviewDashboard() {
         </div>
       </div>
 
-      {/* Market Overview Ticker */}
       <MarketOverview refreshTrigger={refreshTrigger} />
 
       <div className="grid grid-cols-1 xl:grid-cols-4 gap-6">
         
         <div className="xl:col-span-3 space-y-6">
-          {/* KPI Cards */}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
         <Card className="glass-card bg-gradient-to-br from-indigo-500 to-blue-700 text-white border-none shadow-lg shadow-blue-500/20 hover:scale-[1.02] hover:-translate-y-1 transition-all duration-300">
           <CardContent className="p-6">
             <p className="text-xs text-white/80 uppercase tracking-widest font-bold flex items-center gap-2 mb-2">
               <div className="p-1.5 bg-white/20 rounded-md backdrop-blur-md"><Briefcase className="h-4 w-4 text-white" /></div> Total Net Worth
             </p>
-            <p className="text-4xl font-extrabold tracking-tight num drop-shadow-sm">{formatCurrency(totalNetWorth)}</p>
-            <p className="text-xs text-white/70 mt-2 font-medium">Investments + Bank Balances</p>
+            <p className="text-2xl font-extrabold tracking-tight num">{formatCurrency(totalNetWorth, homeCurrency)}</p>
+            <p className="text-xs text-white/70 mt-2 font-medium">Investments + Bank Balances · {homeCurrency}{usdCadRate ? ` · 1 USD = ${usdCadRate.toFixed(4)} CAD` : ''}</p>
           </CardContent>
         </Card>
         <Card className="glass-card hover:scale-[1.02] hover:-translate-y-1 transition-all duration-300 bg-gradient-to-br from-emerald-500/10 to-emerald-600/5 dark:from-emerald-500/20 dark:to-emerald-900/10 border-emerald-200/50 dark:border-emerald-800/50">
@@ -311,7 +345,7 @@ export default function OverviewDashboard() {
             <p className="text-xs text-emerald-600 dark:text-emerald-400 uppercase tracking-widest font-bold flex items-center gap-2 mb-2">
               <div className="p-1.5 bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 rounded-md"><TrendingUp className="h-4 w-4" /></div> Total Income
             </p>
-            <p className="text-4xl font-extrabold text-emerald-700 dark:text-emerald-400 num tracking-tight drop-shadow-sm">{formatCurrency(bankingData.totalIncome)}</p>
+            <p className="text-4xl font-extrabold text-emerald-700 dark:text-emerald-400 num tracking-tight drop-shadow-sm">{formatCurrency(bankingData.totalIncome, homeCurrency)}</p>
             <p className="text-xs text-emerald-600/70 dark:text-emerald-400/70 mt-2 font-medium">For selected period</p>
           </CardContent>
         </Card>
@@ -320,7 +354,7 @@ export default function OverviewDashboard() {
             <p className="text-xs text-rose-600 dark:text-rose-400 uppercase tracking-widest font-bold flex items-center gap-2 mb-2">
               <div className="p-1.5 bg-rose-500/20 text-rose-600 dark:text-rose-400 rounded-md"><TrendingDown className="h-4 w-4" /></div> Total Expenses
             </p>
-            <p className="text-4xl font-extrabold text-rose-700 dark:text-rose-400 num tracking-tight drop-shadow-sm">{formatCurrency(bankingData.totalExpenses)}</p>
+            <p className="text-4xl font-extrabold text-rose-700 dark:text-rose-400 num tracking-tight drop-shadow-sm">{formatCurrency(bankingData.totalExpenses, homeCurrency)}</p>
             <p className="text-xs text-rose-600/70 dark:text-rose-400/70 mt-2 font-medium">For selected period</p>
           </CardContent>
         </Card>
@@ -335,7 +369,7 @@ export default function OverviewDashboard() {
               <div className={cn("p-1.5 rounded-md", bankingData.netCashFlow >= 0 ? "bg-sky-500/20 text-sky-600 dark:text-sky-400" : "bg-amber-500/20 text-amber-600 dark:text-amber-400")}><Activity className="h-4 w-4" /></div> Net Cash Flow
             </p>
             <p className={cn("text-4xl font-extrabold num tracking-tight drop-shadow-sm", bankingData.netCashFlow >= 0 ? "text-sky-700 dark:text-sky-400" : "text-amber-700 dark:text-amber-400")}>
-              {formatCurrency(bankingData.netCashFlow)}
+              {formatCurrency(bankingData.netCashFlow, homeCurrency)}
             </p>
             <p className={cn("text-xs mt-2 font-medium", bankingData.netCashFlow >= 0 ? "text-sky-600/70 dark:text-sky-400/70" : "text-amber-600/70 dark:text-amber-400/70")}>
               Income minus Expenses
@@ -344,10 +378,8 @@ export default function OverviewDashboard() {
         </Card>
       </div>
 
-      {/* Main Content Area */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         
-        {/* Expenses by Category Pie Chart (Clickable) */}
         <Card className="lg:col-span-1">
           <CardHeader className="pb-2">
             <CardTitle className="text-base">Expenses by Category</CardTitle>
@@ -377,7 +409,7 @@ export default function OverviewDashboard() {
                         />
                       ))}
                     </Pie>
-                    <RechartsTooltip formatter={(v: number) => formatCurrency(v)} contentStyle={{ borderRadius: 8 }} />
+                    <RechartsTooltip formatter={(v: number) => formatCurrency(v, homeCurrency)} contentStyle={{ fontSize: 12, borderRadius: 6 }} />
                   </PieChart>
                 </ResponsiveContainer>
               </div>
@@ -462,3 +494,4 @@ export default function OverviewDashboard() {
 </div>
   );
 }
+

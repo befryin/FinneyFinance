@@ -63,7 +63,7 @@ export default function ExportPage() {
           date: t.date.split('T')[0],
           account: acct?.name || '',
           type: t.type,
-          ticker: sec?.ticker || '',
+          symbol: sec?.symbol || '',
           securityName: sec?.name || '',
           shares: t.shares ?? '',
           price: t.price ?? '',
@@ -92,7 +92,7 @@ export default function ExportPage() {
     const rows = txs.map(t => {
       const sec = t.securityId ? secMap.get(t.securityId) : null;
       const acct = acctMap.get(t.accountId);
-      return { date: t.date.split('T')[0], account: acct?.name || '', type: t.type, ticker: sec?.ticker || '', securityName: sec?.name || '', shares: t.shares ?? '', price: t.price ?? '', amount: t.amount, commission: t.commission ?? '', currency: t.currency, classification: t.distributionClassification || '', taxYear: t.taxYear ?? '', notes: t.notes || '' };
+      return { date: t.date.split('T')[0], account: acct?.name || '', type: t.type, symbol: sec?.symbol || '', securityName: sec?.name || '', shares: t.shares ?? '', price: t.price ?? '', amount: t.amount, commission: t.commission ?? '', currency: t.currency, classification: t.distributionClassification || '', taxYear: t.taxYear ?? '', notes: t.notes || '' };
     });
     setPreview(rows);
   }
@@ -195,3 +195,4 @@ export default function ExportPage() {
     </div>
   );
 }
+

@@ -1,18 +1,20 @@
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useRef, useEffect } from 'react';
 import { db, type Transaction } from '@/lib/db';
 import { parseCSV, parseDate, type ColumnMapping } from '@/lib/csvUtils';
 import { Upload, ChevronRight, Check, AlertCircle, Wand2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Progress } from '@/components/ui/progress';
 import { useToast } from '@/hooks/use-toast';
-import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports } from '../hooks/useFinanceData';
+import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useAssetCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports } from '../hooks/useFinanceData';
+import { useQueryClient } from '@tanstack/react-query';
 import { cn } from '@/lib/utils';
-import { searchSymbols, type SearchResult } from '@/lib/marketData';
+import { searchSymbols, inferAssetAllocations, type SearchResult } from '@/lib/marketData';
 import { generateId } from '@/lib/utils';
 
 const TX_TYPES = ['Buy', 'Sell', 'Dividend', 'Interest', 'Contribution', 'Withdrawal', 'Transfer In', 'Transfer Out', 'Distribution', 'Return of Capital', 'Capital Gain Distribution', 'Fee', 'Reinvested Dividend', 'Stock Split', 'Tax'] as const;
@@ -21,30 +23,35 @@ const APP_FIELDS = [
   { key: 'date', label: 'Date', required: true },
   { key: 'type', label: 'Transaction Type', required: true },
   { key: 'amount', label: 'Amount', required: true },
-  { key: 'ticker', label: 'Ticker / Symbol', required: false },
+  { key: 'symbol', label: 'Ticker / Symbol', required: false },
   { key: 'securityName', label: 'Security Name / Desc.', required: false },
   { key: 'shares', label: 'Shares / Units', required: false },
   { key: 'price', label: 'Price Per Share', required: false },
   { key: 'commission', label: 'Commission', required: false },
   { key: 'currency', label: 'Currency', required: false },
+  { key: 'targetCurrency', label: 'Target Currency', required: false },
+  { key: 'targetAmount', label: 'Target Amount (Received)', required: false },
   { key: 'notes', label: 'Notes', required: false },
   { key: 'classification', label: 'Distribution Classification', required: false },
   { key: 'splitRatio', label: 'Split Ratio (e.g. 2 for 2:1)', required: false },
 ] as const;
 
-type Step = 'upload' | 'map' | 'map-actions' | 'resolve-tickers' | 'preview' | 'done';
+type Step = 'upload' | 'map' | 'map-actions' | 'resolve-symbols' | 'preview' | 'done';
 
 type ParsedRow = {
   originalIndex: number;
-  date: string | null; type: string; amount: number; ticker?: string;
-  shares?: number; price?: number; commission?: number; currency: 'CAD' | 'USD';
+  date: string | null; type: string; amount: number; symbol?: string;
+  shares?: number; price?: number; commission?: number; currency: 'CAD' | 'USD'; targetCurrency?: string; targetAmount?: number;
   notes?: string; classification?: string; splitRatio?: number; valid: boolean; error?: string;
   isNewSecurity?: boolean;
+  securityName?: string;
 };
 
 export default function ImportPage() {
   const { toast } = useToast();
+  const queryClient = useQueryClient();
   const [step, setStep] = useState<Step>('upload');
+  const [importMode, setImportMode] = useState<'investment' | 'banking'>('investment');
   const [dragging, setDragging] = useState(false);
   const [headers, setHeaders] = useState<string[]>([]);
   const [rawRows, setRawRows] = useState<Record<string, string>[]>([]);
@@ -57,13 +64,21 @@ export default function ImportPage() {
     try { const saved = localStorage.getItem('finney_import_action_mapping'); return saved ? JSON.parse(saved) : {}; } catch { return {}; }
   });
   useEffect(() => { localStorage.setItem('finney_import_action_mapping', JSON.stringify(actionMapping)); }, [actionMapping]);
+  
+  const [importTemplates, setImportTemplates] = useState<Record<string, { colMapping: Record<string, string>, actionMapping: Record<string, string> }>>(() => {
+    try { const saved = localStorage.getItem('finney_import_templates'); return saved ? JSON.parse(saved) : {}; } catch { return {}; }
+  });
+  useEffect(() => { localStorage.setItem('finney_import_templates', JSON.stringify(importTemplates)); }, [importTemplates]);
+  const [templateNameForm, setTemplateNameForm] = useState('');
+  const [showSaveTemplateDialog, setShowSaveTemplateDialog] = useState(false);
+
   const [parsed, setParsed] = useState<ParsedRow[]>([]);
   const [selectedAccountId, setSelectedAccountId] = useState('');
   const [importing, setImporting] = useState(false);
   const [autoMapCash, setAutoMapCash] = useState(true);
 
   // Resolution state
-  const [tickerResolutions, setTickerResolutions] = useState<Record<string, string>>(() => {
+  const [symbolResolutions, setSymbolResolutions] = useState<Record<string, string>>(() => {
     try {
       const saved = localStorage.getItem('finney_ticker_resolutions');
       return saved ? JSON.parse(saved) : {};
@@ -73,11 +88,11 @@ export default function ImportPage() {
   });
   
   useEffect(() => {
-    localStorage.setItem('finney_ticker_resolutions', JSON.stringify(tickerResolutions));
-  }, [tickerResolutions]);
-  const [tickerSuggestions, setTickerSuggestions] = useState<Record<string, SearchResult[]>>({});
+    localStorage.setItem('finney_ticker_resolutions', JSON.stringify(symbolResolutions));
+  }, [symbolResolutions]);
+  const [symbolSuggestions, setSymbolSuggestions] = useState<Record<string, SearchResult[]>>({});
   const [resolvingTickers, setResolvingTickers] = useState(false);
-  const [searchTimeouts, setSearchTimeouts] = useState<Record<string, NodeJS.Timeout>>({});
+  const searchTimeouts = useRef<Record<string, NodeJS.Timeout>>({});
   
   // Preview enhancements
   const [showErrorsOnly, setShowErrorsOnly] = useState(false);
@@ -85,6 +100,7 @@ export default function ImportPage() {
   const [importProgress, setImportProgress] = useState<number | null>(null);
   const [resolveRowIdx, setResolveRowIdx] = useState<number | null>(null);
   const [resolveData, setResolveData] = useState<Partial<ParsedRow>>({});
+  const [nameConflicts, setNameConflicts] = useState<Record<string, { dbName: string, csvName: string, update: boolean }>>({});
 
   const accountsData = useAccounts().data || [];
   const accounts = [...accountsData]; 
@@ -95,6 +111,7 @@ export default function ImportPage() {
   }
 
   const securities = useSecurities().data || [];
+  const assetCategories = useAssetCategories().data || [];
 
   const [showCreateDialog, setShowCreateDialog] = useState(false);
   const [newPortName, setNewPortName] = useState('');
@@ -109,7 +126,7 @@ export default function ImportPage() {
     await db.portfolios.add({ id: portId, name: newPortName, baseCurrency: 'CAD', createdAt: new Date().toISOString() });
     await db.accounts.add({
       id: accId, portfolioId: portId, name: newAccName, type: newAccType, 
-      currency: newAccCurrency, institution: '', cashBalance: 0, createdAt: new Date().toISOString()
+      currency: newAccCurrency, institution: '', createdAt: new Date().toISOString()
     });
     setNewlyCreatedAccount({ id: accId, name: newAccName, type: newAccType });
     setSelectedAccountId(accId);
@@ -118,6 +135,10 @@ export default function ImportPage() {
   }
 
   async function handleFile(file: File) {
+    if (!selectedAccountId) {
+      toast({ title: 'Account required', description: 'Please select a portfolio/account before uploading your CSV.', variant: 'destructive' });
+      return;
+    }
     try {
       const { headers: h, rows } = await parseCSV(file);
       setHeaders(h);
@@ -129,7 +150,7 @@ export default function ImportPage() {
           date: ['date', 'trade date', 'settlement date', 'transaction date'],
           type: ['type', 'transaction type', 'activity', 'action'],
           amount: ['amount', 'total', 'net amount', 'value'],
-          ticker: ['ticker', 'symbol'],
+          symbol: ['ticker', 'symbol'],
           securityName: ['security', 'name', 'description', 'fund'],
           shares: ['shares', 'units', 'quantity', 'qty'],
           price: ['price', 'unit price', 'price per share'],
@@ -162,6 +183,23 @@ export default function ImportPage() {
     } catch {
       toast({ title: 'Error parsing CSV', variant: 'destructive' });
     }
+  }
+
+  function handleLoadTemplate(name: string) {
+    if (!importTemplates[name]) return;
+    setMapping(importTemplates[name].colMapping || {});
+    setActionMapping(importTemplates[name].actionMapping || {});
+    toast({ title: `Loaded template: ${name}` });
+  }
+
+  function handleSaveTemplate() {
+    if (!templateNameForm.trim()) return;
+    setImportTemplates(prev => ({
+      ...prev,
+      [templateNameForm]: { colMapping: mapping, actionMapping: actionMapping }
+    }));
+    setShowSaveTemplateDialog(false);
+    toast({ title: 'Template saved' });
   }
 
   const onDrop = useCallback(async (e: React.DragEvent) => {
@@ -210,10 +248,10 @@ export default function ImportPage() {
       const typeStr = actionMapping[typeRaw] || typeRaw || 'Buy';
       const isSecurityTx = ['Buy', 'Sell', 'Dividend', 'Reinvested Dividend', 'Return of Capital', 'Capital Gain Distribution'].includes(typeStr);
       
-      const ticker = mapping.ticker ? r[mapping.ticker]?.trim() : '';
+      const symbol = mapping.symbol ? r[mapping.symbol]?.trim() : '';
       const secName = r[mapping.securityName]?.trim();
       
-      if (isSecurityTx && !ticker && secName) {
+      if (isSecurityTx && !symbol && secName) {
         missing.add(secName);
       }
     });
@@ -223,7 +261,7 @@ export default function ImportPage() {
       return;
     }
 
-    setStep('resolve-tickers');
+    setStep('resolve-symbols');
     setResolvingTickers(true);
     const suggestions: Record<string, SearchResult[]> = {};
     const resolutions: Record<string, string> = {};
@@ -234,34 +272,41 @@ export default function ImportPage() {
       resolutions[name] = results.length > 0 ? results[0].symbol : '';
     }
     
-    setTickerSuggestions(suggestions);
-    setTickerResolutions(resolutions);
+    setSymbolSuggestions(suggestions);
+    setSymbolResolutions(resolutions);
     setResolvingTickers(false);
   }
 
   function handleCustomTickerChange(name: string, value: string) {
-    setTickerResolutions(m => ({ ...m, [name]: value.toUpperCase() }));
-    if (searchTimeouts[name]) clearTimeout(searchTimeouts[name]);
+    setSymbolResolutions(m => ({ ...m, [name]: value.toUpperCase() }));
+    if (searchTimeouts.current[name]) clearTimeout(searchTimeouts.current[name]);
     if (value.length >= 2) {
       const timer = setTimeout(async () => {
-        const localMatches = securities
-          .filter(s => s.ticker.toLowerCase().includes(value.toLowerCase()) || s.name.toLowerCase().includes(value.toLowerCase()))
-          .slice(0, 3)
-          .map(s => ({ symbol: s.ticker, shortname: s.name, exchange: s.exchange || 'Local', type: s.type }));
+        try {
+          const localMatches = securities
+            .filter(s => 
+              (s.symbol && s.symbol.toLowerCase().includes(value.toLowerCase())) || 
+              (s.name && s.name.toLowerCase().includes(value.toLowerCase()))
+            )
+            .slice(0, 3)
+            .map(s => ({ symbol: s.symbol, shortname: s.name, exchange: s.exchange || 'Local', type: s.type }));
           
-        const res = await searchSymbols(value);
-        const combined: SearchResult[] = [...localMatches];
-        for (const r of res) {
-          if (!combined.some(c => c.symbol === r.symbol)) combined.push(r);
+          const res = await searchSymbols(value);
+          const combined: SearchResult[] = [...localMatches];
+          for (const r of res) {
+            if (!combined.some(c => c.symbol === r.symbol)) combined.push(r);
+          }
+          setSymbolSuggestions(m => ({ ...m, [name]: combined.slice(0, 6) }));
+        } catch (err) {
+          console.error("Search failed:", err);
         }
-        setTickerSuggestions(m => ({ ...m, [name]: combined.slice(0, 6) }));
       }, 400);
-      setSearchTimeouts(m => ({ ...m, [name]: timer }));
+      searchTimeouts.current[name] = timer as any;
     }
   }
 
   function buildPreview() {
-    const secByTicker = new Map((securities || []).map(s => [((s as any).ticker || (s as any).symbol).toUpperCase(), s]));
+    const secBySymbol = new Map((securities || []).map(s => [((s as any).symbol || (s as any).symbol).toUpperCase(), s]));
     const rows: ParsedRow[] = rawRows.map((r, i) => {
       const dateRaw = mapping.date ? r[mapping.date] : '';
       const date = parseDate(dateRaw);
@@ -280,29 +325,42 @@ export default function ImportPage() {
       }
       const amountRaw = (parseFloat(cleanAmountStr) || 0) * (isNegative ? -1 : 1);
       let typeStr = typeStrOriginal;
-      let ticker = mapping.ticker ? r[mapping.ticker]?.trim().toUpperCase() : undefined;
+      let symbol = mapping.symbol ? r[mapping.symbol]?.trim().toUpperCase() : undefined;
       const secName = mapping.securityName ? r[mapping.securityName]?.trim() : undefined;
       
-      if (!ticker && secName && tickerResolutions[secName]) {
-        ticker = tickerResolutions[secName].toUpperCase();
+      if (!symbol && secName && symbolResolutions[secName]) {
+        symbol = symbolResolutions[secName].toUpperCase();
       }
       
-      if (!ticker && secName) {
-        const namePart = secName.replace(/[^A-Za-z0-9]/g, '').substring(0, 4).toUpperCase();
+      if (!symbol && secName) {
         let hash = 0;
         for (let j = 0; j < secName.length; j++) hash = Math.imul(31, hash) + secName.charCodeAt(j) | 0;
-        ticker = `SYN-${namePart}-${Math.abs(hash).toString().substring(0, 4)}`;
+        const words = secName.trim().split(/\s+/);
+        let acronym = '';
+        if (words.length >= 2) {
+          acronym = words.map(w => w[0]).join('').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+          if (acronym.length > 4) acronym = acronym.substring(0, 4);
+        }
+        if (acronym.length < 2) {
+          acronym = secName.replace(/[^A-Za-z0-9]/g, '').substring(0, 3).toUpperCase();
+        }
+        symbol = `${acronym}_S${Math.abs(hash).toString().substring(0, 4)}`;
       }
-      const isNewSecurity = ticker ? !secByTicker.has(ticker) : false;
-      const shares = mapping.shares ? parseFloat(r[mapping.shares]) || undefined : undefined;
-      const price = mapping.price ? parseFloat(r[mapping.price]?.replace(/[$,]/g, '')) || undefined : undefined;
+      const isNewSecurity = symbol ? !secBySymbol.has(symbol) : false;
+      const sharesStr = mapping.shares ? r[mapping.shares]?.toString().replace(/[$,\s]/g, '') : '';
+      const shares = sharesStr ? parseFloat(sharesStr) : undefined;
+      const priceStr = mapping.price ? r[mapping.price]?.toString().replace(/[$,\s]/g, '') : '';
+      const price = priceStr ? parseFloat(priceStr) : undefined;
       const commission = mapping.commission ? parseFloat(r[mapping.commission]?.replace(/[$,]/g, '')) || undefined : undefined;
       const currency = (mapping.currency ? r[mapping.currency] : 'CAD') as 'CAD' | 'USD';
+      const targetCurrency = mapping.targetCurrency ? r[mapping.targetCurrency] : undefined;
+      const targetAmountStr = mapping.targetAmount ? r[mapping.targetAmount]?.replace(/[$,]/g, '') : undefined;
+      const targetAmount = targetAmountStr ? parseFloat(targetAmountStr) : undefined;
       const notes = mapping.notes ? r[mapping.notes] : undefined;
       const classification = mapping.classification ? r[mapping.classification] : undefined;
       const splitRatio = mapping.splitRatio ? parseFloat(r[mapping.splitRatio]) || undefined : undefined;
 
-      if (autoMapCash && !ticker && amountRaw !== 0) {
+      if (autoMapCash && !symbol && amountRaw !== 0) {
         if (!rawType || !actionMapping[rawType] || actionMapping[rawType] === 'Cash' || typeStrOriginal === 'Cash') {
           typeStr = amountRaw < 0 ? 'Withdrawal' : 'Contribution';
         }
@@ -312,8 +370,31 @@ export default function ImportPage() {
       if (!date) error = `Row ${i + 1}: Invalid date "${dateRaw}"`;
       if (!amountRaw && amountRaw !== 0) error = `Row ${i + 1}: Invalid amount`;
 
-      return { originalIndex: i + 2, date, type: typeStr, amount: Math.abs(amountRaw), ticker, shares, price, commission, currency, notes, classification, splitRatio, valid: !error, error, isNewSecurity };
+      return { originalIndex: i + 2, date, type: typeStr, amount: Math.abs(amountRaw), symbol, securityName: secName, shares, price, commission, currency, targetCurrency, targetAmount, notes, classification, splitRatio, valid: !error, error, isNewSecurity };
     });
+    
+    // Check for name conflicts
+    const conflicts: Record<string, { dbName: string, csvName: string, update: boolean }> = {};
+    rows.forEach(r => {
+      if (r.symbol && r.securityName && !r.isNewSecurity) {
+        const existing = secBySymbol.get(r.symbol);
+        if (existing && existing.name !== r.securityName) {
+          // Normalize names to avoid trivial conflicts
+          const existingNorm = existing.name.toLowerCase().trim().replace(/inc\.?|corp\.?|ltd\.?|co\.?/g, '').trim();
+          const newNorm = r.securityName.toLowerCase().trim().replace(/inc\.?|corp\.?|ltd\.?|co\.?/g, '').trim();
+          if (existingNorm !== newNorm && !existing.name.includes('(Auto-added)')) {
+            if (!conflicts[r.symbol]) {
+              conflicts[r.symbol] = { dbName: existing.name, csvName: r.securityName, update: false };
+            }
+          } else if (existing.name.includes('(Auto-added)')) {
+            // Automatically update if the existing name is just an auto-added placeholder
+            conflicts[r.symbol] = { dbName: existing.name, csvName: r.securityName, update: true };
+          }
+        }
+      }
+    });
+    setNameConflicts(conflicts);
+    
     setParsed(rows);
     setStep('preview');
   }
@@ -325,42 +406,60 @@ export default function ImportPage() {
       setImportProgress(0);
       await new Promise(r => setTimeout(r, 10)); // Force render before blocking
 
-      const secByTicker = new Map((securities || []).map(s => [((s as any).ticker || (s as any).symbol).toUpperCase(), s]));
+      const secBySymbol = new Map((securities || []).map(s => [((s as any).symbol || (s as any).symbol).toUpperCase(), s]));
     const validRows = parsed.filter(r => r.valid);
     
-    const missingTickers = new Set<string>();
+    const missingSymbols = new Map<string, string>(); // ticker -> secName
     validRows.forEach(r => {
-      if (r.ticker && !secByTicker.has(r.ticker)) missingTickers.add(r.ticker);
+      if (r.symbol && !secBySymbol.has(r.symbol)) {
+        if (!missingSymbols.has(r.symbol) || r.securityName) {
+           missingSymbols.set(r.symbol, r.securityName || '');
+        }
+      }
     });
     
-    for (const ticker of missingTickers) {
-      const isSynthetic = ticker.startsWith('SYN-');
+    for (const [symbol, csvSecName] of Array.from(missingSymbols.entries())) {
+      const isSynthetic = /_S\d{4}$/.test(symbol);
+      let finalName = csvSecName;
+      if (!finalName) {
+        finalName = isSynthetic ? `Synthetic Security (${symbol})` : `${symbol} (Auto-added)`;
+      }
+      const secType = isSynthetic ? 'Other' as const : 'Stock' as const;
       const newSec = {
         id: generateId(),
-        ticker: ticker,
-        symbol: ticker,
-        name: isSynthetic ? `Synthetic Security (${ticker})` : `${ticker} (Auto-added)`,
+        symbol,
+        name: finalName,
         currency: 'CAD' as const,
-        type: isSynthetic ? 'Other' as const : 'Stock' as const,
+        type: secType,
         assetClass: 'Equity' as const,
+        assetAllocations: inferAssetAllocations(symbol, secType, assetCategories),
         exchange: isSynthetic ? 'None' : 'Unknown',
         createdAt: new Date().toISOString(),
       };
       await db.securities.add(newSec);
-      secByTicker.set(ticker, newSec as any);
+      secBySymbol.set(symbol, newSec as any);
+    }
+    
+    // Process name updates
+    for (const [symbol, conflict] of Object.entries(nameConflicts)) {
+      if (conflict.update) {
+        const sec = secBySymbol.get(symbol);
+        if (sec) {
+          await db.securities.update(sec.id, { name: conflict.csvName });
+          sec.name = conflict.csvName; // update in memory for transactions
+        }
+      }
     }
 
     const txs: Transaction[] = validRows.map(r => {
-      const sec = r.ticker ? secByTicker.get(r.ticker) : undefined;
-      let type: Transaction['type'] = 'Buy';
-      const typeStr = r.type.trim();
-      const matched = TX_TYPES.find(t => t.toLowerCase() === typeStr.toLowerCase());
-      if (matched) type = matched as Transaction['type'];
+      const sec = r.symbol ? secBySymbol.get(r.symbol) : undefined;
+      const type = r.type ? actionMapping[r.type] || r.type : 'Buy';
       return {
         id: generateId(), accountId: selectedAccountId,
         securityId: sec?.id || null, date: r.date!, type,
-        shares: r.shares ?? null, pricePerShare: r.price ?? null, amount: r.amount,
-        commission: r.commission ?? null, currency: r.currency, description: r.notes || null,
+        shares: r.shares ?? null, pricePerShare: r.price ?? null, amount: r.amount!,
+        commission: r.commission ?? null, currency: r.currency || 'CAD',
+        description: r.notes || null,
         distributionClassification: (r.classification as Transaction['distributionClassification']) || null,
         splitRatio: r.splitRatio ?? null,
         approved: true, createdAt: new Date().toISOString(),
@@ -375,11 +474,16 @@ export default function ImportPage() {
       await new Promise(r => setTimeout(r, 50));
     }
     
-    // Recalculate holdings for the account
+      // Recalculate holdings for the account
     await fetch(`/api/finance/accounts/${selectedAccountId}/recalculate-holdings`, { 
       method: 'POST',
       headers: { 'Authorization': `Bearer ${localStorage.getItem('finney_token')}` }
     });
+    
+      // Invalidate react query caches so Transactions page updates immediately
+      await queryClient.invalidateQueries({ queryKey: ["securities"] });
+      await queryClient.invalidateQueries({ queryKey: ["transactions", selectedAccountId] });
+      await queryClient.invalidateQueries({ queryKey: ["holdings"] });
     
       setImporting(false);
       setImportProgress(null);
@@ -397,7 +501,7 @@ export default function ImportPage() {
     { key: 'upload', label: 'Upload' },
     { key: 'map', label: 'Map Columns' },
     { key: 'map-actions', label: 'Map Actions' },
-    { key: 'resolve-tickers', label: 'Resolve Tickers' },
+    { key: 'resolve-symbols', label: 'Resolve Tickers' },
     { key: 'preview', label: 'Preview' },
     { key: 'done', label: 'Complete' },
   ];
@@ -465,19 +569,45 @@ export default function ImportPage() {
 
       {/* Step 1: Upload */}
       {step === 'upload' && (
-        <div
-          onDragOver={e => { e.preventDefault(); setDragging(true); }}
-          onDragLeave={() => setDragging(false)}
-          onDrop={onDrop}
-          data-testid="dropzone-csv"
-          className={cn('border-2 border-dashed rounded-xl p-16 text-center transition-colors cursor-pointer', dragging ? 'border-primary bg-primary/5' : 'border-border hover:border-primary/50 hover:bg-muted/30')}
-          onClick={() => document.getElementById('csv-upload')?.click()}
-        >
-          <Upload className="h-8 w-8 mx-auto mb-3 text-muted-foreground" />
-          <p className="font-medium">Drop your CSV file here</p>
-          <p className="text-sm text-muted-foreground mt-1">or click to browse</p>
-          <input id="csv-upload" type="file" accept=".csv" className="hidden" data-testid="input-csv-file"
-            onChange={e => { if (e.target.files?.[0]) handleFile(e.target.files[0]); }} />
+        <div className="space-y-6">
+          <div className="space-y-3">
+            <Tabs value={importMode} onValueChange={(v) => { setImportMode(v as 'investment' | 'banking'); setSelectedAccountId(''); }}>
+              <TabsList>
+                <TabsTrigger value="investment">Investment Import</TabsTrigger>
+                <TabsTrigger value="banking">Banking Import</TabsTrigger>
+              </TabsList>
+            </Tabs>
+            <div className="space-y-1.5 max-w-sm">
+              <Label>Import into account</Label>
+              <div className="flex items-center gap-2">
+                <Select value={selectedAccountId} onValueChange={setSelectedAccountId}>
+                  <SelectTrigger data-testid="select-import-account"><SelectValue placeholder="Select account" /></SelectTrigger>
+                  <SelectContent>
+                    {(accounts || []).filter(a => importMode === 'investment' ? !['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit'].includes(a.type as string) : ['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit'].includes(a.type as string)).map(a => <SelectItem key={a.id} value={a.id}>{a.name} ({a.type})</SelectItem>)}
+                  </SelectContent>
+                </Select>
+                {importMode === 'investment' && (
+                  <Button variant="outline" size="sm" onClick={() => setShowCreateDialog(true)}>
+                    New Portfolio
+                  </Button>
+                )}
+              </div>
+            </div>
+          </div>
+          <div
+            onDragOver={e => { e.preventDefault(); setDragging(true); }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={onDrop}
+            data-testid="dropzone-csv"
+            className={cn('border-2 border-dashed rounded-xl p-16 text-center transition-colors cursor-pointer', dragging ? 'border-primary bg-primary/5' : 'border-border hover:border-primary/50 hover:bg-muted/30')}
+            onClick={() => document.getElementById('csv-upload')?.click()}
+          >
+            <Upload className="h-8 w-8 mx-auto mb-3 text-muted-foreground" />
+            <p className="font-medium">Drop your CSV file here</p>
+            <p className="text-sm text-muted-foreground mt-1">or click to browse</p>
+            <input id="csv-upload" type="file" accept=".csv" className="hidden" data-testid="input-csv-file"
+              onChange={e => { if (e.target.files?.[0]) handleFile(e.target.files[0]); }} />
+          </div>
         </div>
       )}
 
@@ -505,19 +635,18 @@ export default function ImportPage() {
               </div>
             ))}
           </div>
-          <div className="space-y-1.5">
-            <Label>Import into account</Label>
-            <div className="flex items-center gap-2">
-              <Select value={selectedAccountId} onValueChange={setSelectedAccountId}>
-                <SelectTrigger className="w-64" data-testid="select-import-account"><SelectValue placeholder="Select account" /></SelectTrigger>
-                <SelectContent>
-                  {(accounts || []).map(a => <SelectItem key={a.id} value={a.id}>{a.name} ({a.type})</SelectItem>)}
-                </SelectContent>
-              </Select>
-              <Button variant="outline" size="sm" onClick={() => setShowCreateDialog(true)}>
-                New Portfolio
-              </Button>
-            </div>
+          <div className="space-y-1.5 flex items-center justify-end">
+            {Object.keys(importTemplates).length > 0 && (
+              <div className="space-y-1.5 mr-4 border p-2 rounded-md bg-muted/30">
+                <Label className="text-xs text-muted-foreground flex items-center gap-1"><Wand2 className="h-3 w-3" /> Load Template</Label>
+                <Select onValueChange={handleLoadTemplate}>
+                  <SelectTrigger className="w-48 h-8 text-xs"><SelectValue placeholder="Select a template..." /></SelectTrigger>
+                  <SelectContent>
+                    {Object.keys(importTemplates).map(t => <SelectItem key={t} value={t}>{t}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
           </div>
           <div className="flex gap-3">
             <Button variant="outline" onClick={() => setStep('upload')} data-testid="button-import-back">Back</Button>
@@ -560,15 +689,18 @@ export default function ImportPage() {
             </Label>
           </div>
 
-          <div className="flex gap-3 mt-6">
-            <Button variant="outline" onClick={() => setStep('map')}>Back</Button>
-            <Button onClick={prepareTickers}>Next Step</Button>
+          <div className="flex items-center justify-between mt-6">
+            <div className="flex gap-3">
+              <Button variant="outline" onClick={() => setStep('map')}>Back</Button>
+              <Button onClick={prepareTickers}>Next Step</Button>
+            </div>
+            <Button variant="secondary" onClick={() => setShowSaveTemplateDialog(true)}>Save as Template...</Button>
           </div>
         </div>
       )}
 
       {/* Step 2.75: Resolve Missing Tickers */}
-      {step === 'resolve-tickers' && (
+      {step === 'resolve-symbols' && (
         <div className="space-y-5">
           <p className="text-sm text-muted-foreground">Some security transactions are missing ticker symbols. We've tried to match them based on the security name. Please review and update if necessary.</p>
           
@@ -589,8 +721,8 @@ export default function ImportPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
-                    {Object.keys(tickerResolutions).map(name => {
-                      const suggestions = tickerSuggestions[name] || [];
+                    {Object.keys(symbolResolutions).map(name => {
+                      const suggestions = symbolSuggestions[name] || [];
                       return (
                         <tr key={name} className="hover:bg-muted/30">
                           <td className="px-4 py-3 align-top">
@@ -603,10 +735,10 @@ export default function ImportPage() {
                                 {suggestions.slice(0, 5).map(s => (
                                   <div 
                                     key={s.symbol}
-                                    onClick={() => setTickerResolutions(m => ({ ...m, [name]: s.symbol }))}
+                                    onClick={() => setSymbolResolutions(m => ({ ...m, [name]: s.symbol }))}
                                     className={cn(
                                       "p-1.5 rounded-md border text-left cursor-pointer transition-colors w-[140px] flex-shrink-0",
-                                      tickerResolutions[name] === s.symbol 
+                                      symbolResolutions[name] === s.symbol 
                                         ? "border-primary bg-primary/10 ring-1 ring-primary" 
                                         : "border-border hover:border-primary/50 hover:bg-muted/50 bg-background"
                                     )}
@@ -628,7 +760,7 @@ export default function ImportPage() {
                               type="text" 
                               className="flex h-8 w-full rounded-md border border-input bg-transparent px-2.5 py-1 text-sm shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                               placeholder="Type to search..."
-                              value={tickerResolutions[name]}
+                              value={symbolResolutions[name]}
                               onChange={e => handleCustomTickerChange(name, e.target.value)}
                             />
                           </td>
@@ -680,6 +812,46 @@ export default function ImportPage() {
               </Label>
             </div>
           </div>
+          
+          {Object.keys(nameConflicts).length > 0 && (
+            <div className="bg-amber-50 border border-amber-200 rounded-md p-4 space-y-3">
+              <div className="flex items-start gap-2">
+                <AlertCircle className="h-5 w-5 text-amber-600 mt-0.5" />
+                <div>
+                  <h4 className="font-semibold text-amber-900 text-sm">Security Name Conflicts Detected</h4>
+                  <p className="text-amber-700 text-xs mt-1">Some securities in your import file have different names than what is currently saved in your database.</p>
+                </div>
+              </div>
+              <div className="space-y-2 mt-2">
+                {Object.entries(nameConflicts).map(([symbol, conflict]) => (
+                  <div key={symbol} className="flex items-center gap-3 bg-white p-2 rounded border border-amber-100 text-sm">
+                    <div className="flex-1">
+                      <span className="font-semibold">{symbol}</span>: 
+                      <span className="text-muted-foreground ml-1 line-through">{conflict.dbName}</span>
+                      <span className="mx-2 text-muted-foreground">&rarr;</span>
+                      <span className="font-medium">{conflict.csvName}</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <input 
+                        type="checkbox" 
+                        id={`update-${symbol}`}
+                        checked={conflict.update}
+                        onChange={e => setNameConflicts(prev => ({
+                          ...prev,
+                          [symbol]: { ...prev[symbol], update: e.target.checked }
+                        }))}
+                        className="h-4 w-4 rounded border-amber-300 text-amber-600 focus:ring-amber-500"
+                      />
+                      <Label htmlFor={`update-${symbol}`} className="text-xs font-normal cursor-pointer text-amber-900">
+                        Update database
+                      </Label>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+          
           <div className="rounded-lg border border-border overflow-hidden">
             <div className="overflow-x-auto max-h-[400px]">
               <table className="w-full text-xs">
@@ -689,9 +861,11 @@ export default function ImportPage() {
                     <th className="text-left px-3 py-2 font-medium text-muted-foreground cursor-pointer hover:bg-muted" onClick={() => handleSort('valid')}>Status <SortIcon column="valid"/></th>
                     <th className="text-left px-3 py-2 font-medium text-muted-foreground cursor-pointer hover:bg-muted" onClick={() => handleSort('date')}>Date <SortIcon column="date"/></th>
                     <th className="text-left px-3 py-2 font-medium text-muted-foreground cursor-pointer hover:bg-muted" onClick={() => handleSort('type')}>Type <SortIcon column="type"/></th>
-                    <th className="text-left px-3 py-2 font-medium text-muted-foreground cursor-pointer hover:bg-muted" onClick={() => handleSort('ticker')}>Ticker <SortIcon column="ticker"/></th>
+                    <th className="text-left px-3 py-2 font-medium text-muted-foreground cursor-pointer hover:bg-muted" onClick={() => handleSort('symbol')}>Ticker <SortIcon column="symbol"/></th>
+                    <th className="text-left px-3 py-2 font-medium text-muted-foreground cursor-pointer hover:bg-muted" onClick={() => handleSort('securityName')}>Security <SortIcon column="securityName"/></th>
                     <th className="text-right px-3 py-2 font-medium text-muted-foreground cursor-pointer hover:bg-muted" onClick={() => handleSort('shares')}>Shares <SortIcon column="shares"/></th>
                     <th className="text-right px-3 py-2 font-medium text-muted-foreground cursor-pointer hover:bg-muted" onClick={() => handleSort('amount')}>Amount <SortIcon column="amount"/></th>
+                    <th className="text-center px-3 py-2 font-medium text-muted-foreground cursor-pointer hover:bg-muted" onClick={() => handleSort('currency')}>Currency <SortIcon column="currency"/></th>
                     <th className="px-3 py-2"></th>
                   </tr>
                 </thead>
@@ -705,15 +879,17 @@ export default function ImportPage() {
                       <td className="px-3 py-1.5 font-mono">{r.date || <span className="text-rose-500">invalid</span>}</td>
                       <td className="px-3 py-1.5">{r.type}</td>
                       <td className="px-3 py-1.5 font-mono">
-                        {r.ticker || '—'}
-                        {r.isNewSecurity && (
-                          <div className="mt-1 flex items-center gap-1 text-[10px] text-blue-600 font-medium bg-blue-50 px-1.5 py-0.5 rounded w-fit">
-                            <Wand2 className="h-3 w-3" /> Auto-added
-                          </div>
-                        )}
+                        <div className="flex items-center gap-1">
+                          {r.symbol || <span className="text-muted-foreground">—</span>}
+                          {r.isNewSecurity && <Badge variant="outline" className="text-[9px] px-1 py-0 h-4 uppercase">New</Badge>}
+                        </div>
+                      </td>
+                      <td className="px-3 py-1.5 truncate max-w-[120px]" title={r.securityName}>
+                        {r.securityName || <span className="text-muted-foreground">—</span>}
                       </td>
                       <td className="px-3 py-1.5 text-right font-mono">{r.shares ?? '—'}</td>
                       <td className="px-3 py-1.5 text-right font-mono">{r.amount}</td>
+                      <td className="px-3 py-1.5 text-center font-mono">{r.currency}</td>
                       <td className="px-3 py-1.5 text-right flex justify-end gap-1">
                         <Button variant="ghost" size="sm" className="h-6 px-2 text-xs" onClick={() => { setResolveRowIdx(r.originalIndex); setResolveData(r); }}>Resolve</Button>
                         <Button variant="ghost" size="sm" className="h-6 px-2 text-xs text-rose-500 hover:text-rose-600 hover:bg-rose-50" onClick={() => setParsed(p => p.filter(x => x.originalIndex !== r.originalIndex))}>Delete</Button>
@@ -817,7 +993,7 @@ export default function ImportPage() {
                 <SelectContent>{TX_TYPES.map(t => <SelectItem key={t} value={t}>{t}</SelectItem>)}</SelectContent>
               </Select>
             </div>
-            <div className="space-y-2"><Label>Ticker</Label><Input value={resolveData.ticker || ''} onChange={e => setResolveData(d => ({ ...d, ticker: e.target.value.toUpperCase() }))} /></div>
+            <div className="space-y-2"><Label>Ticker</Label><Input value={resolveData.symbol || ''} onChange={e => setResolveData(d => ({ ...d, symbol: e.target.value.toUpperCase() }))} /></div>
             <div className="space-y-2"><Label>Amount</Label><Input type="number" step="0.01" value={resolveData.amount || 0} onChange={e => setResolveData(d => ({ ...d, amount: parseFloat(e.target.value) || 0 }))} /></div>
             <div className="space-y-2"><Label>Shares</Label><Input type="number" step="0.0001" value={resolveData.shares || ''} onChange={e => setResolveData(d => ({ ...d, shares: parseFloat(e.target.value) || undefined }))} /></div>
             <div className="space-y-2"><Label>Price</Label><Input type="number" step="0.01" value={resolveData.price || ''} onChange={e => setResolveData(d => ({ ...d, price: parseFloat(e.target.value) || undefined }))} /></div>
@@ -841,6 +1017,29 @@ export default function ImportPage() {
               }
               setResolveRowIdx(null);
             }}>Save</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <Dialog open={showSaveTemplateDialog} onOpenChange={setShowSaveTemplateDialog}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Save Import Template</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4 py-4">
+            <div className="space-y-1.5">
+              <Label>Template Name</Label>
+              <Input 
+                value={templateNameForm} 
+                onChange={e => setTemplateNameForm(e.target.value)} 
+                placeholder="e.g. Wealthsimple Import" 
+                autoFocus
+              />
+              <p className="text-xs text-muted-foreground mt-1">This will save your column mappings and action mappings for future use.</p>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setShowSaveTemplateDialog(false)}>Cancel</Button>
+            <Button onClick={handleSaveTemplate} disabled={!templateNameForm.trim()}>Save Template</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

@@ -11,6 +11,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
 import { Badge } from '@/components/ui/badge';
+import { Checkbox } from '@/components/ui/checkbox';
 
 type CategoryForm = {
   name: string;
@@ -28,6 +29,11 @@ export default function Categories() {
   const { toast } = useToast();
   const [dialog, setDialog] = useState<{ open: boolean; editing?: ExpenseCategory }>({ open: false });
   const [form, setForm, clearDraft] = useFormDraft<CategoryForm & { id?: string }>('finney_category_draft', defaultCategoryForm);
+
+  // Bulk Selection
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [bulkEditOpen, setBulkEditOpen] = useState(false);
+  const [bulkForm, setBulkForm] = useState<{ group?: string; type?: CategoryForm['type'] | '' }>({});
 
   const categories = useCategories().data || [];
 
@@ -63,8 +69,52 @@ export default function Categories() {
 
   async function remove(id: string, isSystem?: boolean) {
     if (isSystem) return;
+    if (!confirm('Delete category? Transactions using this category will be uncategorized.')) return;
     await db.expenseCategories.delete(id);
     toast({ title: 'Category deleted' });
+  }
+
+  function toggleSelect(id: string) {
+    setSelectedIds(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  async function bulkDelete() {
+    if (!confirm(`Delete ${selectedIds.size} categories? Transactions using them will become uncategorized.`)) return;
+    for (const id of Array.from(selectedIds)) {
+      const c = categories.find(x => x.id === id);
+      if (c && !c.isSystem) {
+        await db.expenseCategories.delete(id);
+      }
+    }
+    setSelectedIds(new Set());
+    toast({ title: 'Categories deleted' });
+  }
+
+  async function bulkSave() {
+    const updates: any = {};
+    if (bulkForm.group) updates.group = bulkForm.group;
+    if (bulkForm.type) updates.type = bulkForm.type;
+
+    if (Object.keys(updates).length === 0) {
+      setBulkEditOpen(false);
+      return;
+    }
+
+    for (const id of Array.from(selectedIds)) {
+      const c = categories.find(x => x.id === id);
+      if (c && !c.isSystem) {
+        await db.expenseCategories.update(id, updates);
+      }
+    }
+    setBulkEditOpen(false);
+    setSelectedIds(new Set());
+    setBulkForm({});
+    toast({ title: 'Categories updated' });
   }
 
   // Group categories by Type, then by Group
@@ -86,6 +136,16 @@ export default function Categories() {
           <Plus className="h-4 w-4 mr-1" /> Add Category
         </Button>
       </div>
+
+      {selectedIds.size > 0 && (
+        <div className="bg-muted/50 border rounded-lg p-3 flex items-center justify-between">
+          <span className="text-sm font-medium">{selectedIds.size} selected</span>
+          <div className="flex gap-2">
+            <Button size="sm" variant="outline" onClick={() => setBulkEditOpen(true)}>Edit Selected</Button>
+            <Button size="sm" variant="destructive" onClick={bulkDelete}>Delete Selected</Button>
+          </div>
+        </div>
+      )}
 
       {(categories || []).length === 0 && (
         <div className="text-center py-16 text-muted-foreground border rounded-lg border-dashed mt-4">
@@ -109,8 +169,11 @@ export default function Categories() {
                     <div className="divide-y">
                       {grouped[type][groupName].sort((a,b) => a.name.localeCompare(b.name)).map(cat => (
                         <div key={cat.id} className="flex justify-between items-center px-4 py-3 hover:bg-muted/30 transition-colors">
-                          <div className="flex items-center gap-2">
-                            <span>{cat.name}</span>
+                          <div className="flex items-center gap-3">
+                            {!cat.isSystem && (
+                              <Checkbox checked={selectedIds.has(cat.id)} onCheckedChange={() => toggleSelect(cat.id)} />
+                            )}
+                            <span className={cat.isSystem ? 'ml-7' : ''}>{cat.name}</span>
                             {cat.isSystem && <Badge variant="secondary" className="text-[10px]">System</Badge>}
                           </div>
                           {!cat.isSystem && (
@@ -165,6 +228,35 @@ export default function Categories() {
           <DialogFooter>
             <Button variant="outline" onClick={() => setDialog({ open: false })}>Cancel</Button>
             <Button onClick={save}>Save</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={bulkEditOpen} onOpenChange={setBulkEditOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Bulk Edit Categories</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3 py-2">
+            <div className="space-y-1.5">
+              <Label>Type</Label>
+              <Select value={bulkForm.type} onValueChange={v => setBulkForm(f => ({ ...f, type: v as any }))}>
+                <SelectTrigger><SelectValue placeholder="Leave unchanged" /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="Expense">Expense</SelectItem>
+                  <SelectItem value="Income">Income</SelectItem>
+                  <SelectItem value="Transfer">Transfer</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1.5">
+              <Label>Group</Label>
+              <Input value={bulkForm.group || ''} onChange={e => setBulkForm(f => ({ ...f, group: e.target.value }))} placeholder="Leave empty to keep existing group" />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setBulkEditOpen(false)}>Cancel</Button>
+            <Button onClick={bulkSave}>Apply to {selectedIds.size} items</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

@@ -22,6 +22,8 @@ export const accounts = sqliteTable("accounts", {
   type: text("type").notNull(),
   institution: text("institution").notNull(),
   currency: text("currency").notNull(),
+  isMultiCurrency: integer("is_multi_currency", { mode: "boolean" }).default(false),
+  secondaryCurrency: text("secondary_currency"),
 });
 
 export const accountPermissions = sqliteTable("account_permissions", {
@@ -31,21 +33,38 @@ export const accountPermissions = sqliteTable("account_permissions", {
   permissionLevel: text("permission_level").notNull(), // 'view' or 'edit'
 });
 
+export const portfolioPermissions = sqliteTable("portfolio_permissions", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull(),
+  portfolioId: text("portfolio_id").notNull(),
+  permissionLevel: text("permission_level").notNull(), // 'view' or 'edit'
+});
+
+export const assetCategories = sqliteTable("asset_categories", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  color: text("color").notNull().default("#3b82f6"),
+});
+
 export const securities = sqliteTable("securities", {
   id: text("id").primaryKey(),
   symbol: text("symbol").notNull(),
   name: text("name").notNull(),
   type: text("type").notNull(),
   currency: text("currency").notNull(),
+  exchange: text("exchange"), // e.g. NYQ, NMS, TSE
+  assetAllocations: text("asset_allocations"), // JSON array of { categoryId: string, weight: number }
 });
 
 export const transactions = sqliteTable("transactions", {
   id: text("id").primaryKey(),
   accountId: text("account_id").notNull(),
   date: text("date").notNull(),
-  type: text("type").notNull(), // 'buy', 'sell', 'dividend', 'deposit', 'withdrawal', 'interest', 'fee', 'Stock Split'
+  type: text("type").notNull(), // 'buy', 'sell', 'dividend', 'deposit', 'withdrawal', 'interest', 'fee', 'Stock Split', 'currency_conversion'
   amount: real("amount").notNull(),
   currency: text("currency").notNull(),
+  targetCurrency: text("target_currency"), // For currency conversions
+  targetAmount: real("target_amount"), // For currency conversions
   securityId: text("security_id"),
   shares: real("shares"),
   pricePerShare: real("price_per_share"),
@@ -106,9 +125,11 @@ export const ledgerTransactions = sqliteTable("ledger_transactions", {
 export const ledgerSplits = sqliteTable("ledger_splits", {
   id: text("id").primaryKey(),
   transactionId: text("transaction_id").notNull(),
+  accountId: text("account_id"),
   categoryId: text("category_id").notNull(),
   amount: real("amount").notNull(),
   memo: text("memo"),
+  notes: text("notes"),
 });
 
 export const autoCategoryRules = sqliteTable("auto_category_rules", {
@@ -121,10 +142,22 @@ export const autoCategoryRules = sqliteTable("auto_category_rules", {
 });
 
 export const priceCache = sqliteTable("price_cache", {
-  id: text("id").primaryKey(), // ticker + date
-  ticker: text("ticker").notNull(),
+  id: text("id").primaryKey(), // symbol + date
+  symbol: text("symbol").notNull(),
   date: text("date").notNull(),
   price: real("price").notNull(),
+  change: real("change").notNull().default(0),
+  changePct: real("change_pct").notNull().default(0),
   currency: text("currency").notNull(),
   fetchedAt: text("fetched_at").notNull(),
+});
+
+export const appSettings = sqliteTable("app_settings", {
+  id: text("id").primaryKey(), // We will use a single row with id 'default'
+  homeCurrency: text("home_currency").notNull().default("CAD"), // CAD or USD
+  yahooFinanceUrl: text("yahoo_finance_url").notNull().default("https://query2.finance.yahoo.com/v8/finance/chart/"),
+  stooqUrl: text("stooq_url").notNull().default("https://stooq.com/q/l/"),
+  tradingViewWidgetUrl: text("trading_view_widget_url").notNull().default("https://s.tradingview.com/widgetembed/"),
+  tradingViewChartUrl: text("trading_view_chart_url").notNull().default("https://www.tradingview.com/chart/"),
+  googleFinanceUrl: text("google_finance_url").notNull().default("https://www.google.com/finance/beta/quote/"),
 });

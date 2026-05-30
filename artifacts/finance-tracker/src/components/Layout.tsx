@@ -4,7 +4,8 @@ import {
   PieChart, BarChart3, Wallet, Settings, ChevronRight, ChevronLeft, Calculator,
   Landmark, ReceiptText, Tags
 } from 'lucide-react';
-import { useState } from 'react';
+import pkg from '../../package.json';
+import { useState, useEffect } from 'react';
 import { cn } from '@/lib/utils';
 import { APP_NAME } from '@/config';
 
@@ -197,9 +198,8 @@ export default function Layout({ children }: { children: React.ReactNode }) {
         </nav>
         <div className="px-4 py-4 border-t border-sidebar-border/50 bg-sidebar-accent/10 flex flex-col gap-4">
           {!isSidebarCollapsed && (
-            <div className="flex items-center gap-2 px-2 overflow-hidden whitespace-nowrap">
-              <div className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shadow-[0_0_8px_rgba(16,185,129,0.8)] shrink-0" />
-              <p className="text-sidebar-foreground/60 text-[10px] font-medium uppercase tracking-wider">Local Storage</p>
+            <div className="flex justify-center px-2">
+              <span className="text-sidebar-foreground/40 text-[10px] font-mono">v{pkg.version}</span>
             </div>
           )}
         </div>

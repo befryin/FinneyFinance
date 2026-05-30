@@ -14,7 +14,7 @@ import { useToast } from '@/hooks/use-toast';
 import { Badge } from '@/components/ui/badge';
 import { MathInput } from '@/components/MathInput';
 
-type SplitForm = { categoryId: string; amount: number; memo: string };
+type SplitForm = { categoryId: string; amount: number; memo: string; accountId?: string };
 type TransactionForm = {
   accountId: string;
   date: string;
@@ -157,7 +157,7 @@ export default function Ledger() {
   }
 
   function addSplit() {
-    setForm(f => ({ ...f, splits: [...f.splits, { categoryId: '', amount: 0, memo: '' }] }));
+    setForm(f => ({ ...f, splits: [...f.splits, { categoryId: '', amount: 0, memo: '', accountId: form.accountId }] }));
   }
 
   function updateSplit(index: number, field: keyof SplitForm, value: any) {
@@ -265,7 +265,14 @@ export default function Ledger() {
                   </td>
                   <td className="px-4 py-3 text-right">
                     <div className="flex justify-end gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                      <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => openEdit(t)}>
+                      <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => {
+                          if (t.isSplitItem) {
+                             const parent = transactions.find(x => x.id === t.originalTransactionId);
+                             if (parent) openEdit(parent);
+                          } else {
+                             openEdit(t);
+                          }
+                        }}>
                         <Pencil className="h-3.5 w-3.5" />
                       </Button>
                       <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive" onClick={() => remove(t)}>

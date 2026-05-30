@@ -1,6 +1,7 @@
 import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports } from '../hooks/useFinanceData';
 import { useFormDraft } from '../hooks/useFormDraft';
 import { useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { db, type Account } from '@/lib/db';
 import { formatCurrency } from '@/lib/csvUtils';
 import { Plus, Pencil, Trash2, Landmark } from 'lucide-react';
@@ -17,15 +18,16 @@ const FINANCE_ACCOUNT_TYPES = ['Checking', 'Savings', 'Credit Card', 'Cash', 'Li
 
 type AccountForm = {
   name: string; type: typeof FINANCE_ACCOUNT_TYPES[number]; currency: 'CAD' | 'USD';
-  institution: string; cashBalance: string;
+  institution: string;
 };
 
 const defaultAccountForm: AccountForm = {
-  name: '', type: 'Checking', currency: 'CAD', institution: '', cashBalance: '0',
+  name: '', type: 'Checking', currency: 'CAD', institution: '',
 };
 
 export default function BankingAccounts() {
   const { toast } = useToast();
+  const queryClient = useQueryClient();
   const [accountDialog, setAccountDialog] = useState<{ open: boolean; editing?: Account }>({ open: false });
   const [accountForm, setAccountForm, clearDraft] = useFormDraft<AccountForm & { id?: string }>('finney_banking_draft', defaultAccountForm);
 
@@ -42,7 +44,7 @@ export default function BankingAccounts() {
   function openEditAccount(a: Account) {
     setAccountForm({
       id: a.id, name: a.name, type: a.type as any, currency: a.currency,
-      institution: a.institution || '', cashBalance: String(a.cashBalance),
+      institution: a.institution || '',
     });
     setAccountDialog({ open: true, editing: a });
   }
@@ -52,7 +54,6 @@ export default function BankingAccounts() {
     const data = {
       name: accountForm.name, type: accountForm.type, currency: accountForm.currency,
       institution: accountForm.institution,
-      cashBalance: parseFloat(accountForm.cashBalance) || 0,
       portfolioId: 'default', // Everyday banking doesn't need a portfolio
     };
     if (accountDialog.editing) {
@@ -62,6 +63,7 @@ export default function BankingAccounts() {
       await db.accounts.add({ id: crypto.randomUUID(), ...data, createdAt: new Date().toISOString() });
       toast({ title: 'Account created' });
     }
+    await queryClient.invalidateQueries({ queryKey: ['accounts'] });
     clearDraft();
     setAccountDialog({ open: false });
   }
@@ -69,12 +71,14 @@ export default function BankingAccounts() {
   async function deleteAccount(id: string) {
     await db.ledgerTransactions.where('accountId').equals(id).delete();
     await db.accounts.delete(id);
+    await queryClient.invalidateQueries({ queryKey: ['accounts'] });
+    await queryClient.invalidateQueries({ queryKey: ['ledgerTransactions'] });
     toast({ title: 'Account deleted' });
   }
 
   const totalBalance = (accounts || []).reduce((sum, a) => {
-    // For credit cards and lines of credit, balance is usually negative, but let's assume cashBalance reflects the actual signed value
-    return sum + a.cashBalance;
+    // Sum across currencies (simplified)
+    return sum + (a.balances?.['CAD'] || 0) + (a.balances?.['USD'] || 0);
   }, 0);
 
   return (
@@ -132,7 +136,7 @@ export default function BankingAccounts() {
                 </div>
                 <div className="mt-4 pt-4 border-t flex justify-between items-end">
                   <span className="text-xs text-muted-foreground">Balance</span>
-                  <span className="font-bold text-lg">{formatCurrency(acct.cashBalance, acct.currency)}</span>
+                  <span className="font-bold text-lg">{formatCurrency((acct.balances?.['CAD'] || 0) + (acct.balances?.['USD'] || 0), acct.currency)}</span>
                 </div>
               </CardContent>
             </Card>
@@ -176,10 +180,6 @@ export default function BankingAccounts() {
                 <Label>Institution</Label>
                 <Input value={accountForm.institution} onChange={e => setAccountForm(f => ({ ...f, institution: e.target.value }))} placeholder="e.g. RBC" />
               </div>
-            </div>
-            <div className="space-y-1.5">
-              <Label>Current Balance</Label>
-              <Input type="number" step="0.01" value={accountForm.cashBalance} onChange={e => setAccountForm(f => ({ ...f, cashBalance: e.target.value }))} />
             </div>
           </div>
           <DialogFooter>

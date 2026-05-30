@@ -3,51 +3,78 @@ import Parser from "rss-parser";
 
 const router: IRouter = Router();
 
+// ─── Server-side cache ───────────────────────────────────────────────────────
+interface CacheEntry<T> {
+  data: T;
+  fetchedAt: number;
+}
+
+let overviewCache: CacheEntry<any[]> | null = null;
+const OVERVIEW_TTL_MS = 2 * 60 * 1000; // 2 minutes
+
+let newsCache: CacheEntry<any[]> | null = null;
+const NEWS_TTL_MS = 30 * 60 * 1000; // 30 minutes
+
+// ─── Market Overview ──────────────────────────────────────────────────────────
 const SYMBOLS = ["^GSPC", "^IXIC", "NQ=F", "ES=F", "^GSPTSE", "^HSI", "HSI=F", "^N225", "NIY=F", "^FTSE", "GC=F", "CL=F"];
+
+async function fetchOverviewData(): Promise<any[]> {
+  const results = await Promise.all(SYMBOLS.map(async (symbol) => {
+    try {
+      const url = `https://query2.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=1d&range=1d`;
+      const r = await fetch(url);
+      if (!r.ok) return null;
+      const j = await r.json();
+      return j.chart?.result?.[0] || null;
+    } catch {
+      return null;
+    }
+  }));
+
+  return results.filter(Boolean).map((result: any) => {
+    const meta = result.meta;
+    if (!meta) return null;
+    const price = meta.regularMarketPrice || 0;
+    const prevClose = meta.chartPreviousClose || price;
+    const change = price - prevClose;
+    const changePct = prevClose ? (change / prevClose) * 100 : 0;
+    return {
+      symbol: meta.symbol,
+      shortName: meta.shortName || meta.symbol,
+      price,
+      change,
+      changePct,
+      marketState: meta.marketState,
+      regularMarketTime: meta.regularMarketTime,
+      tradingPeriod: meta.currentTradingPeriod,
+      timezone: meta.timezone,
+      exchangeName: meta.exchangeName
+    };
+  }).filter(Boolean);
+}
 
 router.get("/overview", async (req, res) => {
   try {
-    const results = await Promise.all(SYMBOLS.map(async (symbol) => {
-      try {
-        const url = `https://query2.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=1d&range=1d`;
-        const r = await fetch(url);
-        if (!r.ok) return null;
-        const j = await r.json();
-        return j.chart?.result?.[0] || null;
-      } catch {
-        return null;
-      }
-    }));
-    
-    const parsedResults = results.filter(Boolean).map((result: any) => {
-      const meta = result.meta;
-      if (!meta) return null;
-      
-      const price = meta.regularMarketPrice || 0;
-      const prevClose = meta.chartPreviousClose || price;
-      const change = price - prevClose;
-      const changePct = prevClose ? (change / prevClose) * 100 : 0;
-      
-      return {
-        symbol: meta.symbol,
-        shortName: meta.shortName || meta.symbol,
-        price,
-        change,
-        changePct,
-        marketState: meta.marketState,
-        regularMarketTime: meta.regularMarketTime,
-        tradingPeriod: meta.currentTradingPeriod,
-        timezone: meta.timezone,
-        exchangeName: meta.exchangeName
-      };
-    }).filter(Boolean);
+    const now = Date.now();
+    const forceRefresh = req.query.refresh === 'true';
 
-    res.json({ markets: parsedResults });
+    if (!forceRefresh && overviewCache && (now - overviewCache.fetchedAt) < OVERVIEW_TTL_MS) {
+      return res.json({ markets: overviewCache.data, cached: true });
+    }
+
+    const markets = await fetchOverviewData();
+    overviewCache = { data: markets, fetchedAt: now };
+    res.json({ markets, cached: false });
   } catch (error) {
+    // Return stale cache on error rather than failing
+    if (overviewCache) {
+      return res.json({ markets: overviewCache.data, cached: true, stale: true });
+    }
     res.status(502).json({ error: (error as Error).message, markets: [] });
   }
 });
 
+// ─── Market News ──────────────────────────────────────────────────────────────
 const RSS_FEEDS = [
   { url: 'https://feeds.a.dj.com/rss/RSSMarketsMain.xml', publisher: 'WSJ' },
   { url: 'https://www.ft.com/markets?format=rss', publisher: 'FT' },
@@ -85,91 +112,120 @@ function getPublisherScore(publisher: string) {
   if (!publisher) return 0;
   const p = publisher.toLowerCase();
   for (const top of TOP_PUBLISHERS) {
-    if (p.includes(top) || top.includes(p)) {
-      return 2;
-    }
+    if (p.includes(top) || top.includes(p)) return 2;
   }
   for (const preferred of PREFERRED_PUBLISHERS) {
-    if (p.includes(preferred) || preferred.includes(p)) {
-      return 1;
-    }
+    if (p.includes(preferred) || preferred.includes(p)) return 1;
   }
   return 0;
 }
 
+async function fetchNewsData(customFeeds?: { url: string, publisher: string }[]): Promise<any[]> {
+  const rssParser = new Parser({ timeout: 5000 });
+  const allNews: any[] = [];
+  const feedsToUse = (customFeeds && customFeeds.length > 0) ? customFeeds : RSS_FEEDS;
+
+  // Fetch Yahoo Finance News
+  try {
+    const url = `https://query2.finance.yahoo.com/v1/finance/search?q=markets&newsCount=15`;
+    const r = await fetch(url);
+    if (r.ok) {
+      const j = await r.json();
+      const yNews = (j.news || []).map((n: any) => ({
+        uuid: n.uuid,
+        title: n.title,
+        publisher: normalizePublisher(n.publisher),
+        link: n.link,
+        providerPublishTime: n.providerPublishTime,
+      }));
+      allNews.push(...yNews);
+    }
+  } catch (e) {
+    console.error("Yahoo News fetch error:", e);
+  }
+
+  // Fetch RSS Feeds in parallel
+  await Promise.allSettled(feedsToUse.map(async (feed) => {
+    try {
+      const parsed = await rssParser.parseURL(feed.url);
+      const items = parsed.items.slice(0, 10).map((item) => ({
+        uuid: item.guid || item.id || item.link,
+        title: item.title,
+        publisher: normalizePublisher(feed.publisher),
+        link: item.link,
+        providerPublishTime: item.isoDate
+          ? Math.floor(new Date(item.isoDate).getTime() / 1000)
+          : Math.floor(Date.now() / 1000)
+      }));
+      allNews.push(...items);
+    } catch (e) {
+      console.error(`RSS fetch error for ${feed.publisher}:`, e);
+    }
+  }));
+
+  // Deduplicate by title
+  const uniqueNewsMap = new Map();
+  for (const item of allNews) {
+    if (!uniqueNewsMap.has(item.title)) {
+      uniqueNewsMap.set(item.title, item);
+    }
+  }
+  const uniqueNews = Array.from(uniqueNewsMap.values());
+
+  // Sort by publisher score then date
+  uniqueNews.sort((a, b) => {
+    const scoreA = getPublisherScore(a.publisher);
+    const scoreB = getPublisherScore(b.publisher);
+    if (scoreA !== scoreB) return scoreB - scoreA;
+    return b.providerPublishTime - a.providerPublishTime;
+  });
+
+  return uniqueNews.slice(0, 30);
+}
+
 router.get("/news", async (req, res) => {
   try {
-    const rssParser = new Parser({ timeout: 5000 });
-    const allNews: any[] = [];
-    
-    // Fetch Yahoo Finance News
+    const now = Date.now();
+    const forceRefresh = req.query.refresh === 'true';
+    let customFeeds;
     try {
-      const url = `https://query2.finance.yahoo.com/v1/finance/search?q=markets&newsCount=15`;
-      const r = await fetch(url);
-      if (r.ok) {
-        const j = await r.json();
-        const yNews = (j.news || []).map((n: any) => ({
-          uuid: n.uuid,
-          title: n.title,
-          publisher: normalizePublisher(n.publisher),
-          link: n.link,
-          providerPublishTime: n.providerPublishTime, // unix seconds
-        }));
-        allNews.push(...yNews);
+      if (req.query.feeds) {
+        customFeeds = JSON.parse(req.query.feeds as string);
       }
-    } catch (e) {
-      console.error("Yahoo News fetch error:", e);
-    }
-    
-    // Fetch RSS Feeds
-    await Promise.allSettled(RSS_FEEDS.map(async (feed) => {
-      try {
-        const parsed = await rssParser.parseURL(feed.url);
-        // Take top 10 from each feed to prevent bloating
-        const items = parsed.items.slice(0, 10).map((item) => ({
-          uuid: item.guid || item.id || item.link,
-          title: item.title,
-          publisher: normalizePublisher(feed.publisher),
-          link: item.link,
-          providerPublishTime: item.isoDate ? Math.floor(new Date(item.isoDate).getTime() / 1000) : Math.floor(Date.now() / 1000)
-        }));
-        allNews.push(...items);
-      } catch (e) {
-        console.error(`RSS fetch error for ${feed.publisher}:`, e);
-      }
-    }));
-    
-    // Remove duplicates based on UUID or Title
-    const uniqueNewsMap = new Map();
-    for (const item of allNews) {
-      if (!uniqueNewsMap.has(item.title)) {
-        uniqueNewsMap.set(item.title, item);
-      }
-    }
-    const uniqueNews = Array.from(uniqueNewsMap.values());
-    
-    // Sort
-    uniqueNews.sort((a, b) => {
-      const scoreA = getPublisherScore(a.publisher);
-      const scoreB = getPublisherScore(b.publisher);
-      
-      if (scoreA !== scoreB) {
-        return scoreB - scoreA; // Highest score first
-      }
-      
-      // If same score, sort by date descending
-      return b.providerPublishTime - a.providerPublishTime;
-    });
+    } catch(e) {}
 
-    res.json({ news: uniqueNews.slice(0, 30) }); // Return top 30
+    const cacheKeyString = customFeeds ? JSON.stringify(customFeeds) : 'default';
+
+    if (!forceRefresh && newsCache && (now - newsCache.fetchedAt) < NEWS_TTL_MS && (newsCache as any).feedHash === cacheKeyString) {
+      return res.json({ news: newsCache.data, cached: true });
+    }
+
+    const news = await fetchNewsData(customFeeds);
+    newsCache = { data: news, fetchedAt: now, feedHash: cacheKeyString } as any;
+    res.json({ news, cached: false });
   } catch (error) {
+    if (newsCache) {
+      return res.json({ news: newsCache.data, cached: true, stale: true });
+    }
     res.status(502).json({ error: (error as Error).message, news: [] });
   }
 });
 
+// ─── Symbol-specific news ─────────────────────────────────────────────────────
+// Per-symbol cache: key = symbol, value = CacheEntry
+const symbolNewsCache = new Map<string, CacheEntry<any[]>>();
+const SYMBOL_NEWS_TTL_MS = 15 * 60 * 1000; // 15 minutes
+
 router.get("/news/:symbol", async (req, res) => {
   try {
     const symbol = req.params.symbol;
+    const now = Date.now();
+    const cached = symbolNewsCache.get(symbol);
+
+    if (cached && (now - cached.fetchedAt) < SYMBOL_NEWS_TTL_MS) {
+      return res.json({ news: cached.data, cached: true });
+    }
+
     const rssParser = new Parser({ timeout: 5000 });
     const query = encodeURIComponent(`${symbol} stock`);
     const url = `https://news.google.com/rss/search?q=${query}&hl=en-US&gl=US&ceid=US:en`;
@@ -180,11 +236,16 @@ router.get("/news/:symbol", async (req, res) => {
       title: item.title,
       publisher: item.source || 'Google News',
       link: item.link,
-      providerPublishTime: item.isoDate ? Math.floor(new Date(item.isoDate).getTime() / 1000) : Math.floor(Date.now() / 1000)
+      providerPublishTime: item.isoDate
+        ? Math.floor(new Date(item.isoDate).getTime() / 1000)
+        : Math.floor(Date.now() / 1000)
     }));
 
-    res.json({ news: items });
+    symbolNewsCache.set(symbol, { data: items, fetchedAt: now });
+    res.json({ news: items, cached: false });
   } catch (error) {
+    const cached = symbolNewsCache.get(req.params.symbol);
+    if (cached) return res.json({ news: cached.data, cached: true, stale: true });
     res.status(502).json({ error: (error as Error).message, news: [] });
   }
 });

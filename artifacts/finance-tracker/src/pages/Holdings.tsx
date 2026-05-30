@@ -1,5 +1,7 @@
-import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports } from '../hooks/useFinanceData';
-import { useState } from 'react';
+import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useAppSettings } from '../hooks/useFinanceData';
+import { useState, useEffect } from 'react';
+import { useRefreshTimer } from '../hooks/useRefreshTimer';
+import { useQueryClient } from '@tanstack/react-query';
 import { db } from '@/lib/db';
 import { formatCurrency, formatPercent, formatNumber } from '@/lib/csvUtils';
 import { refreshAllPrices } from '@/lib/marketData';
@@ -8,27 +10,57 @@ import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Badge } from '@/components/ui/badge';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet';
-import { ExternalLink, Newspaper, LineChart } from 'lucide-react';
+import { ExternalLink, Newspaper, LineChart, Edit } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { format, formatDistanceToNow } from 'date-fns';
+import { EditSecurityDialog } from '@/components/EditSecurityDialog';
+
+function mapExchangeToGoogle(yahooExch: string | undefined): string {
+  if (!yahooExch || yahooExch === 'Unknown' || yahooExch === 'None') return '';
+  const exch = yahooExch.toUpperCase();
+  if (exch === 'NYSEARCA' || exch === 'ARCA' || exch === 'PCX') return 'NYSEARCA';
+  if (exch === 'NASDAQ' || exch === 'NMS' || exch === 'NASDAQGS' || exch === 'NCM' || exch === 'NGM') return 'NASDAQ';
+  if (exch === 'NYSE' || exch === 'NYQ') return 'NYSE';
+  if (exch === 'TORONTO' || exch === 'TOR' || exch === 'TSX' || exch === 'TSE') return 'TSE';
+  if (exch === 'TORONTO VENTURE' || exch === 'VAN' || exch === 'TSXV' || exch === 'CVE') return 'CVE';
+  if (exch === 'NEO') return 'NEO';
+  if (exch === 'CNSX' || exch === 'CSE') return 'CNSX';
+  return exch;
+}
 
 export default function Holdings() {
-  const [refreshing, setRefreshing] = useState(false);
+  const { timeAgo, updateRefreshTime } = useRefreshTimer();
+const [refreshing, setRefreshing] = useState(false);
   const [portfolioFilter, setPortfolioFilter] = useState<string>('all');
   const [accountFilter, setAccountFilter] = useState<string>('all');
   const [consolidated, setConsolidated] = useState(false);
   
   const [selectedSecurity, setSelectedSecurity] = useState<{ symbol: string, name: string } | null>(null);
+  const [editSecurityOpen, setEditSecurityOpen] = useState(false);
+  const [panelWidth, setPanelWidth] = useState(600);
+  const [googleExchange, setGoogleExchange] = useState('');
   const [symbolNews, setSymbolNews] = useState<any[]>([]);
   const [loadingNews, setLoadingNews] = useState(false);
+  const queryClient = useQueryClient();
 
-  const portfolios = usePortfolios().data || [];
-  const accounts = useAccounts().data || [];
-  const holdings = useHoldings().data || [];
-  const securities = useSecurities().data || [];
-  const prices = usePrices().data || [];
+  const portfoliosQuery = usePortfolios();
+  const accountsQuery = useAccounts();
+  const holdingsQuery = useHoldings();
+  const securitiesQuery = useSecurities();
+  const pricesQuery = usePrices();
+  const appSettingsQuery = useAppSettings();
 
-  const priceMap = new Map((prices || []).map(p => [p.ticker, p]));
+  const portfolios = portfoliosQuery.data || [];
+  const accounts = accountsQuery.data || [];
+  const holdings = holdingsQuery.data || [];
+  const securities = securitiesQuery.data || [];
+  const prices = pricesQuery.data || [];
+  const appSettings = appSettingsQuery.data || {} as any;
+  const homeCurrency = appSettings.homeCurrency || 'CAD';
+
+  const isLoading = portfoliosQuery.isLoading || accountsQuery.isLoading || holdingsQuery.isLoading || securitiesQuery.isLoading || pricesQuery.isLoading || appSettingsQuery.isLoading;
+
+  const priceMap = new Map((prices || []).map(p => [p.symbol, p]));
   const securityMap = new Map((securities || []).map(s => [s.id, s]));
   const accountMap = new Map((accounts || []).map(a => [a.id, a]));
   const portfolioMap = new Map((portfolios || []).map(p => [p.id, p]));
@@ -51,24 +83,36 @@ export default function Holdings() {
     const sec = securityMap.get(h.securityId);
     const acct = accountMap.get(h.accountId);
     const portfolio = acct ? portfolioMap.get(acct.portfolioId) : null;
-    const price = sec ? priceMap.get(sec.ticker) : null;
+    const price = sec ? priceMap.get(sec.symbol) : null;
+    const rate = usdCadRate || 1;
     
-    let bookValue = h.bookValue ?? (h.shares * h.averageCost);
+    const shares = Number(h.shares) || 0;
+    const avgCost = Number(h.averageCost) || 0;
+    let bookValue = (h.bookValue != null && !isNaN(Number(h.bookValue))) ? Number(h.bookValue) : shares * avgCost;
+
+    // bookValue is in account's native currency — convert to home currency
+    let homeBookValue = bookValue;
+    if (acct) {
+      if (homeCurrency === 'CAD' && acct.currency === 'USD') homeBookValue *= rate;
+      else if (homeCurrency === 'USD' && acct.currency === 'CAD') homeBookValue /= rate;
+    }
+
     let marketValue = bookValue;
+    let homeMarketValue = homeBookValue;
+    
     if (price && sec && acct) {
-      let rawMarketValue = h.shares * price.price;
       const priceCcy = price.currency || sec.currency;
-      if (priceCcy === 'USD' && acct.currency === 'CAD') {
-        rawMarketValue *= usdCadRate;
-      } else if (priceCcy === 'CAD' && acct.currency === 'USD') {
-        rawMarketValue /= usdCadRate;
-      }
-      marketValue = rawMarketValue;
+      let rawMV = shares * price.price;
+      marketValue = rawMV; // Native currency
+
+      homeMarketValue = rawMV;
+      if (homeCurrency === 'CAD' && priceCcy === 'USD') homeMarketValue *= rate;
+      else if (homeCurrency === 'USD' && priceCcy === 'CAD') homeMarketValue /= rate;
     }
     
-    const gain = marketValue - bookValue;
-    const gainPct = bookValue > 0 ? (gain / bookValue) * 100 : 0;
-    return { ...h, bookValue, sec, acct, portfolio, price, marketValue, gain, gainPct };
+    const gain = homeMarketValue - homeBookValue;
+    const gainPct = homeBookValue > 0 ? (gain / homeBookValue) * 100 : 0;
+    return { ...h, bookValue, homeBookValue, sec, acct, portfolio, price, marketValue, homeMarketValue, gain, gainPct };
   });
 
   let rows = enriched;
@@ -80,9 +124,11 @@ export default function Holdings() {
       if (existing) {
         existing.shares += h.shares;
         existing.bookValue += h.bookValue;
+        existing.homeBookValue += h.homeBookValue;
         existing.marketValue += h.marketValue;
+        existing.homeMarketValue += h.homeMarketValue;
         existing.gain += h.gain;
-        existing.gainPct = existing.bookValue > 0 ? (existing.gain / existing.bookValue) * 100 : 0;
+        existing.gainPct = existing.homeBookValue > 0 ? (existing.gain / existing.homeBookValue) * 100 : 0;
       } else {
         map.set(key, { ...h });
       }
@@ -90,23 +136,79 @@ export default function Holdings() {
     rows = Array.from(map.values());
   }
 
-  const totalMarket = rows.reduce((s, r) => s + (r.acct?.currency === 'USD' ? r.marketValue * usdCadRate : r.marketValue), 0);
-  const totalBook = rows.reduce((s, r) => s + (r.acct?.currency === 'USD' ? r.bookValue * usdCadRate : r.bookValue), 0);
+  const totalMarket = rows.reduce((s, r) => s + r.homeMarketValue, 0);
+  const totalBook = rows.reduce((s, r) => s + r.homeBookValue, 0);
   const totalGain = totalMarket - totalBook;
 
   async function handleRefresh() {
+    updateRefreshTime();
     setRefreshing(true);
     try {
-      const allH = await db.holdings.toArray();
-      const allS = await db.securities.toArray();
-      await refreshAllPrices(allH, allS);
+      const quotes = await refreshAllPrices(holdings, Array.from(securityMap.values()));
+      if (quotes && quotes.length > 0) {
+        const currentPrices = queryClient.getQueryData<any[]>(["prices"]) || [];
+        const updatedPrices = [...currentPrices];
+        
+        for (const q of quotes) {
+          const idx = updatedPrices.findIndex(p => p.symbol === q.symbol);
+          const cacheEntry = {
+            symbol: q.symbol,
+            price: q.price,
+            currency: q.currency || 'USD',
+            change: q.change,
+            changePct: q.changePct * 100,
+            fetchedAt: new Date().toISOString()
+          };
+          if (idx >= 0) {
+            updatedPrices[idx] = cacheEntry;
+          } else {
+            updatedPrices.push(cacheEntry);
+          }
+        }
+        
+        // Optimistically update UI
+        queryClient.setQueryData(["prices"], updatedPrices);
+        
+        // Also persist to backend so it survives reload
+        try {
+          await fetch('/api/db/priceCache/bulk', {
+            method: 'PUT',
+            headers: { 
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${localStorage.getItem('finney_token')}`
+            },
+            body: JSON.stringify(updatedPrices.map(p => ({
+              id: p.symbol,
+              symbol: p.symbol,
+              date: new Date().toISOString().substring(0, 10),
+              price: p.price,
+              currency: p.currency,
+              fetchedAt: p.fetchedAt
+            })))
+          });
+        } catch (e) {
+          console.error("Failed to persist prices to backend", e);
+        }
+      }
     } finally {
       setRefreshing(false);
     }
   }
 
-  async function openSecurityPanel(symbol: string, name: string) {
+  // Auto-refresh prices if there are holdings but no prices loaded yet
+  useEffect(() => {
+    if (holdings.length > 0 && prices.length === 0 && !refreshing) {
+      handleRefresh();
+    }
+  }, [holdings.length, prices.length]);
+
+  async function openSecurityPanel(symbol: string, name: string, defaultExchange?: string) {
     setSelectedSecurity({ symbol, name });
+    if (defaultExchange) {
+      setGoogleExchange(defaultExchange);
+    } else {
+      setGoogleExchange('');
+    }
     setLoadingNews(true);
     try {
       const cleanSymbol = symbol.split('.')[0]; // remove .TO or .V for Google News
@@ -120,6 +222,10 @@ export default function Holdings() {
     }
   }
 
+  if (isLoading) {
+    return <div className="p-8 flex justify-center"><RefreshCw className="h-6 w-6 animate-spin text-muted-foreground" /></div>;
+  }
+
   return (
     <div className="p-6 space-y-5">
       <div className="flex items-center justify-between">
@@ -127,10 +233,13 @@ export default function Holdings() {
           <h1 className="text-2xl font-bold">Holdings</h1>
           <p className="text-muted-foreground text-sm">Book value vs. market value across all accounts</p>
         </div>
-        <Button variant="outline" size="sm" onClick={handleRefresh} disabled={refreshing} data-testid="button-refresh-holdings">
-          <RefreshCw className={cn('h-3.5 w-3.5 mr-1.5', refreshing && 'animate-spin')} />
-          Refresh Prices
-        </Button>
+        <div className="flex items-center gap-3">
+          {timeAgo && <span className="text-xs text-muted-foreground whitespace-nowrap">Refreshed {timeAgo}</span>}
+          <Button variant="outline" size="sm" onClick={handleRefresh} disabled={refreshing} data-testid="button-refresh-holdings">
+            <RefreshCw className={cn('h-3.5 w-3.5 mr-1.5', refreshing && 'animate-spin')} />
+            Refresh Prices
+          </Button>
+        </div>
       </div>
 
       {/* Filters */}
@@ -170,20 +279,26 @@ export default function Holdings() {
       </div>
 
       {/* Summary row */}
-      <div className="flex gap-6 px-4 py-4 mb-4 glass-card rounded-lg">
-        <div>
-          <p className="text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1">Market Value</p>
-          <p className="text-xl font-extrabold tracking-tight num">{formatCurrency(totalMarket)}</p>
+      <div className="flex gap-6 px-4 py-4 mb-4 glass-card rounded-lg items-end justify-between">
+        <div className="flex gap-6">
+          <div>
+            <p className="text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1">Market Value</p>
+            <p className="text-xl font-extrabold tracking-tight num">{formatCurrency(totalMarket, homeCurrency)}</p>
+          </div>
+          <div>
+            <p className="text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1">Book Value</p>
+            <p className="text-xl font-extrabold tracking-tight num">{formatCurrency(totalBook, homeCurrency)}</p>
+          </div>
+          <div>
+            <p className="text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1">Unrealized Gain</p>
+            <p className={cn('text-xl font-extrabold tracking-tight num', totalGain >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400')}>
+              {totalGain >= 0 ? '+' : ''}{formatCurrency(totalGain, homeCurrency)}
+            </p>
+          </div>
         </div>
-        <div>
-          <p className="text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1">Book Value</p>
-          <p className="text-xl font-extrabold tracking-tight num">{formatCurrency(totalBook)}</p>
-        </div>
-        <div>
-          <p className="text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1">Unrealized Gain</p>
-          <p className={cn('text-xl font-extrabold tracking-tight num', totalGain >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400')}>
-            {totalGain >= 0 ? '+' : ''}{formatCurrency(totalGain)}
-          </p>
+        <div className="text-right">
+          <p className="text-[10px] text-muted-foreground">All values in <span className="font-semibold text-foreground">{homeCurrency}</span></p>
+          {usdCadRate && <p className="text-[10px] text-muted-foreground">1 USD = {usdCadRate.toFixed(4)} CAD</p>}
         </div>
       </div>
 
@@ -225,7 +340,10 @@ export default function Holdings() {
                   )}
                   <td 
                     className="px-3 py-2 cursor-pointer hover:bg-muted/50 group transition-colors"
-                    onClick={() => openSecurityPanel(h.sec?.ticker || '', h.sec?.name || '')}
+                    onClick={() => {
+                      const sec = securityMap.get(h.securityId);
+                      openSecurityPanel(h.sec?.symbol || '', h.sec?.name || '', sec ? mapExchangeToGoogle(sec.exchange) : undefined);
+                    }}
                   >
                     <div className="flex items-center justify-between">
                       <div>
@@ -234,18 +352,31 @@ export default function Holdings() {
                       </div>
                     </div>
                   </td>
-                  <td className="px-3 py-2 cursor-pointer" onClick={() => openSecurityPanel(h.sec?.ticker || '', h.sec?.name || '')}>
-                    <span className="font-mono text-xs font-semibold bg-muted px-1.5 py-0.5 rounded hover:bg-primary hover:text-primary-foreground transition-colors">{h.sec?.ticker}</span>
+                  <td className="px-3 py-2 cursor-pointer" onClick={() => {
+                    const sec = securityMap.get(h.securityId);
+                    openSecurityPanel(h.sec?.symbol || '', h.sec?.name || '', sec ? mapExchangeToGoogle(sec.exchange) : undefined);
+                  }}>
+                    <span className="font-mono text-xs font-semibold bg-muted px-1.5 py-0.5 rounded hover:bg-primary hover:text-primary-foreground transition-colors">{h.sec?.symbol}</span>
                   </td>
                   <td className="px-3 py-2 text-right font-mono text-xs">{formatNumber(h.shares, 4)}</td>
                   <td className="px-3 py-2 text-right font-mono text-xs">{formatCurrency(h.averageCost, h.acct?.currency as 'CAD' | 'USD')}</td>
-                  <td className="px-3 py-2 text-right font-mono text-xs">{formatCurrency(h.bookValue, h.acct?.currency as 'CAD' | 'USD')}</td>
+                  <td className="px-3 py-2 text-right font-mono text-xs">
+                    <div>{formatCurrency(h.bookValue, h.acct?.currency as 'CAD' | 'USD')}</div>
+                    {(h.acct?.currency !== homeCurrency) && (
+                      <div className="text-[9px] text-muted-foreground font-normal">{formatCurrency(h.homeBookValue, homeCurrency)}</div>
+                    )}
+                  </td>
                   <td className="px-3 py-2 text-right font-mono text-xs">
                     {h.price ? formatCurrency(h.price.price, h.price.currency) : <span className="text-muted-foreground">—</span>}
                   </td>
-                  <td className="px-3 py-2 text-right font-mono text-xs font-medium">{formatCurrency(h.marketValue)}</td>
+                  <td className="px-3 py-2 text-right font-mono text-xs font-medium">
+                    <div>{formatCurrency(h.marketValue, h.price?.currency || h.sec?.currency)}</div>
+                    {((h.price?.currency || h.sec?.currency) !== homeCurrency) && (
+                      <div className="text-[9px] text-muted-foreground font-normal">{formatCurrency(h.homeMarketValue, homeCurrency)}</div>
+                    )}
+                  </td>
                   <td className={cn('px-3 py-2 text-right font-mono text-xs font-semibold', h.gain >= 0 ? 'text-emerald-600' : 'text-rose-600')}>
-                    {h.gain >= 0 ? '+' : ''}{formatCurrency(h.gain)}
+                    {h.gain >= 0 ? '+' : ''}{formatCurrency(h.gain, homeCurrency)}
                   </td>
                   <td className={cn('px-3 py-2 text-right text-xs font-semibold flex items-center justify-end gap-1', h.gainPct >= 0 ? 'text-emerald-600' : 'text-rose-600')}>
                     {h.gainPct >= 0 ? <TrendingUp className="h-3 w-3" /> : <TrendingDown className="h-3 w-3" />}
@@ -262,14 +393,23 @@ export default function Holdings() {
       </div>
 
       <Sheet open={!!selectedSecurity} onOpenChange={(open) => !open && setSelectedSecurity(null)}>
-        <SheetContent className="w-full sm: overflow-y-auto sm:w-[600px] border-l border-border p-0 flex flex-col">
+        <SheetContent style={{ maxWidth: "100vw", width: `${panelWidth}px` }} className="w-full sm:max-w-none sm: overflow-y-auto border-l border-border p-0 flex flex-col transition-all duration-300">
           <div className="p-6 pb-2 border-b">
             <SheetHeader>
-              <SheetTitle className="text-2xl font-bold tracking-tight">
-                {selectedSecurity?.name}
-                <Badge variant="outline" className="ml-3 font-mono align-middle bg-primary/5 text-primary">
-                  {selectedSecurity?.symbol}
-                </Badge>
+              <SheetTitle className="text-2xl font-bold tracking-tight flex items-center justify-between">
+                <div>
+                  {selectedSecurity?.name}
+                  <Badge variant="outline" className="ml-3 font-mono align-middle bg-primary/5 text-primary">
+                    {selectedSecurity?.symbol}
+                  </Badge>
+                </div>
+                <div className="flex gap-2">
+                  <Button variant="outline" size="sm" onClick={() => setPanelWidth(600)}>Normal</Button>
+                  <Button variant="outline" size="sm" onClick={() => setPanelWidth(900)}>Wide</Button>
+                  <Button variant="outline" size="sm" onClick={() => setEditSecurityOpen(true)}>
+                    <Edit className="h-4 w-4 mr-1" /> Edit
+                  </Button>
+                </div>
               </SheetTitle>
               <SheetDescription>
                 Company research, latest news, and charting
@@ -278,27 +418,48 @@ export default function Holdings() {
           </div>
           
           <div className="flex-1 overflow-y-auto p-6 space-y-8 bg-muted/20">
-            {/* Google Finance Iframe section */}
+            {/* Iframe section */}
             <div className="space-y-3">
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-semibold flex items-center gap-2">
-                  <LineChart className="h-4 w-4 text-primary" /> Google Finance Overview
+                  <LineChart className="h-4 w-4 text-primary" /> Charting
                 </h3>
-                <a 
-                  href={`https://www.google.com/finance/quote/${selectedSecurity?.symbol?.split('.')[0]}`} 
-                  target="_blank" 
-                  rel="noreferrer"
-                  className="text-xs text-blue-600 hover:text-blue-800 dark:text-blue-400 flex items-center gap-1 font-medium"
-                >
-                  Open full page <ExternalLink className="h-3 w-3" />
-                </a>
+                <div className="flex items-center gap-2">
+                    <a 
+                      href={`${appSettings.tradingViewChartUrl || 'https://www.tradingview.com/chart/'}?symbol=${selectedSecurity?.symbol?.split('.')[0]}`} 
+                      target="_blank" 
+                      rel="noreferrer"
+                      title="Right-click and select 'Open in split screen' if your browser supports it"
+                      className="text-[11px] bg-muted hover:bg-muted/80 text-muted-foreground px-2 py-1 rounded-md transition-colors"
+                    >
+                      TradingView <ExternalLink className="inline h-2.5 w-2.5 ml-0.5" />
+                    </a>
+                    <a 
+                      href={`${appSettings.yahooFinanceUrl?.replace('/chart/', '/quote/') || 'https://finance.yahoo.com/quote/'}${selectedSecurity?.symbol}`} 
+                      target="_blank" 
+                      rel="noreferrer"
+                      title="Right-click and select 'Open in split screen' if your browser supports it"
+                      className="text-[11px] bg-muted hover:bg-muted/80 text-muted-foreground px-2 py-1 rounded-md transition-colors"
+                    >
+                      Yahoo <ExternalLink className="inline h-2.5 w-2.5 ml-0.5" />
+                    </a>
+                    <a 
+                      href={`${appSettings.googleFinanceUrl || 'https://www.google.com/finance/quote/'}${selectedSecurity?.symbol?.split('.')[0]}:NASDAQ`} 
+                      target="_blank" 
+                      rel="noreferrer"
+                      title="Right-click and select 'Open in split screen' if your browser supports it"
+                      className="text-[11px] bg-muted hover:bg-muted/80 text-muted-foreground px-2 py-1 rounded-md transition-colors"
+                    >
+                      Google <ExternalLink className="inline h-2.5 w-2.5 ml-0.5" />
+                    </a>
+                </div>
               </div>
               <div className="h-[450px] w-full rounded-xl border shadow-sm bg-card overflow-hidden">
                 {selectedSecurity?.symbol && (
                   <iframe 
-                    src={`https://www.google.com/finance/quote/${selectedSecurity.symbol.split('.')[0]}`}
+                    src={`${appSettings.tradingViewWidgetUrl || 'https://s.tradingview.com/widgetembed/'}?symbol=${selectedSecurity.symbol.split('.')[0]}&interval=D&hidesidetoolbar=1&symboledit=1&saveimage=1&toolbarbg=f1f3f6&studies=%5B%5D&theme=light&style=1&timezone=Etc%2FUTC`}
                     className="w-full h-full border-0"
-                    title={`${selectedSecurity.symbol} Google Finance`}
+                    title={`${selectedSecurity.symbol} Chart`}
                   />
                 )}
               </div>
@@ -348,6 +509,19 @@ export default function Holdings() {
           </div>
         </SheetContent>
       </Sheet>
+      <EditSecurityDialog 
+        open={editSecurityOpen} 
+        onOpenChange={setEditSecurityOpen} 
+        security={selectedSecurity ? securities.find(s => s.symbol === selectedSecurity.symbol) : null}
+        onSave={async (updatedSec) => {
+          await fetch(`/api/db/securities/${updatedSec.id}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(updatedSec)
+          });
+          queryClient.invalidateQueries({ queryKey: ['securities'] });
+        }}
+      />
     </div>
   );
 }

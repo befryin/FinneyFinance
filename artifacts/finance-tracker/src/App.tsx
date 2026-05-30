@@ -30,7 +30,14 @@ import ExpenseImport from '@/pages/ExpenseImport';
 import ExpenseReports from '@/pages/ExpenseReports';
 import ExpenseExport from '@/pages/ExpenseExport';
 
-const queryClient = new QueryClient();
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      staleTime: 1000 * 60 * 5, // 5 minutes
+      refetchOnWindowFocus: false,
+    },
+  },
+});
 
 function AppRoutes() {
   const { user, isLoading } = useAuth();

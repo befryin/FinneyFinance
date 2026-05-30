@@ -48,16 +48,73 @@ router.post("/portfolios", async (req: AuthRequest, res) => {
 // Accounts
 router.get("/accounts", async (req: AuthRequest, res) => {
   const allAccts = await db.select().from(accounts);
-  if (req.user?.role === "admin") {
-    res.json(allAccts);
+  
+  let filtered = allAccts;
+  if (req.user?.role !== "admin") {
+    const perms = await db.select().from(accountPermissions).where(eq(accountPermissions.userId, req.user!.id));
+    const allowedIds = perms.map(p => p.accountId);
+    filtered = allAccts.filter(a => allowedIds.includes(a.id));
+  }
+
+  const accountIds = filtered.map(a => a.id);
+  if (accountIds.length === 0) {
+    res.json([]);
     return;
   }
 
-  // Filter based on perms
-  const perms = await db.select().from(accountPermissions).where(eq(accountPermissions.userId, req.user!.id));
-  const allowedIds = perms.map(p => p.accountId);
-  const filtered = allAccts.filter(a => allowedIds.includes(a.id));
-  res.json(filtered);
+  // Calculate balances based on transactions
+  const allTxs = await db.select().from(transactions).where(inArray(transactions.accountId, accountIds));
+  const balancesByAccount = new Map<string, Record<string, number>>();
+  for (const id of accountIds) {
+    balancesByAccount.set(id, {});
+  }
+
+  for (const tx of allTxs) {
+    const bals = balancesByAccount.get(tx.accountId)!;
+    if (bals[tx.currency] === undefined) bals[tx.currency] = 0;
+    
+    const amt = tx.amount || 0;
+    
+    switch (tx.type.toLowerCase()) {
+      case "deposit":
+      case "contribution":
+      case "transfer in":
+      case "dividend":
+      case "interest":
+      case "return of capital":
+      case "capital gain distribution":
+      case "cash":
+        bals[tx.currency] += amt;
+        break;
+      case "withdrawal":
+      case "transfer out":
+      case "fee":
+      case "tax":
+        bals[tx.currency] -= amt;
+        break;
+      case "buy":
+      case "reinvested dividend":
+        bals[tx.currency] -= amt; // UI usually sets amount = shares * price + commission
+        break;
+      case "sell":
+        bals[tx.currency] += amt; // UI usually sets amount = shares * price - commission
+        break;
+      case "currency_conversion":
+        bals[tx.currency] -= amt; // subtract from source currency
+        if (tx.targetCurrency) {
+          if (bals[tx.targetCurrency] === undefined) bals[tx.targetCurrency] = 0;
+          bals[tx.targetCurrency] += (tx.targetAmount || 0);
+        }
+        break;
+    }
+  }
+
+  const enriched = filtered.map(a => ({
+    ...a,
+    balances: balancesByAccount.get(a.id) || {}
+  }));
+
+  res.json(enriched);
 });
 
 router.post("/accounts", async (req: AuthRequest, res) => {

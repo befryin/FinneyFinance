@@ -6,7 +6,7 @@ export interface TaxLot {
   /** Unique id (purchaseDate + securityId + index) */
   lotId: string;
   securityId: string;
-  ticker: string;
+  symbol: string;
   accountId: string;
   purchaseDate: string;       // ISO date of the Buy tx
   purchaseTransactionId: string;
@@ -14,13 +14,13 @@ export interface TaxLot {
   sharesRemaining: number;    // shares not yet matched to a Sell
   costPerShare: number;       // adjusted cost per share (incl. commission)
   totalCost: number;          // sharesOriginal × costPerShare
-  currency: 'CAD' | 'USD';
+  currency: string;
   holdingDays: number;        // days from purchaseDate to today
 }
 
 export interface LotDisposal {
   lotId: string;
-  ticker: string;
+  symbol: string;
   securityId: string;
   accountId: string;
   purchaseDate: string;
@@ -34,7 +34,7 @@ export interface LotDisposal {
   acbRemoved: number;         // costPerShare × sharesSold (FIFO basis, not average cost)
   gainLoss: number;           // proceeds - acbRemoved
   saleTransactionId: string;
-  currency: 'CAD' | 'USD';
+  currency: string;
   year: number;
 }
 
@@ -56,7 +56,7 @@ export interface LotSummary {
 export function computeLots(
   transactions: Transaction[],
   securityId: string,
-  ticker: string,
+  symbol: string,
 ): LotSummary {
   const today = new Date();
 
@@ -74,7 +74,7 @@ export function computeLots(
     sharesOriginal: number;
     sharesRemaining: number;
     costPerShare: number;
-    currency: 'CAD' | 'USD';
+    currency: string;
   };
   const queue: Lot[] = [];
   let lotIndex = 0;
@@ -130,7 +130,7 @@ export function computeLots(
 
         disposals.push({
           lotId: lot.lotId,
-          ticker,
+          symbol,
           securityId,
           accountId: lot.accountId,
           purchaseDate,
@@ -181,7 +181,7 @@ export function computeLots(
       return {
         lotId: lot.lotId,
         securityId,
-        ticker,
+        symbol,
         accountId: lot.accountId,
         purchaseDate: lot.purchaseDate,
         purchaseTransactionId: lot.purchaseTransactionId,
@@ -202,13 +202,13 @@ export function computeLots(
  */
 export function computeAllLots(
   transactions: Transaction[],
-  securities: Array<{ id: string; ticker: string }>,
+  securities: Array<{ id: string; symbol: string }>,
 ): LotSummary {
   const allOpen: TaxLot[] = [];
   const allDisposals: LotDisposal[] = [];
 
   for (const sec of securities) {
-    const { openLots, disposals } = computeLots(transactions, sec.id, sec.ticker);
+    const { openLots, disposals } = computeLots(transactions, sec.id, sec.symbol);
     allOpen.push(...openLots);
     allDisposals.push(...disposals);
   }
@@ -225,3 +225,5 @@ export function formatHoldingPeriod(days: number): string {
   const months = Math.round((days % 365) / 30);
   return months > 0 ? `${years}y ${months}mo` : `${years}y`;
 }
+
+

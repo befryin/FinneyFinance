@@ -5,11 +5,22 @@ WORKDIR /app
 # Install pnpm and build dependencies
 RUN apt-get update && apt-get install -y python3 make g++ && npm install -g pnpm
 
+# Copy package configs for caching
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY artifacts/api-server/package.json ./artifacts/api-server/
+COPY artifacts/finance-tracker/package.json ./artifacts/finance-tracker/
+COPY artifacts/mockup-sandbox/package.json ./artifacts/mockup-sandbox/
+COPY lib/api-client-react/package.json ./lib/api-client-react/
+COPY lib/api-spec/package.json ./lib/api-spec/
+COPY lib/api-zod/package.json ./lib/api-zod/
+COPY lib/db/package.json ./lib/db/
+COPY scripts/package.json ./scripts/
+
+# Install dependencies
+RUN pnpm install
+
 # Copy repository
 COPY . .
-
-# Install dependencies and build
-RUN pnpm install
 RUN pnpm --filter @workspace/api-server... run build
 
 EXPOSE 3001

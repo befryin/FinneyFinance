@@ -100,7 +100,7 @@ NEWFILEUID:NONE
 
   ofx += `        </BANKTRANLIST>
         <LEDGERBAL>
-          <BALAMT>${account.cashBalance}
+          <BALAMT>${(account.balances?.['CAD'] || 0) + (account.balances?.['USD'] || 0)}
           <DTASOF>${dtserver}
         </LEDGERBAL>
       </STMTRS>

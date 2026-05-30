@@ -52,7 +52,7 @@ export default function SellCalculator() {
 
   const secMap   = new Map((securities  || []).map(s => [s.id, s]));
   const acctMap  = new Map((accounts    || []).map(a => [a.id, a]));
-  const priceMap = new Map((prices      || []).map(p => [p.ticker, p]));
+  const priceMap = new Map((prices      || []).map(p => [p.symbol, p]));
 
   // Build the option list: one entry per holding that has shares
   const holdingOptions = useMemo(() => {
@@ -62,11 +62,11 @@ export default function SellCalculator() {
         const sec  = secMap.get(h.securityId);
         const acct = acctMap.get(h.accountId);
         const avg  = h.shares > 0 ? h.bookValue / h.shares : 0;
-        const px   = sec ? priceMap.get(sec.ticker) : null;
+        const px   = sec ? priceMap.get(sec.symbol) : null;
         return { id: h.id, sec, acct, h, avg, currentPrice: px?.price ?? avg };
       })
       .filter(o => o.sec)
-      .sort((a, b) => (a.sec!.ticker).localeCompare(b.sec!.ticker));
+      .sort((a, b) => (a.sec!.symbol).localeCompare(b.sec!.symbol));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [holdings, securities, accounts, prices]);
 
@@ -120,7 +120,7 @@ export default function SellCalculator() {
   // ── FIFO lot matching for selected security ───────────────────────────────
   const fifoLots = useMemo(() => {
     if (!selected || !transactions) return null;
-    const { openLots } = computeLots(transactions, selected.h.securityId, selected.sec!.ticker);
+    const { openLots } = computeLots(transactions, selected.h.securityId, selected.sec!.symbol);
     return openLots;
   }, [selected, transactions]);
 
@@ -173,7 +173,7 @@ export default function SellCalculator() {
                 <SelectContent>
                   {holdingOptions.map(o => (
                     <SelectItem key={o.id} value={o.id}>
-                      <span className="font-semibold">{o.sec!.ticker}</span>
+                      <span className="font-semibold">{o.sec!.symbol}</span>
                       <span className="text-muted-foreground ml-2 text-xs">
                         {o.acct?.name} · {o.h.shares.toFixed(2)} sh · avg {formatCurrency(o.avg)}
                       </span>
@@ -547,7 +547,7 @@ export default function SellCalculator() {
             <div>
               <p className="text-sm font-semibold">After-Tax Proceeds Summary</p>
               <p className="text-xs text-muted-foreground mt-0.5">
-                Selling {calc.qty.toFixed(4)} shares of {selected.sec!.ticker} at {formatCurrency(calc.price)}/share
+                Selling {calc.qty.toFixed(4)} shares of {selected.sec!.symbol} at {formatCurrency(calc.price)}/share
               </p>
             </div>
             <div className="flex items-center gap-8">
@@ -578,3 +578,4 @@ export default function SellCalculator() {
     </div>
   );
 }
+

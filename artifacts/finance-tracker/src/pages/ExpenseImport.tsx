@@ -10,6 +10,8 @@ import { Badge } from '@/components/ui/badge';
 import { Progress } from '@/components/ui/progress';
 import { useToast } from '@/hooks/use-toast';
 import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports } from '../hooks/useFinanceData';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 
 type Step = 'upload' | 'map' | 'preview' | 'done';
@@ -43,6 +45,13 @@ export default function ExpenseImport() {
   const [selectedAccountId, setSelectedAccountId] = useState('');
   const [importing, setImporting] = useState(false);
   const [importProgress, setImportProgress] = useState<number | null>(null);
+
+  const [expenseTemplates, setExpenseTemplates] = useState<Record<string, Record<string, string>>>(() => {
+    try { const saved = localStorage.getItem('finney_expense_templates'); return saved ? JSON.parse(saved) : {}; } catch { return {}; }
+  });
+  useEffect(() => { localStorage.setItem('finney_expense_templates', JSON.stringify(expenseTemplates)); }, [expenseTemplates]);
+  const [templateNameForm, setTemplateNameForm] = useState('');
+  const [showSaveTemplateDialog, setShowSaveTemplateDialog] = useState(false);
 
   const accounts = useAccounts().data || [];
   const categories = useCategories().data || [];
@@ -102,6 +111,22 @@ export default function ExpenseImport() {
     } catch (e: any) {
       toast({ title: 'Error parsing file', description: e.message, variant: 'destructive' });
     }
+  }
+
+  async function handleLoadTemplate(name: string) {
+    if (!expenseTemplates[name]) return;
+    setMapping(expenseTemplates[name]);
+    toast({ title: `Loaded template: ${name}` });
+  }
+
+  function handleSaveTemplate() {
+    if (!templateNameForm.trim()) return;
+    setExpenseTemplates(prev => ({
+      ...prev,
+      [templateNameForm]: mapping
+    }));
+    setShowSaveTemplateDialog(false);
+    toast({ title: 'Template saved' });
   }
 
   async function applyMapping() {
@@ -298,7 +323,20 @@ export default function ExpenseImport() {
 
       {step === 'map' && (
         <div className="space-y-5">
-          <p className="text-sm text-muted-foreground">Detected {headers.length} columns, {rawRows.length} rows. Map your CSV columns to the app's fields.</p>
+          <div className="flex items-center justify-between">
+            <p className="text-sm text-muted-foreground">Detected {headers.length} columns, {rawRows.length} rows. Map your CSV columns to the app's fields.</p>
+            {Object.keys(expenseTemplates).length > 0 && (
+              <div className="flex items-center gap-2 border p-1.5 rounded-md bg-muted/30">
+                <Label className="text-xs text-muted-foreground whitespace-nowrap"><Wand2 className="h-3 w-3 inline mr-1" /> Load Template</Label>
+                <Select onValueChange={handleLoadTemplate}>
+                  <SelectTrigger className="w-48 h-8 text-xs"><SelectValue placeholder="Select..." /></SelectTrigger>
+                  <SelectContent>
+                    {Object.keys(expenseTemplates).map(t => <SelectItem key={t} value={t}>{t}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+          </div>
           <div className="space-y-3">
             {EXPENSE_FIELDS.map(field => (
               <div key={field.key} className="flex items-center gap-4">
@@ -319,9 +357,12 @@ export default function ExpenseImport() {
               </div>
             ))}
           </div>
-          <div className="flex gap-3">
-            <Button variant="outline" onClick={() => setStep('upload')}>Back</Button>
-            <Button onClick={applyMapping}>Next Step</Button>
+          <div className="flex items-center justify-between mt-6">
+            <div className="flex gap-3">
+              <Button variant="outline" onClick={() => setStep('upload')}>Back</Button>
+              <Button onClick={applyMapping}>Next Step</Button>
+            </div>
+            <Button variant="secondary" onClick={() => setShowSaveTemplateDialog(true)}>Save as Template...</Button>
           </div>
         </div>
       )}
@@ -439,6 +480,29 @@ export default function ExpenseImport() {
           </Button>
         </div>
       )}
+      <Dialog open={showSaveTemplateDialog} onOpenChange={setShowSaveTemplateDialog}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Save Import Template</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4 py-4">
+            <div className="space-y-1.5">
+              <Label>Template Name</Label>
+              <Input 
+                value={templateNameForm} 
+                onChange={e => setTemplateNameForm(e.target.value)} 
+                placeholder="e.g. Scotiabank Credit Card" 
+                autoFocus
+              />
+              <p className="text-xs text-muted-foreground mt-1">This will save your column mappings for future use.</p>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setShowSaveTemplateDialog(false)}>Cancel</Button>
+            <Button onClick={handleSaveTemplate} disabled={!templateNameForm.trim()}>Save Template</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

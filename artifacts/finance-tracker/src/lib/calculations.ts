@@ -39,7 +39,7 @@ export function calculateACB(transactions: Transaction[]): { shares: number; boo
 
 export type RealizedGainRow = {
   securityId: string;
-  ticker: string;
+  symbol: string;
   date: string;
   year: number;
   proceeds: number;
@@ -52,7 +52,7 @@ export type RealizedGainRow = {
 export function calculateRealizedGainsPerSell(
   transactions: Transaction[],
   securityId: string,
-  ticker: string,
+  symbol: string,
 ): RealizedGainRow[] {
   const sorted = [...transactions]
     .filter(t => t.securityId === securityId)
@@ -75,7 +75,7 @@ export function calculateRealizedGainsPerSell(
         const gain = proceeds - acbRemoved;
         rows.push({
           securityId,
-          ticker,
+          symbol,
           date: t.date.split('T')[0]!,
           year: Number(t.date.substring(0, 4)),
           proceeds,

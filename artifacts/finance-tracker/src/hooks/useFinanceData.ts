@@ -4,12 +4,37 @@ import { useAuth } from "../contexts/AuthContext";
 
 import type { Portfolio, Account, Transaction, Holding, Security, PriceCache, ContributionRecord, ExpenseCategory, LedgerTransaction, LedgerSplit, AutoCategoryRule, DistributionImport } from "../lib/db";
 
+// Stale times: how long cached data is considered fresh before a background refetch
+const STALE = {
+  static: 10 * 60 * 1000,   // 10 min – rarely changing data (portfolios, accounts, securities, categories)
+  prices: 2 * 60 * 1000,    // 2 min  – price cache (aligns with market overview server cache)
+  transactions: 3 * 60 * 1000, // 3 min
+  settings: 5 * 60 * 1000,  // 5 min
+};
+
+export function useAppSettings() {
+  const { user } = useAuth();
+  return useQuery({
+    queryKey: ["appSettings"],
+    queryFn: () => apiFetch("/db/app_settings").then(res => res[0] || {
+      yahooFinanceUrl: "https://query2.finance.yahoo.com/v8/finance/chart/",
+      stooqUrl: "https://stooq.com/q/l/",
+      tradingViewWidgetUrl: "https://s.tradingview.com/widgetembed/",
+      tradingViewChartUrl: "https://www.tradingview.com/chart/",
+      googleFinanceUrl: "https://www.google.com/finance/beta/quote/"
+    }),
+    enabled: !!user,
+    staleTime: STALE.settings,
+  });
+}
+
 export function usePortfolios() {
   const { user } = useAuth();
   return useQuery({
     queryKey: ["portfolios"],
     queryFn: () => apiFetch("/finance/portfolios") as Promise<Portfolio[]>,
-    enabled: !!user
+    enabled: !!user,
+    staleTime: STALE.static,
   });
 }
 
@@ -18,7 +43,8 @@ export function useAccounts() {
   return useQuery({
     queryKey: ["accounts"],
     queryFn: () => apiFetch("/finance/accounts") as Promise<Account[]>,
-    enabled: !!user
+    enabled: !!user,
+    staleTime: STALE.static,
   });
 }
 
@@ -27,7 +53,8 @@ export function useTransactions(accountId: string) {
   return useQuery({
     queryKey: ["transactions", accountId],
     queryFn: () => apiFetch(`/finance/accounts/${accountId}/transactions`) as Promise<Transaction[]>,
-    enabled: !!user && !!accountId
+    enabled: !!user && !!accountId,
+    staleTime: STALE.transactions,
   });
 }
 
@@ -36,7 +63,8 @@ export function useHoldings() {
   return useQuery({
     queryKey: ["holdings"],
     queryFn: () => apiFetch("/db/holdings") as Promise<Holding[]>,
-    enabled: !!user
+    enabled: !!user,
+    staleTime: STALE.transactions,
   });
 }
 
@@ -45,7 +73,8 @@ export function useSecurities() {
   return useQuery({
     queryKey: ["securities"],
     queryFn: () => apiFetch("/db/securities") as Promise<Security[]>,
-    enabled: !!user
+    enabled: !!user,
+    staleTime: STALE.static,
   });
 }
 
@@ -54,7 +83,8 @@ export function usePrices() {
   return useQuery({
     queryKey: ["prices"],
     queryFn: () => apiFetch("/db/priceCache") as Promise<PriceCache[]>,
-    enabled: !!user
+    enabled: !!user,
+    staleTime: STALE.prices,
   });
 }
 
@@ -63,7 +93,8 @@ export function useContributions() {
   return useQuery({
     queryKey: ["contributions"],
     queryFn: () => apiFetch("/db/contributionRecords") as Promise<ContributionRecord[]>,
-    enabled: !!user
+    enabled: !!user,
+    staleTime: STALE.static,
   });
 }
 
@@ -72,7 +103,18 @@ export function useCategories() {
   return useQuery({
     queryKey: ["categories"],
     queryFn: () => apiFetch("/db/expenseCategories") as Promise<ExpenseCategory[]>,
-    enabled: !!user
+    enabled: !!user,
+    staleTime: STALE.static,
+  });
+}
+
+export function useAssetCategories() {
+  const { user } = useAuth();
+  return useQuery({
+    queryKey: ["assetCategories"],
+    queryFn: () => apiFetch("/db/assetCategories") as Promise<{id: string, name: string, color: string}[]>,
+    enabled: !!user,
+    staleTime: STALE.static,
   });
 }
 
@@ -81,7 +123,8 @@ export function useLedgerTransactions() {
   return useQuery({
     queryKey: ["ledgerTransactions"],
     queryFn: () => apiFetch("/db/ledgerTransactions") as Promise<LedgerTransaction[]>,
-    enabled: !!user
+    enabled: !!user,
+    staleTime: STALE.transactions,
   });
 }
 
@@ -90,7 +133,8 @@ export function useLedgerSplits() {
   return useQuery({
     queryKey: ["ledgerSplits"],
     queryFn: () => apiFetch("/db/ledgerSplits") as Promise<LedgerSplit[]>,
-    enabled: !!user
+    enabled: !!user,
+    staleTime: STALE.transactions,
   });
 }
 
@@ -99,7 +143,8 @@ export function useRules() {
   return useQuery({
     queryKey: ["rules"],
     queryFn: () => apiFetch("/db/autoCategoryRules") as Promise<AutoCategoryRule[]>,
-    enabled: !!user
+    enabled: !!user,
+    staleTime: STALE.static,
   });
 }
 
@@ -112,6 +157,7 @@ export function useDistributionImports(status?: string) {
       if (status) url += `?status=${status}`;
       return apiFetch(url) as Promise<DistributionImport[]>;
     },
-    enabled: !!user
+    enabled: !!user,
+    staleTime: STALE.transactions,
   });
 }

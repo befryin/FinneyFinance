@@ -19,6 +19,12 @@ async function getAllowedAccountIds(userId: string): Promise<string[]> {
   return perms.map(p => p.accountId);
 }
 
+// Helper to get allowed portfolios for current user
+async function getAllowedPortfolioIds(userId: string): Promise<string[]> {
+  const perms = await db.select().from(schema.portfolioPermissions).where(eq(schema.portfolioPermissions.userId, userId));
+  return perms.map(p => p.portfolioId);
+}
+
 // GET /api/db/:table
 router.get("/:table", async (req, res) => {
   try {
@@ -35,6 +41,21 @@ router.get("/:table", async (req, res) => {
       }
       filters.push(inArray(table.accountId, allowedIds));
     }
+    
+    // Auto-apply RLS for tables with portfolioId (or the portfolios table itself)
+    if (req.user?.role !== 'admin' && table.portfolioId) {
+      const allowedIds = await getAllowedPortfolioIds(req.user!.id);
+      if (allowedIds.length === 0) {
+        return res.json([]);
+      }
+      filters.push(inArray(table.portfolioId, allowedIds));
+    } else if (req.user?.role !== 'admin' && req.params.table === 'portfolios') {
+      const allowedIds = await getAllowedPortfolioIds(req.user!.id);
+      if (allowedIds.length === 0) {
+        return res.json([]);
+      }
+      filters.push(inArray(table.id, allowedIds));
+    }
 
     for (const [key, value] of Object.entries(req.query)) {
       if (key === 'sort' || key === 'limit') continue;
@@ -50,7 +71,6 @@ router.get("/:table", async (req, res) => {
           let val: any = value;
           if (val === 'true') val = true;
           if (val === 'false') val = false;
-          // SQLite drizzle might use 1/0 for booleans, let Drizzle handle it or cast
           filters.push(eq(table[key], val));
         }
       }
@@ -63,7 +83,7 @@ router.get("/:table", async (req, res) => {
     
     let results = await query;
 
-    // Naive sorting / limiting in memory for simplicity (can be pushed to db later)
+    // Naive sorting / limiting in memory for simplicity
     if (req.query.sort) {
       let sortField = req.query.sort as string;
       const desc = sortField.startsWith('-');
@@ -89,14 +109,23 @@ router.get("/:table", async (req, res) => {
 // Helper to check edit access
 async function checkEditAccess(req: any, table: any, bodyOrId: any) {
   if (req.user?.role === 'admin') return true;
-  if (!table.accountId) return true; // Global tables allow edit by anyone for now, or maybe restrict to admin? Let's allow for now.
+  if (!table.accountId && !table.portfolioId && req.params?.table !== 'portfolios') return true; // Global tables allow edit by anyone for now
   
-  // If it's a mutation and the table has accountId, ensure the user has edit access to that account.
+  // Check account access
   let accountIdToCheck = bodyOrId.accountId;
-  if (!accountIdToCheck && bodyOrId.id) {
-    // We are deleting or patching, need to find the record first to know its accountId
+  // Check portfolio access
+  let portfolioIdToCheck = bodyOrId.portfolioId;
+  
+  if (!accountIdToCheck && !portfolioIdToCheck && bodyOrId.id) {
+    // We are deleting or patching, need to find the record first
     const record = await db.select().from(table).where(eq(table.id, bodyOrId.id)).get();
-    if (record) accountIdToCheck = record.accountId;
+    if (record) {
+      accountIdToCheck = record.accountId;
+      portfolioIdToCheck = record.portfolioId;
+      if (req.params?.table === 'portfolios') portfolioIdToCheck = record.id;
+    }
+  } else if (req.params?.table === 'portfolios' && bodyOrId.id) {
+     portfolioIdToCheck = bodyOrId.id;
   }
   
   if (accountIdToCheck) {
@@ -106,9 +135,20 @@ async function checkEditAccess(req: any, table: any, bodyOrId: any) {
         eq(schema.accountPermissions.accountId, accountIdToCheck)
       )
     );
-    return perms.length > 0 && perms[0].permissionLevel === 'edit';
+    if (perms.length === 0 || perms[0].permissionLevel !== 'edit') return false;
   }
-  return false;
+  
+  if (portfolioIdToCheck) {
+    const perms = await db.select().from(schema.portfolioPermissions).where(
+      and(
+        eq(schema.portfolioPermissions.userId, req.user!.id),
+        eq(schema.portfolioPermissions.portfolioId, portfolioIdToCheck)
+      )
+    );
+    if (perms.length === 0 || perms[0].permissionLevel !== 'edit') return false;
+  }
+  
+  return true;
 }
 
 // POST /api/db/:table (Single Add)
@@ -128,6 +168,7 @@ router.post("/:table/bulk", async (req, res) => {
   try {
     const table = getTable(req.params.table);
     if (Array.isArray(req.body) && req.body.length > 0) {
+      // Just check the first item for now to save performance, assuming homogeneous payload
       if (!(await checkEditAccess(req, table, req.body[0]))) return res.status(403).json({ error: "Forbidden" });
       await db.insert(table).values(req.body);
     }
@@ -184,9 +225,17 @@ router.delete("/:table", async (req, res) => {
   try {
     const table = getTable(req.params.table);
     // Rough check: if they try to clear the table, require admin unless they filter by accountId
-    if (req.user?.role !== 'admin' && !req.query.accountId) return res.status(403).json({ error: "Forbidden" });
-
+    if (req.user?.role !== 'admin' && !req.query.accountId && !req.query.portfolioId) return res.status(403).json({ error: "Forbidden" });
     
+    // Check access if accountId is passed
+    if (req.query.accountId) {
+        if (!(await checkEditAccess(req, table, { accountId: req.query.accountId }))) return res.status(403).json({ error: "Forbidden" });
+    }
+    // Check access if portfolioId is passed
+    if (req.query.portfolioId) {
+        if (!(await checkEditAccess(req, table, { portfolioId: req.query.portfolioId }))) return res.status(403).json({ error: "Forbidden" });
+    }
+
     const filters: any[] = [];
     for (const [key, value] of Object.entries(req.query)) {
       if (key.endsWith('_in')) {

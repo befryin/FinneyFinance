@@ -39,7 +39,11 @@ export function MarketOverview({ refreshTrigger = 0 }: { refreshTrigger?: number
   useEffect(() => {
     async function fetchMarkets() {
       try {
-        const res = await fetch('/api/markets/overview', { cache: 'no-store' });
+        // Only force-bypass server cache when user manually triggers refresh
+        const url = refreshTrigger > 0
+          ? '/api/markets/overview?refresh=true'
+          : '/api/markets/overview';
+        const res = await fetch(url);
         const data = await res.json();
         setMarkets(data.markets || []);
       } catch (err) {
@@ -49,7 +53,8 @@ export function MarketOverview({ refreshTrigger = 0 }: { refreshTrigger?: number
       }
     }
     fetchMarkets();
-    const interval = setInterval(fetchMarkets, 60000); // refresh every minute
+    // Auto-refresh every 2 minutes (aligns with server cache TTL)
+    const interval = setInterval(fetchMarkets, 2 * 60 * 1000);
     return () => clearInterval(interval);
   }, [refreshTrigger]);
 

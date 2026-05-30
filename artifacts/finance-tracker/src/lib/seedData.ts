@@ -18,22 +18,22 @@ export async function seedData() {
   const a4Id = crypto.randomUUID();
 
   await db.accounts.bulkAdd([
-    { id: a1Id, portfolioId: p1Id, name: 'Main RRSP', type: 'RRSP', currency: 'CAD', institution: 'Questrade', cashBalance: 5200.50, createdAt: new Date().toISOString() },
-    { id: a2Id, portfolioId: p1Id, name: 'Main TFSA', type: 'TFSA', currency: 'CAD', institution: 'Wealthsimple', cashBalance: 1500.00, createdAt: new Date().toISOString() },
-    { id: a3Id, portfolioId: p1Id, name: 'US Margin', type: 'Non-Registered', currency: 'USD', institution: 'Interactive Brokers', cashBalance: 12000.00, createdAt: new Date().toISOString() },
-    { id: a4Id, portfolioId: p2Id, name: 'Kids RESP', type: 'RESP', currency: 'CAD', beneficiary: 'Emma', institution: 'Wealthsimple', cashBalance: 400.00, createdAt: new Date().toISOString() },
+    { id: a1Id, portfolioId: p1Id, name: 'Main RRSP', type: 'RRSP', currency: 'CAD', institution: 'Questrade', createdAt: new Date().toISOString() },
+    { id: a2Id, portfolioId: p1Id, name: 'Main TFSA', type: 'TFSA', currency: 'CAD', institution: 'Wealthsimple', createdAt: new Date().toISOString() },
+    { id: a3Id, portfolioId: p1Id, name: 'US Margin', type: 'Non-Registered', currency: 'USD', institution: 'Interactive Brokers', createdAt: new Date().toISOString() },
+    { id: a4Id, portfolioId: p2Id, name: 'Kids RESP', type: 'RESP', currency: 'CAD', beneficiary: 'Emma', institution: 'Wealthsimple', createdAt: new Date().toISOString() },
   ]);
 
   const securities: Security[] = [
-    { id: crypto.randomUUID(), ticker: 'XIU.TO', name: 'iShares S&P/TSX 60 Index ETF', type: 'ETF', currency: 'CAD', assetClass: 'Canadian Equity' },
-    { id: crypto.randomUUID(), ticker: 'XAW.TO', name: 'iShares Core MSCI All Country World ex Canada', type: 'ETF', currency: 'CAD', assetClass: 'Global Equity' },
-    { id: crypto.randomUUID(), ticker: 'ZAG.TO', name: 'BMO Aggregate Bond Index ETF', type: 'ETF', currency: 'CAD', assetClass: 'Fixed Income' },
-    { id: crypto.randomUUID(), ticker: 'VCN.TO', name: 'Vanguard FTSE Canada All Cap Index ETF', type: 'ETF', currency: 'CAD', assetClass: 'Canadian Equity' },
-    { id: crypto.randomUUID(), ticker: 'VTI', name: 'Vanguard Total Stock Market ETF', type: 'ETF', currency: 'USD', assetClass: 'US Equity' },
-    { id: crypto.randomUUID(), ticker: 'VXUS', name: 'Vanguard Total International Stock ETF', type: 'ETF', currency: 'USD', assetClass: 'International Equity' },
-    { id: crypto.randomUUID(), ticker: 'RY.TO', name: 'Royal Bank of Canada', type: 'Stock', currency: 'CAD', assetClass: 'Canadian Equity', sector: 'Financials' },
-    { id: crypto.randomUUID(), ticker: 'TD.TO', name: 'Toronto-Dominion Bank', type: 'Stock', currency: 'CAD', assetClass: 'Canadian Equity', sector: 'Financials' },
-    { id: crypto.randomUUID(), ticker: 'AAPL', name: 'Apple Inc.', type: 'Stock', currency: 'USD', assetClass: 'US Equity', sector: 'Technology' },
+    { id: crypto.randomUUID(), symbol: 'XIU.TO', name: 'iShares S&P/TSX 60 Index ETF', type: 'ETF', currency: 'CAD', assetClass: 'Canadian Equity' },
+    { id: crypto.randomUUID(), symbol: 'XAW.TO', name: 'iShares Core MSCI All Country World ex Canada', type: 'ETF', currency: 'CAD', assetClass: 'Global Equity' },
+    { id: crypto.randomUUID(), symbol: 'ZAG.TO', name: 'BMO Aggregate Bond Index ETF', type: 'ETF', currency: 'CAD', assetClass: 'Fixed Income' },
+    { id: crypto.randomUUID(), symbol: 'VCN.TO', name: 'Vanguard FTSE Canada All Cap Index ETF', type: 'ETF', currency: 'CAD', assetClass: 'Canadian Equity' },
+    { id: crypto.randomUUID(), symbol: 'VTI', name: 'Vanguard Total Stock Market ETF', type: 'ETF', currency: 'USD', assetClass: 'US Equity' },
+    { id: crypto.randomUUID(), symbol: 'VXUS', name: 'Vanguard Total International Stock ETF', type: 'ETF', currency: 'USD', assetClass: 'International Equity' },
+    { id: crypto.randomUUID(), symbol: 'RY.TO', name: 'Royal Bank of Canada', type: 'Stock', currency: 'CAD', assetClass: 'Canadian Equity', sector: 'Financials' },
+    { id: crypto.randomUUID(), symbol: 'TD.TO', name: 'Toronto-Dominion Bank', type: 'Stock', currency: 'CAD', assetClass: 'Canadian Equity', sector: 'Financials' },
+    { id: crypto.randomUUID(), symbol: 'AAPL', name: 'Apple Inc.', type: 'Stock', currency: 'USD', assetClass: 'US Equity', sector: 'Technology' },
   ];
 
   await db.securities.bulkAdd(securities);
@@ -123,10 +123,10 @@ export async function seedData() {
 
   // Mock Prices
   await db.priceCache.bulkAdd([
-    { ticker: 'XIU.TO', price: 34.12, change: 0.15, changePercent: 0.44, currency: 'CAD', lastFetched: new Date().toISOString() },
-    { ticker: 'XAW.TO', price: 39.80, change: 0.25, changePercent: 0.63, currency: 'CAD', lastFetched: new Date().toISOString() },
-    { ticker: 'VTI', price: 260.45, change: 1.20, changePercent: 0.46, currency: 'USD', lastFetched: new Date().toISOString() },
-    { ticker: 'RY.TO', price: 135.50, change: -0.50, changePercent: -0.37, currency: 'CAD', lastFetched: new Date().toISOString() },
-    { ticker: 'AAPL', price: 175.20, change: 2.10, changePercent: 1.21, currency: 'USD', lastFetched: new Date().toISOString() },
+    { symbol: 'XIU.TO', price: 34.12, change: 0.15, changePercent: 0.44, currency: 'CAD', lastFetched: new Date().toISOString() },
+    { symbol: 'XAW.TO', price: 39.80, change: 0.25, changePercent: 0.63, currency: 'CAD', lastFetched: new Date().toISOString() },
+    { symbol: 'VTI', price: 260.45, change: 1.20, changePercent: 0.46, currency: 'USD', lastFetched: new Date().toISOString() },
+    { symbol: 'RY.TO', price: 135.50, change: -0.50, changePercent: -0.37, currency: 'CAD', lastFetched: new Date().toISOString() },
+    { symbol: 'AAPL', price: 175.20, change: 2.10, changePercent: 1.21, currency: 'USD', lastFetched: new Date().toISOString() },
   ]);
 }

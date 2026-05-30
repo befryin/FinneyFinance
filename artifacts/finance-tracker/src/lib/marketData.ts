@@ -4,7 +4,7 @@ function apiUrl(path: string) {
   return `/api/${path}`;
 }
 
-export type Quote = { symbol: string; price: number; change: number; changePct: number; currency?: string };
+export type Quote = { symbol: string; price: number; change: number; changePct: number; currency?: string; exchange?: string };
 
 export type SearchResult = { symbol: string; shortname: string; exchange: string; type: string };
 
@@ -20,25 +20,25 @@ export async function searchSymbols(query: string): Promise<SearchResult[]> {
   }
 }
 
-export async function fetchQuotes(tickers: string[]): Promise<Quote[]> {
-  if (tickers.length === 0) return [];
+export async function fetchQuotes(symbols: string[]): Promise<Quote[]> {
+  if (symbols.length === 0) return [];
   try {
-    const res = await fetch(apiUrl(`quotes?symbols=${encodeURIComponent(tickers.join(','))}`));
+    const res = await fetch(apiUrl(`quotes?symbols=${encodeURIComponent(symbols.join(','))}`));
     if (!res.ok) throw new Error(`Quote fetch failed: ${res.status}`);
     const data = await res.json() as { quotes: Quote[] };
     return data.quotes;
   } catch (err) {
     console.warn('[marketData] API proxy unavailable, falling back to direct Yahoo Finance', err);
-    return fetchQuotesDirect(tickers);
+    return fetchQuotesDirect(symbols);
   }
 }
 
-async function fetchQuotesDirect(tickers: string[]): Promise<Quote[]> {
+async function fetchQuotesDirect(symbols: string[]): Promise<Quote[]> {
   const results: Quote[] = [];
-  await Promise.allSettled(tickers.map(async (ticker) => {
+  await Promise.allSettled(symbols.map(async (symbol) => {
     try {
       const r = await fetch(
-        `https://query2.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?interval=1d&range=1d`,
+        `https://query2.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=1d&range=1d`,
       );
       if (!r.ok) return;
       const data = await r.json();
@@ -46,7 +46,7 @@ async function fetchQuotesDirect(tickers: string[]): Promise<Quote[]> {
       if (!meta) return;
       const price = meta.regularMarketPrice ?? 0;
       const prev = meta.chartPreviousClose ?? price;
-      results.push({ symbol: ticker, price, change: price - prev, changePct: prev ? (price - prev) / prev : 0, currency: meta.currency });
+      results.push({ symbol, price, change: price - prev, changePct: prev ? (price - prev) / prev : 0, currency: meta.currency, exchange: meta.fullExchangeName || meta.exchangeName });
     } catch {
       // ignore
     }
@@ -54,25 +54,25 @@ async function fetchQuotesDirect(tickers: string[]): Promise<Quote[]> {
   return results;
 }
 
-export async function fetchPrice(ticker: string): Promise<PriceCache | null> {
+export async function fetchPrice(symbol: string): Promise<PriceCache | null> {
   try {
-    const quotes = await fetchQuotes([ticker]);
-    const q = quotes.find(x => x.symbol === ticker);
+    const quotes = await fetchQuotes([symbol]);
+    const q = quotes.find(x => x.symbol === symbol);
     if (!q) return null;
 
     const cacheEntry: PriceCache = {
-      ticker,
+      symbol,
       price: q.price,
-      currency: (q.currency as 'CAD' | 'USD') || (ticker.endsWith('.TO') ? 'CAD' : 'USD'),
+      currency: (q.currency as 'CAD' | 'USD') || (symbol.endsWith('.TO') ? 'CAD' : 'USD'),
       change: q.change,
-      changePercent: q.changePct * 100,
-      lastFetched: new Date().toISOString(),
+      changePct: q.changePct * 100,
+      fetchedAt: new Date().toISOString(),
     };
 
     await db.priceCache.put(cacheEntry);
     return cacheEntry;
   } catch (error) {
-    console.error(`Failed to fetch price for ${ticker}`, error);
+    console.error(`Failed to fetch price for ${symbol}`, error);
     return null;
   }
 }
@@ -83,47 +83,53 @@ export async function refreshAllPrices(holdings: Holding[], securities: Security
 
   for (const holding of holdings) {
     const security = securityMap.get(holding.securityId);
-    if (security && security.ticker && security.type !== 'Cash') {
-      tickersToFetch.add(security.ticker);
+    if (security && security.symbol && security.type !== 'Cash') {
+      tickersToFetch.add(security.symbol);
     }
   }
 
   // Always fetch USD/CAD exchange rate for live conversions
   tickersToFetch.add('USDCAD=X');
 
-  const tickers = Array.from(tickersToFetch);
-  if (tickers.length === 0) return;
+  const symbols = Array.from(tickersToFetch);
+  if (symbols.length === 0) return [];
 
-  const quotes = await fetchQuotes(tickers);
+  const quotes = await fetchQuotes(symbols);
   const qMap = new Map(quotes.map(q => [q.symbol, q]));
 
   await Promise.allSettled(
-    tickers.map(async (ticker) => {
-      const q = qMap.get(ticker);
+    symbols.map(async (symbol) => {
+      const q = qMap.get(symbol);
       if (!q) return;
       const cacheEntry: PriceCache = {
-        ticker,
+        symbol,
         price: q.price,
-        currency: (q.currency as 'CAD' | 'USD') || (ticker.endsWith('.TO') ? 'CAD' : 'USD'),
+        currency: (q.currency as 'CAD' | 'USD') || (symbol.endsWith('.TO') ? 'CAD' : 'USD'),
         change: q.change,
-        changePercent: q.changePct * 100,
-        lastFetched: new Date().toISOString(),
+        changePct: q.changePct * 100,
+        fetchedAt: new Date().toISOString(),
       };
       await db.priceCache.put(cacheEntry);
+      
+      const sec = securities.find(s => s.symbol === symbol);
+      if (sec && q.exchange && (!sec.exchange || sec.exchange === 'Unknown')) {
+        await db.securities.update(sec.id, { exchange: q.exchange });
+      }
     }),
   );
+  return quotes;
 }
 
 export type HistoricalPrices = Record<string, number | null>;
 
 export async function fetchHistoricalPrices(
-  tickers: string[],
+  symbols: string[],
   period: '1mo' | '3mo' | '6mo' | '1y',
 ): Promise<HistoricalPrices> {
-  if (tickers.length === 0) return {};
+  if (symbols.length === 0) return {};
   try {
     const res = await fetch(
-      apiUrl(`history?symbols=${encodeURIComponent(tickers.join(','))}&period=${period}`),
+      apiUrl(`history?symbols=${encodeURIComponent(symbols.join(','))}&period=${period}`),
     );
     if (!res.ok) throw new Error(`History fetch failed: ${res.status}`);
     const data = await res.json() as { prices: HistoricalPrices };
@@ -131,4 +137,45 @@ export async function fetchHistoricalPrices(
   } catch {
     return {};
   }
+}
+
+export function inferAssetAllocations(symbol: string, type: string, categories: {id: string, name: string}[]) {
+  const getCatId = (name: string) => categories.find(c => c.name === name)?.id || name;
+  
+  // Known All-in-One ETFs (Canadian)
+  const allInOnes: Record<string, {name: string, weight: number}[]> = {
+    'VEQT.TO': [{name: 'Canadian Equity', weight: 0.30}, {name: 'US Equity', weight: 0.45}, {name: 'International Equity', weight: 0.25}],
+    'XEQT.TO': [{name: 'Canadian Equity', weight: 0.25}, {name: 'US Equity', weight: 0.45}, {name: 'International Equity', weight: 0.30}],
+    'VGRO.TO': [{name: 'Canadian Equity', weight: 0.24}, {name: 'US Equity', weight: 0.36}, {name: 'International Equity', weight: 0.20}, {name: 'Fixed Income', weight: 0.20}],
+    'XGRO.TO': [{name: 'Canadian Equity', weight: 0.20}, {name: 'US Equity', weight: 0.36}, {name: 'International Equity', weight: 0.24}, {name: 'Fixed Income', weight: 0.20}],
+    'VBAL.TO': [{name: 'Canadian Equity', weight: 0.18}, {name: 'US Equity', weight: 0.27}, {name: 'International Equity', weight: 0.15}, {name: 'Fixed Income', weight: 0.40}],
+    'XBAL.TO': [{name: 'Canadian Equity', weight: 0.15}, {name: 'US Equity', weight: 0.27}, {name: 'International Equity', weight: 0.18}, {name: 'Fixed Income', weight: 0.40}],
+    'VCNS.TO': [{name: 'Canadian Equity', weight: 0.12}, {name: 'US Equity', weight: 0.18}, {name: 'International Equity', weight: 0.10}, {name: 'Fixed Income', weight: 0.60}],
+    'XCNS.TO': [{name: 'Canadian Equity', weight: 0.10}, {name: 'US Equity', weight: 0.18}, {name: 'International Equity', weight: 0.12}, {name: 'Fixed Income', weight: 0.60}],
+    'VCIP.TO': [{name: 'Canadian Equity', weight: 0.06}, {name: 'US Equity', weight: 0.09}, {name: 'International Equity', weight: 0.05}, {name: 'Fixed Income', weight: 0.80}],
+  };
+  
+  if (allInOnes[symbol]) {
+    return JSON.stringify(allInOnes[symbol].map(a => ({ categoryId: getCatId(a.name), weight: a.weight })));
+  }
+  
+  // Basic heuristics for typical types
+  if (type === 'Bond' || symbol.includes('BOND')) {
+    return JSON.stringify([{ categoryId: getCatId('Fixed Income'), weight: 1.0 }]);
+  }
+  if (type === 'Crypto' || symbol.includes('BTC') || symbol.includes('ETH')) {
+    return JSON.stringify([{ categoryId: getCatId('Crypto'), weight: 1.0 }]);
+  }
+  if (type === 'Real Estate' || symbol.includes('REIT')) {
+    return JSON.stringify([{ categoryId: getCatId('Real Estate'), weight: 1.0 }]);
+  }
+  if (symbol.endsWith('.TO') || symbol.endsWith('.V')) {
+    return JSON.stringify([{ categoryId: getCatId('Canadian Equity'), weight: 1.0 }]);
+  }
+  if (type === 'Stock' || type === 'ETF') {
+    return JSON.stringify([{ categoryId: getCatId('US Equity'), weight: 1.0 }]);
+  }
+  
+  // Fallback
+  return JSON.stringify([{ categoryId: getCatId('Other'), weight: 1.0 }]);
 }

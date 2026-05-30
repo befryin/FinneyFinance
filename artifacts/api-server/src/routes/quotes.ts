@@ -1,4 +1,6 @@
 import { Router, type IRouter } from "express";
+import { db, appSettings, priceCache } from "@workspace/db";
+import { inArray } from "drizzle-orm";
 
 const router: IRouter = Router();
 
@@ -14,31 +16,46 @@ type YahooResp = {
   quoteResponse?: { result?: YahooResult[] };
 };
 
-async function fetchYahoo(symbols: string[]) {
-  const url = `https://query1.finance.yahoo.com/v7/finance/quote?symbols=${encodeURIComponent(symbols.join(","))}`;
-  const r = await fetch(url, {
-    headers: { "user-agent": "Mozilla/5.0 (compatible; FolioBot/1.0)" },
-  });
-  if (!r.ok) throw new Error(`Yahoo ${r.status}`);
-  const j = (await r.json()) as YahooResp;
-  return (j.quoteResponse?.result ?? []).map((q) => ({
-    symbol: q.symbol,
-    price: q.regularMarketPrice ?? 0,
-    change: q.regularMarketChange ?? 0,
-    changePct: (q.regularMarketChangePercent ?? 0) / 100,
-    currency: q.currency,
+async function fetchYahoo(symbols: string[], baseUrl: string) {
+  const results: any[] = [];
+  await Promise.allSettled(symbols.map(async (symbol) => {
+    try {
+      const url = `${baseUrl.endsWith('/') ? baseUrl : baseUrl + '/'}chart/${encodeURIComponent(symbol)}?interval=1d&range=1d`;
+      // Handle standard vs custom URL pattern
+      const finalUrl = baseUrl.includes('query2.finance.yahoo.com/v8/finance') ? 
+        `${baseUrl.replace('/chart/', '/chart')}/${encodeURIComponent(symbol)}?interval=1d&range=1d` : url;
+      
+      const r = await fetch(finalUrl, { headers: { "user-agent": "Mozilla/5.0 (compatible; FolioBot/1.0)" } });
+      if (!r.ok) return;
+      const data = await r.json();
+      const meta = data?.chart?.result?.[0]?.meta;
+      if (!meta) return;
+      const price = meta.regularMarketPrice ?? 0;
+      const prev = meta.chartPreviousClose ?? price;
+      results.push({ 
+        symbol, 
+        price, 
+        change: price - prev, 
+        changePct: prev ? (price - prev) / prev : 0,
+        currency: meta.currency,
+        exchange: meta.fullExchangeName || meta.exchangeName
+      });
+    } catch { }
   }));
+  return results;
 }
 
-async function fetchStooq(symbols: string[]) {
-  const out: Array<{ symbol: string; price: number; change: number; changePct: number }> = [];
+async function fetchStooq(symbols: string[], baseUrl: string) {
+  const results: Array<{ symbol: string; price: number; change: number; changePct: number }> = [];
   await Promise.all(
     symbols.map(async (s) => {
       const stooqSym = s.includes(".") ? s.toLowerCase() : `${s.toLowerCase()}.us`;
       try {
-        const r = await fetch(
-          `https://stooq.com/q/l/?s=${encodeURIComponent(stooqSym)}&f=sd2t2ohlcv&h&e=csv`,
-        );
+        const url = `${baseUrl.endsWith('/') ? baseUrl : baseUrl + '/'}?s=${encodeURIComponent(stooqSym)}&f=sd2t2ohlcv&h&e=csv`;
+        const finalUrl = baseUrl.includes('stooq.com/q/l') ? 
+          `${baseUrl.replace('stooq.com/q/l/', 'stooq.com/q/l')}?s=${encodeURIComponent(stooqSym)}&f=sd2t2ohlcv&h&e=csv` : url;
+
+        const r = await fetch(finalUrl);
         if (!r.ok) return;
         const t = await r.text();
         const lines = t.trim().split("\n");
@@ -46,13 +63,13 @@ async function fetchStooq(symbols: string[]) {
         const cols = lines[1]!.split(",");
         const price = Number(cols[6]);
         if (!isFinite(price) || price === 0) return;
-        out.push({ symbol: s, price, change: 0, changePct: 0 });
+        results.push({ symbol: s, price, change: 0, changePct: 0 });
       } catch {
         // ignore individual failures
       }
     }),
   );
-  return out;
+  return results;
 }
 
 router.get("/quotes", async (req, res) => {
@@ -66,12 +83,68 @@ router.get("/quotes", async (req, res) => {
     return;
   }
   try {
-    let quotes = await fetchYahoo(symbols);
-    if (quotes.length === 0) quotes = await fetchStooq(symbols);
-    res.json({ quotes });
-  } catch {
+    let settings = await db.select().from(appSettings).limit(1);
+    const set = settings.length > 0 ? settings[0] : null;
+    const yUrl = set?.yahooFinanceUrl || "https://query2.finance.yahoo.com/v8/finance/chart/";
+    const sUrl = set?.stooqUrl || "https://stooq.com/q/l/";
+
+    const now = new Date();
+    const cacheValidTime = new Date(now.getTime() - 60 * 60 * 1000).toISOString(); // 1 hour
+
+    // 1. Check cache
+    const cachedPrices = await db.select().from(priceCache).where(inArray(priceCache.ticker, symbols));
+    const freshCache = cachedPrices.filter(c => c.fetchedAt >= cacheValidTime);
+    const freshSymbols = freshCache.map(c => c.ticker);
+
+    const symbolsToFetch = symbols.filter(s => !freshSymbols.includes(s));
+    let newQuotes: any[] = [];
+
+    // 2. Fetch missing symbols
+    if (symbolsToFetch.length > 0) {
+      newQuotes = await fetchYahoo(symbolsToFetch, yUrl);
+      if (newQuotes.length === 0) newQuotes = await fetchStooq(symbolsToFetch, sUrl);
+
+      // Save new quotes to cache
+      if (newQuotes.length > 0) {
+        const todayStr = now.toISOString().split("T")[0];
+        const cacheEntries = newQuotes.map(q => ({
+          id: `${q.symbol}_${todayStr}`,
+          ticker: q.symbol,
+          date: todayStr,
+          price: q.price,
+          change: q.change,
+          changePct: q.changePct,
+          currency: q.currency || "USD",
+          fetchedAt: now.toISOString(),
+        }));
+        // SQLite upsert
+        for (const entry of cacheEntries) {
+          await db.insert(priceCache).values(entry).onConflictDoUpdate({
+            target: priceCache.id,
+            set: entry
+          });
+        }
+      }
+    }
+
+    // 3. Combine and return
+    const allQuotes = [
+      ...freshCache.map(c => ({
+        symbol: c.ticker,
+        price: c.price,
+        change: c.change,
+        changePct: c.changePct,
+        currency: c.currency,
+      })),
+      ...newQuotes
+    ];
+
+    res.json({ quotes: allQuotes });
+  } catch (err) {
+    console.error("Quote fetch error:", err);
     try {
-      const quotes = await fetchStooq(symbols);
+      const sUrl = "https://stooq.com/q/l/"; // Fallback
+      const quotes = await fetchStooq(symbols, sUrl);
       res.json({ quotes });
     } catch (e2) {
       res.status(502).json({ quotes: [], error: (e2 as Error).message });
@@ -86,15 +159,21 @@ router.get("/search", async (req, res) => {
     return;
   }
   try {
-    const url = `https://query2.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(q.trim())}`;
+    let settings = await db.select().from(appSettings).limit(1);
+    const set = settings.length > 0 ? settings[0] : null;
+    const yUrl = set?.yahooFinanceUrl || "https://query2.finance.yahoo.com/v8/finance/chart/";
+    
+    // Convert chart URL to search URL
+    const searchUrlBase = yUrl.replace('/v8/finance/chart', '/v1/finance/search').replace(/\/$/, '');
+    const url = `${searchUrlBase}?q=${encodeURIComponent(q.trim())}`;
+    
     const r = await fetch(url, {
       headers: { "user-agent": "Mozilla/5.0 (compatible; FolioBot/1.0)" },
     });
     if (!r.ok) throw new Error(`Yahoo ${r.status}`);
     const data = await r.json();
     const results = (data.quotes || [])
-      .filter((q: any) => q.quoteType === "EQUITY" || q.quoteType === "ETF" || q.quoteType === "MUTUALFUND")
-      .slice(0, 5)
+      .slice(0, 7)
       .map((q: any) => ({
         symbol: q.symbol,
         shortname: q.longname || q.shortname || "",

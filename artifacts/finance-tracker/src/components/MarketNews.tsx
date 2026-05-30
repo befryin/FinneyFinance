@@ -16,6 +16,7 @@ export type NewsItem = {
 export function MarketNews({ refreshTrigger = 0 }: { refreshTrigger?: number }) {
   const [news, setNews] = useState<NewsItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [lastFetched, setLastFetched] = useState<Date | null>(null);
   const [activeLink, setActiveLink] = useState<string | null>(null);
   const [filterPublisher, setFilterPublisher] = useState<string>('All');
   const [sortBy, setSortBy] = useState<string>('Default');
@@ -23,9 +24,21 @@ export function MarketNews({ refreshTrigger = 0 }: { refreshTrigger?: number }) 
   useEffect(() => {
     async function fetchNews() {
       try {
-        const res = await fetch('/api/markets/news', { cache: 'no-store' });
+        const appSettingsString = localStorage.getItem('finhub_app_settings');
+        const appSettings = appSettingsString ? JSON.parse(appSettingsString) : {};
+        const customFeeds = appSettings.rssFeeds;
+
+        const query = new URLSearchParams();
+        if (refreshTrigger > 0) query.append('refresh', 'true');
+        if (customFeeds && Array.isArray(customFeeds)) {
+          query.append('feeds', JSON.stringify(customFeeds));
+        }
+
+        const url = `/api/markets/news?${query.toString()}`;
+        const res = await fetch(url);
         const data = await res.json();
         setNews(data.news || []);
+        setLastFetched(new Date());
       } catch (err) {
         console.error('Failed to fetch market news', err);
       } finally {
@@ -33,7 +46,8 @@ export function MarketNews({ refreshTrigger = 0 }: { refreshTrigger?: number }) 
       }
     }
     fetchNews();
-    const interval = setInterval(fetchNews, 300000); // refresh every 5 mins
+    // Auto-refresh every 30 minutes (aligns with server cache TTL)
+    const interval = setInterval(fetchNews, 30 * 60 * 1000);
     return () => clearInterval(interval);
   }, [refreshTrigger]);
 
@@ -57,6 +71,11 @@ export function MarketNews({ refreshTrigger = 0 }: { refreshTrigger?: number }) 
           <CardTitle className="text-sm font-semibold flex items-center gap-2">
             <Newspaper className="h-4 w-4" />
             Market News
+            {lastFetched && !activeLink && (
+              <span className="text-[10px] text-muted-foreground font-normal ml-1">
+                · updated {lastFetched.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+              </span>
+            )}
           </CardTitle>
           {activeLink && (
             <div className="flex gap-1">

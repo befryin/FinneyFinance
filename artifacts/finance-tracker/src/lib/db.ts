@@ -15,19 +15,20 @@ export interface Account {
   currency: 'CAD' | 'USD';
   institution?: string;
   beneficiary?: string; // for RESP — child name
-  cashBalance: number; // for banking accounts, this is the main balance
+  balances?: Record<string, number>; // calculated by backend
   createdAt: string;
 }
 
 export interface Security {
   id: string;
-  ticker: string;
+  symbol: string;
   name: string;
   type: 'Stock' | 'ETF' | 'Mutual Fund' | 'Bond' | 'GIC' | 'Cash' | 'Other';
   currency: 'CAD' | 'USD';
   exchange?: string;
   sector?: string;
   assetClass?: string; // e.g. Canadian Equity, US Equity, Fixed Income, Real Estate
+  assetAllocations?: string; // JSON array of { categoryId: string, weight: number }
 }
 
 export interface Transaction {
@@ -35,12 +36,15 @@ export interface Transaction {
   accountId: string;
   securityId?: string; // null for cash transactions
   date: string; // ISO date
-  type: 'Buy' | 'Sell' | 'Dividend' | 'Interest' | 'Contribution' | 'Withdrawal' | 'Transfer In' | 'Transfer Out' | 'Distribution' | 'Return of Capital' | 'Capital Gain Distribution' | 'Fee' | 'Reinvested Dividend' | 'Stock Split';
+  type: 'Buy' | 'Sell' | 'Dividend' | 'Interest' | 'Contribution' | 'Withdrawal' | 'Transfer In' | 'Transfer Out' | 'Distribution' | 'Return of Capital' | 'Capital Gain Distribution' | 'Fee' | 'Reinvested Dividend' | 'Stock Split' | 'currency_conversion';
   shares?: number;
   price?: number; // per share
+  pricePerShare?: number;
   amount: number; // total dollar amount (always positive)
   commission?: number;
-  currency: 'CAD' | 'USD';
+  currency: 'CAD' | 'USD' | string;
+  targetCurrency?: string;
+  targetAmount?: number;
   notes?: string;
   distributionClassification?: 'Dividend' | 'Capital Gain' | 'Return of Capital' | 'Foreign Income' | 'Other Income';
   splitRatio?: number;
@@ -71,17 +75,17 @@ export interface ContributionRecord {
 }
 
 export interface PriceCache {
-  ticker: string;
+  symbol: string;
   price: number;
   currency: 'CAD' | 'USD';
   change: number;
-  changePercent: number;
-  lastFetched: string;
+  changePct: number;
+  fetchedAt: string;
 }
 
 export interface DistributionImport {
   id: string;
-  ticker: string;
+  symbol: string;
   exDate: string;
   payDate?: string;
   totalAmount: number;
@@ -110,9 +114,9 @@ export interface LedgerTransaction {
   date: string; // ISO date
   payee: string;
   amount: number; // positive for income, negative for expenses
-  categoryId?: string; // references ExpenseCategory.id (null if split)
+  categoryId?: string | null; // references ExpenseCategory.id (null if split)
   isSplit: boolean;
-  memo?: string;
+  memo?: string | null;
   tags: string[]; // Array of tag names
   status: 'cleared' | 'pending' | 'reconciled';
   transferAccountId?: string; // If it's a transfer to another account
@@ -123,9 +127,10 @@ export interface LedgerTransaction {
 export interface LedgerSplit {
   id: string;
   transactionId: string; // references LedgerTransaction.id
+  accountId?: string | null; // optional specific account for this split
   categoryId: string; // references ExpenseCategory.id
   amount: number;
-  memo?: string;
+  memo?: string | null;
 }
 
 export interface AutoCategoryRule {

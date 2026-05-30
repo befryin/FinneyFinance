@@ -1,5 +1,7 @@
-import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports } from '../hooks/useFinanceData';
-import { useState } from 'react';
+import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useAppSettings } from '../hooks/useFinanceData';
+import { useState, useEffect } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { fetchQuotes } from '@/lib/marketData';
 import { db, type Portfolio, type Account } from '@/lib/db';
 import { formatCurrency } from '@/lib/csvUtils';
 import { Plus, Pencil, Trash2, ChevronDown, ChevronRight, Building2 } from 'lucide-react';
@@ -7,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -25,20 +28,38 @@ const ACCOUNT_TYPE_COLORS: Record<string, string> = {
 type PortfolioForm = { name: string; description: string };
 type AccountForm = {
   name: string; type: Account['type']; currency: 'CAD' | 'USD';
-  institution: string; beneficiary: string; cashBalance: string; portfolioId: string;
+  isMultiCurrency: boolean; secondaryCurrency: 'CAD' | 'USD';
+  institution: string; beneficiary: string; portfolioId: string;
 };
 
 const defaultAccountForm: AccountForm = {
-  name: '', type: 'RRSP', currency: 'CAD', institution: '', beneficiary: '', cashBalance: '0', portfolioId: '',
+  name: '', type: 'RRSP', currency: 'CAD', isMultiCurrency: false, secondaryCurrency: 'USD', institution: '', beneficiary: '', portfolioId: '',
 };
 
 export default function Portfolios() {
   const { toast } = useToast();
+  const queryClient = useQueryClient();
   const [expandedPortfolios, setExpandedPortfolios] = useState<Set<string>>(new Set());
   const [portfolioDialog, setPortfolioDialog] = useState<{ open: boolean; editing?: Portfolio }>({ open: false });
+  const [usdCadRate, setUsdCadRate] = useState<number | null>(null);
+  const appSettingsQuery = useAppSettings();
+
+  const homeCurrency = appSettingsQuery.data?.homeCurrency || 'CAD';
+
+  useEffect(() => {
+    fetchQuotes(['USDCAD=X']).then(qs => {
+      const q = qs.find(x => x.symbol === 'USDCAD=X');
+      if (q) setUsdCadRate(q.price);
+    }).catch(() => {});
+  }, []);
   const [accountDialog, setAccountDialog] = useState<{ open: boolean; editing?: Account; portfolioId?: string }>({ open: false });
   const [portfolioForm, setPortfolioForm] = useState<PortfolioForm>({ name: '', description: '' });
   const [accountForm, setAccountForm] = useState<AccountForm>(defaultAccountForm);
+
+  const [selectedPortfolios, setSelectedPortfolios] = useState<Set<string>>(new Set());
+  const [selectedAccounts, setSelectedAccounts] = useState<Set<string>>(new Set());
+  const [bulkEditAccountsOpen, setBulkEditAccountsOpen] = useState(false);
+  const [bulkAccountForm, setBulkAccountForm] = useState<{ type?: Account['type'] | ''; currency?: 'CAD' | 'USD' | ''; portfolioId?: string }>({});
 
   const portfolios = usePortfolios().data || [];
   const accounts = useAccounts().data || [];
@@ -46,19 +67,55 @@ export default function Portfolios() {
   const prices = usePrices().data || [];
   const securities = useSecurities().data || [];
 
-  const priceMap = new Map((prices || []).map(p => [p.ticker, p]));
+  const priceMap = new Map((prices || []).map(p => [p.symbol, p]));
   const secMap = new Map((securities || []).map(s => [s.id, s]));
 
-  function getAccountValue(accountId: string) {
-    const acct = (accounts || []).find(a => a.id === accountId);
-    const acctHoldings = (holdings || []).filter(h => h.accountId === accountId);
-    const holdingsValue = acctHoldings.reduce((sum, h) => {
-      const sec = secMap.get(h.securityId);
-      const price = sec ? priceMap.get(sec.ticker) : null;
-      return sum + (price ? h.shares * price.price : h.bookValue);
-    }, 0);
-    return holdingsValue + (acct?.cashBalance || 0);
-  }
+  const calculateAccountValue = (accountId: string, currency: string) => {
+    const accHoldings = holdings.filter(h => h.accountId === accountId);
+    const acc = accounts.find(a => a.id === accountId);
+    
+    let cadMv = 0;
+    let usdMv = 0;
+    const rate = usdCadRate || 1;
+
+    accHoldings.forEach(h => {
+      const sec = securities.find(s => s.id === h.securityId);
+      const price = sec ? prices.find(p => p.symbol === sec.symbol) : null;
+      const shares = Number(h.shares) || 0;
+      const avgCost = Number(h.averageCost) || 0;
+      const bookVal = (h.bookValue != null && !isNaN(Number(h.bookValue))) ? Number(h.bookValue) : shares * avgCost;
+      let mv = bookVal;
+      let mvCurrency = acc?.currency || 'CAD';
+
+      if (price && sec && acc) {
+        mvCurrency = price.currency || sec.currency || acc.currency;
+        mv = shares * price.price;
+      }
+
+      if (isNaN(mv)) mv = 0;
+
+      if (mvCurrency === 'CAD') cadMv += mv;
+      else if (mvCurrency === 'USD') usdMv += mv;
+    });
+
+    const balances = acc?.balances || {};
+    const cadCash = balances['CAD'] || 0;
+    const usdCash = balances['USD'] || 0;
+
+    let totalHomeCurrency = 0;
+    if (homeCurrency === 'CAD') {
+      totalHomeCurrency = (cadMv + cadCash) + (usdMv + usdCash) * rate;
+    } else {
+      totalHomeCurrency = (usdMv + usdCash) + (cadMv + cadCash) / rate;
+    }
+
+    return {
+      cadMv, usdMv, cadCash, usdCash,
+      cadTotal: cadMv + cadCash,
+      usdTotal: usdMv + usdCash,
+      totalHomeCurrency
+    };
+  };
 
   function togglePortfolio(id: string) {
     setExpandedPortfolios(prev => {
@@ -87,6 +144,7 @@ export default function Portfolios() {
       await db.portfolios.add({ id: generateId(), name: portfolioForm.name, description: portfolioForm.description, baseCurrency: 'CAD', createdAt: new Date().toISOString() });
       toast({ title: 'Portfolio created' });
     }
+    await queryClient.invalidateQueries({ queryKey: ['portfolios'] });
     setPortfolioDialog({ open: false });
   }
 
@@ -96,6 +154,10 @@ export default function Portfolios() {
     await db.holdings.where('accountId').anyOf(acctIds).delete();
     await db.accounts.where('portfolioId').equals(id).delete();
     await db.portfolios.delete(id);
+    await queryClient.invalidateQueries({ queryKey: ['portfolios'] });
+    await queryClient.invalidateQueries({ queryKey: ['accounts'] });
+    await queryClient.invalidateQueries({ queryKey: ['transactions'] });
+    await queryClient.invalidateQueries({ queryKey: ['holdings'] });
     toast({ title: 'Portfolio deleted' });
   }
 
@@ -106,9 +168,10 @@ export default function Portfolios() {
 
   function openEditAccount(a: Account) {
     setAccountForm({
-      name: a.name, type: a.type, currency: a.currency,
+      name: a.name, type: a.type, currency: a.currency as any,
+      isMultiCurrency: a.isMultiCurrency || false, secondaryCurrency: (a.secondaryCurrency as any) || 'USD',
       institution: a.institution || '', beneficiary: a.beneficiary || '',
-      cashBalance: String(a.cashBalance), portfolioId: a.portfolioId,
+      portfolioId: a.portfolioId || ''
     });
     setAccountDialog({ open: true, editing: a });
   }
@@ -117,8 +180,8 @@ export default function Portfolios() {
     if (!accountForm.name.trim()) return;
     const data = {
       name: accountForm.name, type: accountForm.type, currency: accountForm.currency,
+      isMultiCurrency: accountForm.isMultiCurrency, secondaryCurrency: accountForm.secondaryCurrency,
       institution: accountForm.institution, beneficiary: accountForm.beneficiary,
-      cashBalance: parseFloat(accountForm.cashBalance) || 0,
       portfolioId: accountForm.portfolioId,
     };
     if (accountDialog.editing) {
@@ -128,14 +191,89 @@ export default function Portfolios() {
       await db.accounts.add({ id: generateId(), ...data, createdAt: new Date().toISOString() });
       toast({ title: 'Account created' });
     }
+    await queryClient.invalidateQueries({ queryKey: ['accounts'] });
     setAccountDialog({ open: false });
   }
 
   async function deleteAccount(id: string) {
+    if (!confirm('Delete account? All transactions will be lost.')) return;
     await db.transactions.where('accountId').equals(id).delete();
     await db.holdings.where('accountId').equals(id).delete();
     await db.accounts.delete(id);
+    await queryClient.invalidateQueries({ queryKey: ['accounts'] });
+    await queryClient.invalidateQueries({ queryKey: ['transactions'] });
+    await queryClient.invalidateQueries({ queryKey: ['holdings'] });
     toast({ title: 'Account deleted' });
+  }
+
+  function toggleSelectPortfolio(id: string) {
+    setSelectedPortfolios(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function toggleSelectAccount(id: string) {
+    setSelectedAccounts(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  async function bulkDeletePortfolios() {
+    if (!confirm(`Delete ${selectedPortfolios.size} portfolios and ALL their accounts/transactions?`)) return;
+    for (const id of Array.from(selectedPortfolios)) {
+      const acctIds = (accounts || []).filter(a => a.portfolioId === id).map(a => a.id);
+      await db.transactions.where('accountId').anyOf(acctIds).delete();
+      await db.holdings.where('accountId').anyOf(acctIds).delete();
+      await db.accounts.where('portfolioId').equals(id).delete();
+      await db.portfolios.delete(id);
+    }
+    await queryClient.invalidateQueries({ queryKey: ['portfolios'] });
+    await queryClient.invalidateQueries({ queryKey: ['accounts'] });
+    await queryClient.invalidateQueries({ queryKey: ['transactions'] });
+    await queryClient.invalidateQueries({ queryKey: ['holdings'] });
+    setSelectedPortfolios(new Set());
+    toast({ title: 'Portfolios deleted' });
+  }
+
+  async function bulkDeleteAccounts() {
+    if (!confirm(`Delete ${selectedAccounts.size} accounts and ALL their transactions?`)) return;
+    for (const id of Array.from(selectedAccounts)) {
+      await db.transactions.where('accountId').equals(id).delete();
+      await db.holdings.where('accountId').equals(id).delete();
+      await db.accounts.delete(id);
+    }
+    await queryClient.invalidateQueries({ queryKey: ['accounts'] });
+    await queryClient.invalidateQueries({ queryKey: ['transactions'] });
+    await queryClient.invalidateQueries({ queryKey: ['holdings'] });
+    setSelectedAccounts(new Set());
+    toast({ title: 'Accounts deleted' });
+  }
+
+  async function bulkSaveAccounts() {
+    const updates: any = {};
+    if (bulkAccountForm.type) updates.type = bulkAccountForm.type;
+    if (bulkAccountForm.currency) updates.currency = bulkAccountForm.currency;
+    if (bulkAccountForm.portfolioId) updates.portfolioId = bulkAccountForm.portfolioId;
+
+    if (Object.keys(updates).length === 0) {
+      setBulkEditAccountsOpen(false);
+      return;
+    }
+
+    for (const id of Array.from(selectedAccounts)) {
+      await db.accounts.update(id, updates);
+    }
+    await queryClient.invalidateQueries({ queryKey: ['accounts'] });
+    setBulkEditAccountsOpen(false);
+    setSelectedAccounts(new Set());
+    setBulkAccountForm({});
+    toast({ title: 'Accounts updated' });
   }
 
   return (
@@ -150,6 +288,26 @@ export default function Portfolios() {
         </Button>
       </div>
 
+      {(selectedPortfolios.size > 0 || selectedAccounts.size > 0) && (
+        <div className="bg-muted/50 border rounded-lg p-3 flex flex-col gap-2">
+          {selectedPortfolios.size > 0 && (
+            <div className="flex items-center justify-between">
+              <span className="text-sm font-medium">{selectedPortfolios.size} portfolios selected</span>
+              <Button size="sm" variant="destructive" onClick={bulkDeletePortfolios}>Delete Portfolios</Button>
+            </div>
+          )}
+          {selectedAccounts.size > 0 && (
+            <div className="flex items-center justify-between">
+              <span className="text-sm font-medium">{selectedAccounts.size} accounts selected</span>
+              <div className="flex gap-2">
+                <Button size="sm" variant="outline" onClick={() => setBulkEditAccountsOpen(true)}>Edit Accounts</Button>
+                <Button size="sm" variant="destructive" onClick={bulkDeleteAccounts}>Delete Accounts</Button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       <div className="space-y-4">
         {(portfolios || []).length === 0 && (
           <div className="text-center py-16 text-muted-foreground">
@@ -159,7 +317,7 @@ export default function Portfolios() {
         )}
         {(portfolios || []).map(portfolio => {
           const portAccounts = (accounts || []).filter(a => a.portfolioId === portfolio.id);
-          const totalValue = portAccounts.reduce((s, a) => s + getAccountValue(a.id), 0);
+          const totalValue = portAccounts.reduce((s, a) => s + calculateAccountValue(a.id, a.currency).totalHomeCurrency, 0);
           const expanded = expandedPortfolios.has(portfolio.id);
           return (
             <Card key={portfolio.id} data-testid={`card-portfolio-${portfolio.id}`}>
@@ -171,14 +329,17 @@ export default function Portfolios() {
                     data-testid={`toggle-portfolio-${portfolio.id}`}
                   >
                     {expanded ? <ChevronDown className="h-4 w-4 text-muted-foreground" /> : <ChevronRight className="h-4 w-4 text-muted-foreground" />}
-                    <div>
-                      <CardTitle className="text-base">{portfolio.name}</CardTitle>
-                      {portfolio.description && <p className="text-xs text-muted-foreground">{portfolio.description}</p>}
+                    <div className="flex items-center gap-3">
+                      <Checkbox checked={selectedPortfolios.has(portfolio.id)} onCheckedChange={() => toggleSelectPortfolio(portfolio.id)} onClick={e => e.stopPropagation()} />
+                      <div>
+                        <CardTitle className="text-base">{portfolio.name}</CardTitle>
+                        {portfolio.description && <p className="text-xs text-muted-foreground">{portfolio.description}</p>}
+                      </div>
                     </div>
                   </button>
                   <div className="flex items-center gap-3">
                     <div className="text-right">
-                      <p className="text-sm font-bold">{formatCurrency(totalValue)}</p>
+                      <p className="text-sm font-bold">{formatCurrency(totalValue, homeCurrency)}</p>
                       <p className="text-xs text-muted-foreground">{portAccounts.length} account{portAccounts.length !== 1 ? 's' : ''}</p>
                     </div>
                     <div className="flex gap-1">
@@ -196,26 +357,50 @@ export default function Portfolios() {
                 <CardContent className="pt-4">
                   <div className="space-y-2">
                     {portAccounts.map(acct => {
-                      const value = getAccountValue(acct.id);
+                      const v = calculateAccountValue(acct.id, acct.currency);
+                      
+                      const showCad = (v.cadTotal !== 0 && v.usdTotal !== 0) || acct.isMultiCurrency || v.cadTotal > 0 || (v.cadTotal === 0 && v.usdTotal === 0 && acct.currency === 'CAD');
+                      const showUsd = v.usdTotal !== 0 || acct.isMultiCurrency || (v.usdTotal === 0 && v.cadTotal === 0 && acct.currency === 'USD');
+
                       return (
                         <div key={acct.id} data-testid={`row-account-${acct.id}`}
                           className="flex items-center justify-between p-3 rounded-lg bg-muted/40 border border-border">
                           <div className="flex items-center gap-3">
+                            <Checkbox checked={selectedAccounts.has(acct.id)} onCheckedChange={() => toggleSelectAccount(acct.id)} />
                             <Badge className={cn('text-xs border-0', ACCOUNT_TYPE_COLORS[acct.type] || 'bg-gray-100 text-gray-700')}>
                               {acct.type}
                             </Badge>
                             <div>
                               <p className="text-sm font-medium">{acct.name}</p>
                               <p className="text-xs text-muted-foreground">
-                                {acct.institution ? `${acct.institution} · ` : ''}{acct.currency}
+                                {acct.institution ? `${acct.institution} · ` : ''}{acct.isMultiCurrency ? 'Multi' : acct.currency}
                                 {acct.beneficiary ? ` · ${acct.beneficiary}` : ''}
                               </p>
                             </div>
                           </div>
-                          <div className="flex items-center gap-3">
-                            <div className="text-right">
-                              <p className="text-sm font-semibold">{formatCurrency(value, acct.currency)}</p>
-                              <p className="text-xs text-muted-foreground">Cash: {formatCurrency(acct.cashBalance, acct.currency)}</p>
+                          <div className="flex items-center gap-4">
+                            <div className="flex gap-6 text-right mr-2">
+                              {showCad && (
+                                <div>
+                                  <div className="text-[10px] text-muted-foreground font-semibold uppercase tracking-wider mb-0.5">CAD</div>
+                                  <div className="font-mono text-sm font-semibold">{formatCurrency(v.cadTotal, 'CAD')}</div>
+                                  <p className="text-[10px] text-muted-foreground mt-0.5">Sec: {formatCurrency(v.cadMv, 'CAD')}</p>
+                                  <p className="text-[10px] text-muted-foreground">Cash: {formatCurrency(v.cadCash, 'CAD')}</p>
+                                </div>
+                              )}
+                              {showUsd && (
+                                <div>
+                                  <div className="text-[10px] text-muted-foreground font-semibold uppercase tracking-wider mb-0.5">USD</div>
+                                  <div className="font-mono text-sm font-semibold">{formatCurrency(v.usdTotal, 'USD')}</div>
+                                  <p className="text-[10px] text-muted-foreground mt-0.5">Sec: {formatCurrency(v.usdMv, 'USD')}</p>
+                                  <p className="text-[10px] text-muted-foreground">Cash: {formatCurrency(v.usdCash, 'USD')}</p>
+                                </div>
+                              )}
+                              <div className="border-l border-border pl-6">
+                                <div className="text-[10px] text-muted-foreground font-semibold uppercase tracking-wider mb-0.5">Total ({homeCurrency})</div>
+                                <div className="font-mono text-sm font-semibold">{formatCurrency(v.totalHomeCurrency, homeCurrency)}</div>
+                                <p className="text-[10px] text-muted-foreground mt-0.5">Cash: {formatCurrency(homeCurrency === 'CAD' ? v.cadCash + v.usdCash * (usdCadRate || 1) : v.usdCash + v.cadCash / (usdCadRate || 1), homeCurrency)}</p>
+                              </div>
                             </div>
                             <div className="flex gap-1">
                               <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => openEditAccount(acct)} data-testid={`button-edit-account-${acct.id}`}>
@@ -288,16 +473,36 @@ export default function Portfolios() {
               </div>
             </div>
             <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <Label>Currency</Label>
-                <Select value={accountForm.currency} onValueChange={v => setAccountForm(f => ({ ...f, currency: v as 'CAD' | 'USD' }))}>
-                  <SelectTrigger data-testid="select-account-currency"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="CAD">CAD</SelectItem>
-                    <SelectItem value="USD">USD</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
+                <div className="space-y-1.5">
+                  <Label>Primary Currency</Label>
+                  <Select value={accountForm.currency} onValueChange={v => setAccountForm(f => ({ ...f, currency: v as 'CAD' | 'USD' }))}>
+                    <SelectTrigger data-testid="select-account-currency"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="CAD">CAD</SelectItem>
+                      <SelectItem value="USD">USD</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="flex items-center space-x-2 pt-2">
+                  <Checkbox 
+                    id="is-multi-currency" 
+                    checked={accountForm.isMultiCurrency} 
+                    onCheckedChange={(c) => setAccountForm(f => ({ ...f, isMultiCurrency: !!c }))} 
+                  />
+                  <Label htmlFor="is-multi-currency">Multi-Currency Account</Label>
+                </div>
+                {accountForm.isMultiCurrency && (
+                  <div className="space-y-1.5 animate-in fade-in zoom-in-95 duration-200">
+                    <Label>Secondary Currency</Label>
+                    <Select value={accountForm.secondaryCurrency} onValueChange={v => setAccountForm(f => ({ ...f, secondaryCurrency: v as 'CAD' | 'USD' }))}>
+                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="CAD">CAD</SelectItem>
+                        <SelectItem value="USD">USD</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )}
               <div className="space-y-1.5">
                 <Label>Institution</Label>
                 <Input data-testid="input-account-institution" value={accountForm.institution} onChange={e => setAccountForm(f => ({ ...f, institution: e.target.value }))} placeholder="e.g. Questrade" />
@@ -310,20 +515,14 @@ export default function Portfolios() {
               </div>
             )}
             <div className="space-y-1.5">
-              <Label>Cash Balance</Label>
-              <Input data-testid="input-account-cash" type="number" value={accountForm.cashBalance} onChange={e => setAccountForm(f => ({ ...f, cashBalance: e.target.value }))} />
+              <Label>Portfolio</Label>
+              <Select value={accountForm.portfolioId} onValueChange={v => setAccountForm(f => ({ ...f, portfolioId: v }))}>
+                <SelectTrigger data-testid="select-account-portfolio"><SelectValue placeholder="Select portfolio" /></SelectTrigger>
+                <SelectContent>
+                  {(portfolios || []).map(p => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
+                </SelectContent>
+              </Select>
             </div>
-            {!accountDialog.editing && (
-              <div className="space-y-1.5">
-                <Label>Portfolio</Label>
-                <Select value={accountForm.portfolioId} onValueChange={v => setAccountForm(f => ({ ...f, portfolioId: v }))}>
-                  <SelectTrigger data-testid="select-account-portfolio"><SelectValue placeholder="Select portfolio" /></SelectTrigger>
-                  <SelectContent>
-                    {(portfolios || []).map(p => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
-                  </SelectContent>
-                </Select>
-              </div>
-            )}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setAccountDialog({ open: false })}>Cancel</Button>
@@ -331,6 +530,51 @@ export default function Portfolios() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <Dialog open={bulkEditAccountsOpen} onOpenChange={setBulkEditAccountsOpen}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>Bulk Edit Accounts</DialogTitle></DialogHeader>
+          <div className="space-y-4 py-2">
+            <div className="space-y-1.5">
+              <Label>Portfolio</Label>
+              <Select value={bulkAccountForm.portfolioId} onValueChange={v => setBulkAccountForm(f => ({ ...f, portfolioId: v }))}>
+                <SelectTrigger><SelectValue placeholder="Leave unchanged" /></SelectTrigger>
+                <SelectContent>
+                  {(portfolios || []).map(p => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label>Type</Label>
+                <Select value={bulkAccountForm.type} onValueChange={v => setBulkAccountForm(f => ({ ...f, type: v as any }))}>
+                  <SelectTrigger><SelectValue placeholder="Leave unchanged" /></SelectTrigger>
+                  <SelectContent>
+                    {(['RRSP', 'TFSA', 'RESP', 'Non-Registered', 'LIRA', 'FHSA'] as const).map(t => (
+                      <SelectItem key={t} value={t}>{t}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label>Currency</Label>
+                <Select value={bulkAccountForm.currency} onValueChange={v => setBulkAccountForm(f => ({ ...f, currency: v as any }))}>
+                  <SelectTrigger><SelectValue placeholder="Leave unchanged" /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="CAD">CAD</SelectItem>
+                    <SelectItem value="USD">USD</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setBulkEditAccountsOpen(false)}>Cancel</Button>
+            <Button onClick={bulkSaveAccounts}>Apply to {selectedAccounts.size} accounts</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
+

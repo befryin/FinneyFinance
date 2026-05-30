@@ -35,7 +35,7 @@ export default function Reports() {
   const prices = usePrices().data || [];
   const transactions = useTransactions('all').data || [];
 
-  const priceMap = new Map((prices || []).map(p => [p.ticker, p]));
+  const priceMap = new Map((prices || []).map(p => [p.symbol, p]));
   const secMap = new Map((securities || []).map(s => [s.id, s]));
   const acctMap = new Map((accounts || []).map(a => [a.id, a]));
 
@@ -48,7 +48,7 @@ export default function Reports() {
   const allocationByAsset = new Map<string, number>();
   for (const h of (holdings || []).filter(h => filteredAccountIds.has(h.accountId))) {
     const sec = secMap.get(h.securityId);
-    const price = sec ? priceMap.get(sec.ticker) : null;
+    const price = sec ? priceMap.get(sec.symbol) : null;
     const val = price ? h.shares * price.price : h.bookValue;
     const cls = sec?.assetClass || 'Other';
     allocationByAsset.set(cls, (allocationByAsset.get(cls) || 0) + val);
@@ -60,9 +60,9 @@ export default function Reports() {
       const hs = (holdings || []).filter(h => h.accountId === a.id);
       return sum + hs.reduce((s2, h) => {
         const sec = secMap.get(h.securityId);
-        const price = sec ? priceMap.get(sec.ticker) : null;
+        const price = sec ? priceMap.get(sec.symbol) : null;
         return s2 + (price ? h.shares * price.price : h.bookValue);
-      }, 0) + a.cashBalance;
+      }, 0) + ((a.balances?.['CAD'] || 0) + (a.balances?.['USD'] || 0));
     }, 0);
     return { name: type, value };
   }).filter(d => d.value > 0);
@@ -88,10 +88,10 @@ export default function Reports() {
   const totalBook = (holdings || []).filter(h => filteredAccountIds.has(h.accountId)).reduce((s, h) => s + h.bookValue, 0);
   const totalMkt = (holdings || []).filter(h => filteredAccountIds.has(h.accountId)).reduce((s, h) => {
     const sec = secMap.get(h.securityId);
-    const price = sec ? priceMap.get(sec.ticker) : null;
+    const price = sec ? priceMap.get(sec.symbol) : null;
     return s + (price ? h.shares * price.price : h.bookValue);
   }, 0);
-  const cashTotal = filteredAccounts.reduce((s, a) => s + a.cashBalance, 0);
+  const cashTotal = filteredAccounts.reduce((s, a) => s + ((a.balances?.['CAD'] || 0) + (a.balances?.['USD'] || 0)), 0);
   const totalPortfolioValue = totalMkt + cashTotal;
 
   const mdietz = calculateModifiedDietz(portTx, 0, totalMkt, startDate, endDate);
@@ -124,7 +124,7 @@ export default function Reports() {
     const secs = securities || [];
     const rows = [];
     for (const sec of secs) {
-      const secRows = calculateRealizedGainsPerSell(allTx, sec.id, sec.ticker);
+      const secRows = calculateRealizedGainsPerSell(allTx, sec.id, sec.symbol);
       rows.push(...secRows);
     }
     return rows.sort((a, b) => b.date.localeCompare(a.date));
@@ -157,21 +157,21 @@ export default function Reports() {
 
   // Enrich open lots with current price
   const enrichedLots = filteredOpenLots.map(lot => {
-    const price = priceMap.get(lot.ticker);
+    const price = priceMap.get(lot.symbol);
     const currentPrice = price?.price ?? lot.costPerShare;
     const marketValue = lot.sharesRemaining * currentPrice;
     const unrealizedGain = marketValue - lot.totalCost;
     const unrealizedPct = lot.totalCost > 0 ? (unrealizedGain / lot.totalCost) * 100 : 0;
     return { ...lot, currentPrice, marketValue, unrealizedGain, unrealizedPct };
-  }).sort((a, b) => a.ticker.localeCompare(b.ticker) || a.purchaseDate.localeCompare(b.purchaseDate));
+  }).sort((a, b) => a.symbol.localeCompare(b.symbol) || a.purchaseDate.localeCompare(b.purchaseDate));
 
   // Group open lots by ticker for summary row
-  const lotsByTicker = useMemo(() => {
+  const lotsBySymbol = useMemo(() => {
     const map = new Map<string, typeof enrichedLots>();
     for (const l of enrichedLots) {
-      const arr = map.get(l.ticker) ?? [];
+      const arr = map.get(l.symbol) ?? [];
       arr.push(l);
-      map.set(l.ticker, arr);
+      map.set(l.symbol, arr);
     }
     return map;
   }, [enrichedLots]);
@@ -420,7 +420,7 @@ export default function Reports() {
                   {filteredGains.map((row, i) => (
                     <tr key={i} className="border-b border-border last:border-0">
                       <td className="px-3 py-2 text-xs num">{row.date}</td>
-                      <td className="px-3 py-2 text-xs font-semibold num">{row.ticker}</td>
+                      <td className="px-3 py-2 text-xs font-semibold num">{row.symbol}</td>
                       <td className="px-3 py-2 text-right text-xs num">{formatCurrency(row.proceeds)}</td>
                       <td className="px-3 py-2 text-right text-xs num text-muted-foreground">{formatCurrency(row.acbRemoved)}</td>
                       <td className={cn('px-3 py-2 text-right text-xs num font-semibold', row.gain >= 0 ? 'text-emerald-600' : 'text-rose-600')}>
@@ -460,7 +460,7 @@ export default function Reports() {
                     return (
                       <tr key={t.id} className="border-b border-border last:border-0">
                         <td className="px-3 py-2 text-xs num">{t.date.split('T')[0]}</td>
-                        <td className="px-3 py-2 text-xs num font-semibold">{sec?.ticker || '—'}</td>
+                        <td className="px-3 py-2 text-xs num font-semibold">{sec?.symbol || '—'}</td>
                         <td className="px-3 py-2 text-right text-xs num">{formatCurrency(t.amount, t.currency)}</td>
                       </tr>
                     );
@@ -520,7 +520,7 @@ export default function Reports() {
                   <div className="flex flex-wrap gap-2">
                     {harvestCandidates.slice(0, 6).map(l => (
                       <div key={l.lotId} className="bg-rose-100 rounded px-2 py-1 text-xs">
-                        <span className="font-semibold">{l.ticker}</span>
+                        <span className="font-semibold">{l.symbol}</span>
                         <span className="text-rose-600 ml-1">{formatCurrency(l.unrealizedGain)}</span>
                         <span className="text-rose-500 ml-1">({formatHoldingPeriod(l.holdingDays)})</span>
                       </div>
@@ -534,18 +534,18 @@ export default function Reports() {
               ) : (
                 <>
                   {/* Per-ticker lot groups */}
-                  {Array.from(lotsByTicker.entries()).map(([ticker, lots]) => {
+                  {Array.from(lotsBySymbol.entries()).map(([symbol, lots]) => {
                     const totalShares = lots.reduce((s, l) => s + l.sharesRemaining, 0);
                     const totalCost = lots.reduce((s, l) => s + l.totalCost, 0);
                     const totalMarket = lots.reduce((s, l) => s + l.marketValue, 0);
                     const totalUnrealized = totalMarket - totalCost;
                     const avgCostPerShare = totalShares > 0 ? totalCost / totalShares : 0;
                     return (
-                      <div key={ticker} className="space-y-1">
+                      <div key={symbol} className="space-y-1">
                         {/* Ticker header */}
                         <div className="flex items-center justify-between px-1">
                           <div className="flex items-center gap-2">
-                            <span className="font-semibold text-sm num">{ticker}</span>
+                            <span className="font-semibold text-sm num">{symbol}</span>
                             <span className="text-xs text-muted-foreground">{lots.length} lot{lots.length > 1 ? 's' : ''} · {totalShares.toFixed(4)} shares</span>
                           </div>
                           <div className="flex items-center gap-4 text-xs">
@@ -654,7 +654,7 @@ export default function Reports() {
                     <tbody>
                       {filteredDisposals.sort((a, b) => b.saleDate.localeCompare(a.saleDate)).map((d, i) => (
                         <tr key={i} className="border-b border-border last:border-0 hover:bg-muted/10">
-                          <td className="px-3 py-1.5 font-semibold num">{d.ticker}</td>
+                          <td className="px-3 py-1.5 font-semibold num">{d.symbol}</td>
                           <td className="px-3 py-1.5 num">{d.purchaseDate}</td>
                           <td className="px-3 py-1.5 num">{d.saleDate}</td>
                           <td className="px-3 py-1.5">
@@ -694,3 +694,4 @@ export default function Reports() {
     </div>
   );
 }
+

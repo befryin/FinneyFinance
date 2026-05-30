@@ -1,5 +1,6 @@
-import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports } from '../hooks/useFinanceData';
+import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useAssetCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useAppSettings } from '../hooks/useFinanceData';
 import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useRefreshTimer } from '../hooks/useRefreshTimer';
 import { db } from '@/lib/db';
 import { formatCurrency, formatPercent } from '@/lib/csvUtils';
 import { calculateDollarGainLoss, buildXirrFlows, xirr } from '@/lib/calculations';
@@ -19,7 +20,8 @@ type PeriodKey = '3mo' | '6mo' | '1y';
 type HistMap = Record<string, number | null>;
 
 export default function Dashboard() {
-  const [refreshing, setRefreshing] = useState(false);
+  const { timeAgo, updateRefreshTime } = useRefreshTimer();
+const [refreshing, setRefreshing] = useState(false);
   const [selectedPortfolioId, setSelectedPortfolioId] = useState<string | null>(null);
 
   // FX state
@@ -31,14 +33,35 @@ export default function Dashboard() {
   const [histPrices, setHistPrices] = useState<Record<PeriodKey, HistMap>>({ '3mo': {}, '6mo': {}, '1y': {} });
   const [histLoading, setHistLoading] = useState(false);
 
-  const portfolios = usePortfolios().data || [];
-  const accounts = useAccounts().data || [];
-  const holdings = useHoldings().data || [];
-  const securities = useSecurities().data || [];
-  const prices = usePrices().data || [];
-  const allTransactions = useTransactions('all').data || [];
+  const portfoliosQuery = usePortfolios();
+  const accountsQuery = useAccounts();
+  const holdingsQuery = useHoldings();
+  const securitiesQuery = useSecurities();
+  const assetCategoriesQuery = useAssetCategories();
+  const pricesQuery = usePrices();
+  const allTransactionsQuery = useTransactions('all');
+  const appSettingsQuery = useAppSettings();
+
+  const homeCurrency = appSettingsQuery.data?.homeCurrency || 'CAD';
+  const contributionsQuery = useContributions();
+
+  const portfolios = portfoliosQuery.data || [];
+  const accounts = accountsQuery.data || [];
+  const holdings = holdingsQuery.data || [];
+  const securities = securitiesQuery.data || [];
+  const assetCategories = assetCategoriesQuery.data || [];
+  const prices = pricesQuery.data || [];
+  const allTransactions = allTransactionsQuery.data || [];
+  const contributions = contributionsQuery.data || [];
+
   const transactions = [...allTransactions].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()).slice(0, 10);
-  const contributions = useContributions().data || [];
+
+  const activePort = portfolios.find(p => p.id === selectedPortfolioId);
+  const isAll = selectedPortfolioId === 'all';
+  
+  const isLoading = portfoliosQuery.isLoading || accountsQuery.isLoading || holdingsQuery.isLoading || securitiesQuery.isLoading || assetCategoriesQuery.isLoading || pricesQuery.isLoading || allTransactionsQuery.isLoading;
+
+  // Pre-compute basic totals and balances
 
   useEffect(() => {
     if (portfolios && portfolios.length > 0 && !selectedPortfolioId) {
@@ -54,7 +77,7 @@ export default function Dashboard() {
     }).catch(() => {});
   }, []);
 
-  const priceMap = new Map((prices || []).map(p => [p.ticker, p]));
+  const priceMap = new Map((prices || []).map(p => [p.symbol, p]));
   const securityMap = new Map((securities || []).map(s => [s.id, s]));
   const accountMap = new Map((accounts || []).map(a => [a.id, a]));
 
@@ -71,15 +94,18 @@ export default function Dashboard() {
   const holdingDetails = filteredHoldings.map(h => {
     const sec = securityMap.get(h.securityId);
     const acct = accountMap.get(h.accountId);
-    const price = sec ? priceMap.get(sec.ticker) : null;
+    const price = sec ? priceMap.get(sec.symbol) : null;
     
-    let marketValue = h.bookValue;
+    const shares = Number(h.shares) || 0;
+    const avgCost = Number(h.averageCost) || 0;
+    const bookVal = (h.bookValue !== null && h.bookValue !== undefined && !isNaN(Number(h.bookValue))) ? Number(h.bookValue) : (shares * avgCost);
+    let marketValue = bookVal;
     let dayChange = 0;
     const dayChangePct = price?.changePercent ?? 0;
     
     if (price && sec && acct) {
-      let rawMarketValue = h.shares * price.price;
-      let rawDayChange = h.shares * price.change;
+      let rawMarketValue = shares * price.price;
+      let rawDayChange = shares * price.change;
       const priceCcy = price.currency || sec.currency;
       
       // Convert to account currency first for gain calculation
@@ -94,27 +120,46 @@ export default function Dashboard() {
       dayChange = rawDayChange;
     }
     
-    const gain = marketValue - h.bookValue;
-    const gainPct = h.bookValue > 0 ? (gain / h.bookValue) * 100 : 0;
+    const gain = marketValue - bookVal;
+    const gainPct = bookVal > 0 ? (gain / bookVal) * 100 : 0;
     
-    // Add to totals, converting everything to CAD
-    let cadBook = h.bookValue;
-    let cadMarket = marketValue;
-    let cadDayChange = dayChange;
-    if (acct?.currency === 'USD') {
-      cadBook *= (usdCadRate || 1);
-      cadMarket *= (usdCadRate || 1);
-      cadDayChange *= (usdCadRate || 1);
-    }
-    
-    totalBookValue += cadBook;
-    totalMarketValue += cadMarket;
-    todayChange += cadDayChange;
+    // Add to totals, converting everything to homeCurrency
+      let baseBook = bookVal;
+      let baseMarket = marketValue;
+      let baseDayChange = dayChange;
+      
+      if (acct?.currency !== homeCurrency) {
+        const rate = usdCadRate || 1;
+        if (homeCurrency === 'CAD' && acct?.currency === 'USD') {
+          baseBook *= rate; baseMarket *= rate; baseDayChange *= rate;
+        } else if (homeCurrency === 'USD' && acct?.currency === 'CAD') {
+          baseBook /= rate; baseMarket /= rate; baseDayChange /= rate;
+        }
+      }
+      
+      totalBookValue += baseBook;
+      totalMarketValue += baseMarket;
+      todayChange += baseDayChange;
     
     return { ...h, sec, price, marketValue, gain, gainPct, dayChange, dayChangePct };
   });
 
-  const cashTotal = filteredAccounts.reduce((sum, a) => sum + (a.currency === 'USD' ? a.cashBalance * (usdCadRate || 1) : a.cashBalance), 0);
+  let cashTotalCAD = 0;
+  let cashTotalUSD = 0;
+  filteredAccounts.forEach(a => {
+    if (a.balances) {
+      cashTotalCAD += (a.balances['CAD'] || 0);
+      cashTotalUSD += (a.balances['USD'] || 0);
+    }
+  });
+  
+  let cashTotal = 0;
+  if (homeCurrency === 'CAD') {
+    cashTotal = cashTotalCAD + cashTotalUSD * (usdCadRate || 1);
+  } else {
+    cashTotal = cashTotalUSD + cashTotalCAD / (usdCadRate || 1);
+  }
+  
   const totalPortfolioValue = totalMarketValue + cashTotal;
   const { dollar: totalGain, percent: totalGainPct } = calculateDollarGainLoss(totalBookValue, totalMarketValue);
 
@@ -124,33 +169,33 @@ export default function Dashboard() {
   const mwr = xirr(xirrFlows);
 
   // Fetch historical prices whenever the tickers in view change
-  const tickerList = holdingDetails.map(h => h.sec?.ticker).filter(Boolean).join(',');
+  const symbolList = holdingDetails.map(h => h.sec?.symbol).filter(Boolean).join(',');
 
   // Stable positions array for BenchmarkChart (avoids re-render loops)
   const sharesKey = filteredHoldings.map(h => h.shares).join(',');
   const positions = useMemo(() =>
     holdingDetails
-      .filter(h => h.sec?.ticker && h.shares > 0)
-      .map(h => ({ ticker: h.sec!.ticker, shares: h.shares })),
+      .filter(h => h.sec?.symbol && h.shares > 0)
+      .map(h => ({ symbol: h.sec!.symbol, shares: h.shares })),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [tickerList, sharesKey]
+    [symbolList, sharesKey]
   );
-  const loadHistoricalPrices = useCallback(async (tickers: string[]) => {
-    if (tickers.length === 0) return;
+  const loadHistoricalPrices = useCallback(async (symbols: string[]) => {
+    if (symbols.length === 0) return;
     setHistLoading(true);
     const [mo3, mo6, y1] = await Promise.all([
-      fetchHistoricalPrices(tickers, '3mo'),
-      fetchHistoricalPrices(tickers, '6mo'),
-      fetchHistoricalPrices(tickers, '1y'),
+      fetchHistoricalPrices(symbols, '3mo'),
+      fetchHistoricalPrices(symbols, '6mo'),
+      fetchHistoricalPrices(symbols, '1y'),
     ]);
     setHistPrices({ '3mo': mo3, '6mo': mo6, '1y': y1 });
     setHistLoading(false);
   }, []);
 
   useEffect(() => {
-    const tickers = tickerList ? tickerList.split(',') : [];
-    void loadHistoricalPrices(tickers);
-  }, [tickerList, loadHistoricalPrices]);
+    const symbols = symbolList ? symbolList.split(',') : [];
+    void loadHistoricalPrices(symbols);
+  }, [symbolList, loadHistoricalPrices]);
 
   // Compute dollar change for a historical period
   function periodChange(histMap: HistMap): { dollar: number; pct: number } | null {
@@ -160,18 +205,28 @@ export default function Dashboard() {
     for (const h of filteredHoldings) {
       const sec = securityMap.get(h.securityId);
       if (!sec) { histValue += h.bookValue; continue; }
-      const hp = histMap[sec.ticker];
+      const hp = histMap[sec.symbol];
       const acct = accountMap.get(h.accountId);
       if (hp !== null && hp !== undefined) {
         let val = h.shares * hp;
         // Convert to account currency
         const priceCcy = sec.currency; // Approximate past currency
         if (priceCcy === 'USD' && acct?.currency === 'CAD') val *= (usdCadRate || 1);
-        else if (priceCcy === 'CAD' && acct?.currency === 'USD') val /= (usdCadRate || 1);
-        histValue += acct?.currency === 'USD' ? val * (usdCadRate || 1) : val;
+        const rate = usdCadRate || 1;
+        if (acct?.currency !== homeCurrency) {
+          if (homeCurrency === 'CAD' && acct?.currency === 'USD') val *= rate;
+          else if (homeCurrency === 'USD' && acct?.currency === 'CAD') val /= rate;
+        }
+        histValue += val;
         hasPrices = true;
       } else {
-        histValue += acct?.currency === 'USD' ? h.bookValue * (usdCadRate || 1) : h.bookValue;
+        let bv = h.bookValue;
+        const rate = usdCadRate || 1;
+        if (acct?.currency !== homeCurrency) {
+          if (homeCurrency === 'CAD' && acct?.currency === 'USD') bv *= rate;
+          else if (homeCurrency === 'USD' && acct?.currency === 'CAD') bv /= rate;
+        }
+        histValue += bv;
       }
     }
     if (!hasPrices) return null;
@@ -191,11 +246,26 @@ export default function Dashboard() {
     '1y': { ...periodChange(histPrices['1y']), loading: histLoading },
   };
 
-  // Asset allocation by assetClass
+  // Asset allocation by assetClass / assetAllocations
   const allocationMap = new Map<string, number>();
+  const categoriesMap = new Map((assetCategories || []).map(c => [c.id, c.name]));
+  
   for (const h of holdingDetails) {
-    const cls = h.sec?.assetClass || 'Other';
-    allocationMap.set(cls, (allocationMap.get(cls) || 0) + h.marketValue);
+    if (h.sec?.assetAllocations) {
+       try {
+         const parsed = JSON.parse(h.sec.assetAllocations);
+         for (const alloc of parsed) {
+           const catName = categoriesMap.get(alloc.categoryId) || alloc.categoryId;
+           allocationMap.set(catName, (allocationMap.get(catName) || 0) + (h.marketValue * alloc.weight));
+         }
+       } catch {
+         const cls = h.sec?.assetClass || 'Other';
+         allocationMap.set(cls, (allocationMap.get(cls) || 0) + h.marketValue);
+       }
+    } else {
+       const cls = h.sec?.assetClass || 'Other';
+       allocationMap.set(cls, (allocationMap.get(cls) || 0) + h.marketValue);
+    }
   }
   const allocationData = Array.from(allocationMap.entries()).map(([name, value]) => ({ name, value }));
 
@@ -220,8 +290,8 @@ export default function Dashboard() {
       const q = qs.find(x => x.symbol === 'USDCAD=X');
       if (q) setUsdCadRate(q.price);
       // Reload historical
-      const tickers = tickerList ? tickerList.split(',') : [];
-      await loadHistoricalPrices(tickers);
+      const symbols = symbolList ? symbolList.split(',') : [];
+      await loadHistoricalPrices(symbols);
     } finally {
       setRefreshing(false);
     }
@@ -245,6 +315,10 @@ export default function Dashboard() {
   const fxConverted = usdCadRate && isFinite(fxNum) && fxNum > 0
     ? fxDirection === 'USD_TO_CAD' ? fxNum * usdCadRate : fxNum / usdCadRate
     : null;
+
+  if (isLoading) {
+    return <div className="p-8 flex justify-center"><RefreshCw className="h-6 w-6 animate-spin text-muted-foreground" /></div>;
+  }
 
   return (
     <div className="p-6 space-y-6">
@@ -293,15 +367,22 @@ export default function Dashboard() {
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-5">
         <Card className="glass-card hover:scale-[1.02] hover:-translate-y-1 transition-all duration-300">
           <CardContent className="p-5">
-            <p className="text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1">Market Value</p>
-            <p className="text-2xl font-extrabold tracking-tight num">{formatCurrency(totalPortfolioValue)}</p>
-            <p className="text-xs text-muted-foreground mt-2 font-medium">incl. {formatCurrency(cashTotal)} cash</p>
+            <p className="text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1">Market Value <span className="normal-case font-normal opacity-60">({homeCurrency})</span></p>
+            <p className="text-2xl font-extrabold tracking-tight num">{formatCurrency(totalPortfolioValue, homeCurrency as "CAD" | "USD")}</p>
+            <p className="text-xs text-muted-foreground mt-2 font-medium">incl. {formatCurrency(cashTotal, homeCurrency as "CAD" | "USD")} cash</p>
+            {(cashTotalCAD !== 0 || cashTotalUSD !== 0) && (
+              <div className="flex gap-2 mt-1 text-[10px] text-muted-foreground">
+                {cashTotalCAD !== 0 && <span>CAD: {formatCurrency(cashTotalCAD)}</span>}
+                {cashTotalUSD !== 0 && <span>USD: {formatCurrency(cashTotalUSD, 'USD')}</span>}
+                {usdCadRate && <span className="ml-auto opacity-70">1 USD={usdCadRate.toFixed(4)}</span>}
+              </div>
+            )}
           </CardContent>
         </Card>
         <Card className="glass-card hover:scale-[1.02] hover:-translate-y-1 transition-all duration-300">
           <CardContent className="p-5">
             <p className="text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1">Book Value</p>
-            <p className="text-2xl font-extrabold tracking-tight num">{formatCurrency(totalBookValue)}</p>
+            <p className="text-2xl font-extrabold tracking-tight num">{formatCurrency(totalBookValue, homeCurrency as "CAD" | "USD")}</p>
             <p className="text-xs text-muted-foreground mt-2 font-medium">Adjusted cost base</p>
           </CardContent>
         </Card>
@@ -309,7 +390,7 @@ export default function Dashboard() {
           <CardContent className="p-5">
             <p className="text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1">Unrealized Gain</p>
             <p className={cn('text-2xl font-extrabold tracking-tight num', totalGain >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400')}>
-              {totalGain >= 0 ? '+' : ''}{formatCurrency(totalGain)}
+              {totalGain >= 0 ? '+' : ''}{formatCurrency(totalGain, homeCurrency as "CAD" | "USD")}
             </p>
             <div className="flex items-center gap-1 mt-2">
               <div className={cn("px-1.5 py-0.5 rounded text-[10px] font-bold num", totalGain >= 0 ? "bg-emerald-500/20 text-emerald-700 dark:text-emerald-400" : "bg-rose-500/20 text-rose-700 dark:text-rose-400")}>
@@ -322,7 +403,7 @@ export default function Dashboard() {
           <CardContent className="p-5">
             <p className="text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1">Today's Change</p>
             <p className={cn('text-2xl font-extrabold tracking-tight num', todayChange >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400')}>
-              {todayChange >= 0 ? '+' : ''}{formatCurrency(todayChange)}
+              {todayChange >= 0 ? '+' : ''}{formatCurrency(todayChange, homeCurrency as "CAD" | "USD")}
             </p>
             <div className="flex items-center gap-1 mt-2">
               <div className={cn("px-1.5 py-0.5 rounded text-[10px] font-bold num", todayChange >= 0 ? "bg-emerald-500/20 text-emerald-700 dark:text-emerald-400" : "bg-rose-500/20 text-rose-700 dark:text-rose-400")}>
@@ -370,7 +451,7 @@ export default function Dashboard() {
                   ) : hasData ? (
                     <>
                       <p className={cn('text-2xl font-extrabold tracking-tight num', isPositive ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400')}>
-                        {isPositive ? '+' : ''}{formatCurrency(dollar)}
+                        {isPositive ? '+' : ''}{formatCurrency(dollar, homeCurrency as "CAD" | "USD")}
                       </p>
                       <div className="flex items-center gap-1 mt-2">
                         <div className={cn("flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold num", isPositive ? "bg-emerald-500/20 text-emerald-700 dark:text-emerald-400" : "bg-rose-500/20 text-rose-700 dark:text-rose-400")}>
@@ -407,7 +488,7 @@ export default function Dashboard() {
                       <Cell key={i} fill={CHART_COLORS[i % CHART_COLORS.length]} />
                     ))}
                   </Pie>
-                  <Tooltip formatter={(v: number) => formatCurrency(v)} contentStyle={{ fontSize: 12, borderRadius: 6 }} />
+                  <Tooltip formatter={(v: number) => formatCurrency(v, homeCurrency as "CAD" | "USD")} contentStyle={{ fontSize: 12, borderRadius: 6 }} />
                   <Legend iconType="circle" iconSize={8} formatter={(v) => <span style={{ fontSize: 12 }}>{v}</span>} />
                 </PieChart>
               </ResponsiveContainer>
@@ -432,23 +513,35 @@ export default function Dashboard() {
                 <p className="text-sm font-medium">RRSP</p>
                 <p className="text-xs text-muted-foreground">Registered Retirement</p>
               </div>
-              <p className="num text-sm font-semibold">{formatCurrency(rrspContrib)}</p>
+              <p className="num text-sm font-semibold">{formatCurrency(rrspContrib, homeCurrency as "CAD" | "USD")}</p>
             </div>
             <div className="flex items-center justify-between py-2 border-b border-border">
               <div>
                 <p className="text-sm font-medium">TFSA</p>
                 <p className="text-xs text-muted-foreground">Tax-Free Savings</p>
               </div>
-              <p className="num text-sm font-semibold">{formatCurrency(tfsaContrib)}</p>
+              <p className="num text-sm font-semibold">{formatCurrency(tfsaContrib, homeCurrency as "CAD" | "USD")}</p>
             </div>
             <div className="pt-1">
               <p className="text-xs text-muted-foreground mb-2">Cash by Account</p>
               <div className="space-y-1">
                 {filteredAccounts.map(a => (
-                  <div key={a.id} className="flex items-center justify-between">
-                    <span className="text-xs text-muted-foreground truncate max-w-[110px]">{a.name}</span>
-                    <span className="text-xs num">{formatCurrency(a.cashBalance, a.currency)}</span>
-                  </div>
+                    <div key={a.id} className="flex items-center justify-between">
+                      <span className="text-xs text-muted-foreground truncate max-w-[110px]">{a.name}</span>
+                      <div className="flex flex-col items-end">
+                        <span className="text-xs num">
+                          {formatCurrency(
+                            homeCurrency === 'CAD' 
+                              ? (a.balances?.['CAD'] || 0) + (a.balances?.['USD'] || 0) * (usdCadRate || 1)
+                              : (a.balances?.['USD'] || 0) + (a.balances?.['CAD'] || 0) / (usdCadRate || 1)
+                            , homeCurrency
+                          )}
+                        </span>
+                        {a.balances && Object.entries(a.balances).map(([curr, amt]) => (
+                          amt !== 0 && <span key={curr} className="text-[9px] text-muted-foreground num">{formatCurrency(amt, curr)}</span>
+                        ))}
+                      </div>
+                    </div>
                 ))}
               </div>
             </div>
@@ -483,13 +576,13 @@ export default function Dashboard() {
                           <TrendingUp className="h-3.5 w-3.5 text-emerald-600" />
                         </div>
                         <div className="min-w-0">
-                          <p className="text-sm font-semibold">{h.sec?.ticker || 'Unknown'}</p>
+                          <p className="text-sm font-semibold">{h.sec?.symbol || 'Unknown'}</p>
                           <p className="text-xs text-muted-foreground truncate max-w-[160px]">{h.sec?.name}</p>
                         </div>
                       </div>
                       <div className="text-right flex-shrink-0 ml-2">
                         <p className="text-sm num font-semibold text-emerald-600">
-                          +{formatCurrency(h.dayChange)}
+                          +{formatCurrency(h.dayChange, homeCurrency as "CAD" | "USD")}
                         </p>
                         <p className="text-xs num text-emerald-500">
                           +{formatPercent(h.dayChangePct)} today
@@ -512,13 +605,13 @@ export default function Dashboard() {
                           <TrendingDown className="h-3.5 w-3.5 text-rose-600" />
                         </div>
                         <div className="min-w-0">
-                          <p className="text-sm font-semibold">{h.sec?.ticker || 'Unknown'}</p>
+                          <p className="text-sm font-semibold">{h.sec?.symbol || 'Unknown'}</p>
                           <p className="text-xs text-muted-foreground truncate max-w-[160px]">{h.sec?.name}</p>
                         </div>
                       </div>
                       <div className="text-right flex-shrink-0 ml-2">
                         <p className="text-sm num font-semibold text-rose-600">
-                          {formatCurrency(h.dayChange)}
+                          {formatCurrency(h.dayChange, homeCurrency as "CAD" | "USD")}
                         </p>
                         <p className="text-xs num text-rose-500">
                           {formatPercent(h.dayChangePct)} today
@@ -638,7 +731,7 @@ export default function Dashboard() {
                         {t.type}
                       </Badge>
                       <div className="min-w-0">
-                        <p className="text-xs font-medium truncate">{sec?.ticker || acct?.name || 'Cash'}</p>
+                        <p className="text-xs font-medium truncate">{sec?.symbol || acct?.name || 'Cash'}</p>
                         <p className="text-xs text-muted-foreground">{t.date.split('T')[0]}</p>
                       </div>
                     </div>
@@ -655,3 +748,4 @@ export default function Dashboard() {
     </div>
   );
 }
+

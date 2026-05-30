@@ -11,7 +11,7 @@ type SeriesPoint = { date: string; close: number };
 type ChartApiResponse = { series: Record<string, SeriesPoint[]> };
 
 export interface Position {
-  ticker: string;
+  symbol: string;
   shares: number;
 }
 
@@ -53,8 +53,8 @@ export function BenchmarkChart({ positions, cashTotal }: Props) {
     abortRef.current = ctrl;
 
     async function load() {
-      const tickers = [...new Set(positions.map(p => p.ticker).filter(Boolean))];
-      const allSymbols = [...BENCH_SYMBOLS, ...tickers];
+      const symbols = [...new Set(positions.map(p => p.symbol).filter(Boolean))];
+      const allSymbols = [...BENCH_SYMBOLS, ...symbols];
 
       setLoading(true);
       try {
@@ -75,7 +75,7 @@ export function BenchmarkChart({ positions, cashTotal }: Props) {
         const portValues = dates.map(date => {
           let v = cashTotal;
           for (const pos of positions) {
-            const c = closestClose(series[pos.ticker] ?? [], date);
+            const c = closestClose(series[pos.symbol] ?? [], date);
             if (c !== null) v += pos.shares * c;
           }
           return v;
@@ -203,3 +203,4 @@ export function BenchmarkChart({ positions, cashTotal }: Props) {
     </Card>
   );
 }
+

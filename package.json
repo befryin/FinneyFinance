@@ -1,6 +1,6 @@
 {
   "name": "finhub",
-  "version": "1.0.11",
+  "version": "1.0.12",
   "license": "MIT",
   "scripts": {
     "preinstall": "npx only-allow pnpm",

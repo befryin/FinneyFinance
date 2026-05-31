@@ -122,13 +122,13 @@ export default function Transactions() {
       
       if (['deposit', 'contribution', 'transfer in', 'dividend', 'interest', 'capital gain distribution', 'cash', 'stock lending', 'sell', 'return of capital'].includes(type)) {
         balances[t.currency] += Math.max(0, amt - c) * sign;
-      } else if (['withdrawal', 'transfer out', 'fee', 'tax', 'buy', 'reinvested dividend'].includes(type)) {
+      } else if (['withdrawal', 'transfer out', 'fee', 'tax', 'buy'].includes(type)) {
         balances[t.currency] -= (amt + c) * sign;
       } else if (type === 'currency_conversion') {
         balances[t.currency] -= (amt + c) * sign;
         if (t.targetCurrency) {
           if (balances[t.targetCurrency] === undefined) balances[t.targetCurrency] = 0;
-          balances[t.targetCurrency] += Math.abs(t.targetAmount || 0) * ((t.targetAmount || 0) < 0 ? -1 : 1);
+          balances[t.targetCurrency] += Math.abs(t.targetAmount || 0) * sign;
         }
       }
       

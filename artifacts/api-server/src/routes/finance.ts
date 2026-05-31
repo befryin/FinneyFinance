@@ -73,23 +73,38 @@ router.get("/accounts", async (req: AuthRequest, res) => {
     const bals = balancesByAccount.get(tx.accountId)!;
     if (bals[tx.currency] === undefined) bals[tx.currency] = 0;
     
-    const type = tx.type.toLowerCase();
     const amt = Math.abs(tx.amount || 0);
     const c = Math.abs(tx.commission || 0);
     const sign = (tx.amount || 0) < 0 ? -1 : 1;
     
-    if (["deposit", "contribution", "transfer in", "dividend", "interest", "capital gain distribution", "cash", "stock lending", "sell", "return of capital"].includes(type)) {
-      bals[tx.currency] += Math.max(0, amt - c) * sign;
-    } else if (["withdrawal", "transfer out", "fee", "tax", "buy", "reinvested dividend"].includes(type)) {
-      bals[tx.currency] -= (amt + c) * sign;
-    } else if (type === "currency_conversion") {
-      bals[tx.currency] -= (amt + c) * sign;
-      if (tx.targetCurrency) {
-        if (bals[tx.targetCurrency] === undefined) bals[tx.targetCurrency] = 0;
-        bals[tx.targetCurrency] += Math.abs(tx.targetAmount || 0) * ((tx.targetAmount || 0) < 0 ? -1 : 1);
-      }
+    switch (tx.type.toLowerCase()) {
+      case "deposit":
+      case "contribution":
+      case "transfer in":
+      case "dividend":
+      case "interest":
+      case "capital gain distribution":
+      case "cash":
+      case "stock lending":
+      case "sell":
+      case "return of capital":
+        bals[tx.currency] += Math.max(0, amt - c) * sign;
+        break;
+      case "withdrawal":
+      case "transfer out":
+      case "fee":
+      case "tax":
+      case "buy":
+        bals[tx.currency] -= (amt + c) * sign;
+        break;
+      case "currency_conversion":
+        bals[tx.currency] -= (amt + c) * sign; // subtract from source currency
+        if (tx.targetCurrency) {
+          if (bals[tx.targetCurrency] === undefined) bals[tx.targetCurrency] = 0;
+          bals[tx.targetCurrency] += Math.abs(tx.targetAmount || 0) * sign;
+        }
+        break;
     }
-    
   }
 
   const enriched = filtered.map(a => ({

@@ -7,7 +7,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Input } from '@/components/ui/input';
 import { useToast } from '@/hooks/use-toast';
-import { useAccounts, useSecurities } from '../hooks/useFinanceData';
+import { useAccounts, useSecurities, useTransactionTypes } from '../hooks/useFinanceData';
 import { cn } from '@/lib/utils';
 
 const DEFAULT_COLUMNS = [
@@ -71,9 +71,11 @@ export default function ExportPage() {
 
   const accounts = useAccounts().data || [];
   const securities = useSecurities().data || [];
+  const txTypes = useTransactionTypes().data || [];
 
   const secMap = new Map((securities || []).map(s => [s.id, s]));
   const acctMap = new Map((accounts || []).map(a => [a.id, a]));
+  const typeMap = new Map((txTypes || []).map(t => [t.name.toLowerCase(), t]));
 
   function toggleCol(index: number) {
     setColumns(prev => {
@@ -100,11 +102,17 @@ export default function ExportPage() {
         if (dateDiff !== 0) return dateDiff;
         const order = (t: import('@/lib/db').Transaction) => {
           const type = t.type.toLowerCase();
-          if (['deposit', 'contribution', 'transfer in', 'dividend', 'interest', 'return of capital', 'capital gain distribution', 'cash'].includes(type)) return 0;
+          if (['deposit', 'contribution', 'transfer in', 'dividend', 'interest', 'return of capital', 'capital gain distribution', 'cash', 'stock lending'].includes(type)) return 0;
           if (type === 'sell') return 1;
-          if (type === 'currency_conversion') return 2;
-          if (['buy'].includes(type)) return 3;
+          if (type === 'currency_conversion' || type === 'currency conversion') return 2;
+          if (['buy', 'reinvested dividend'].includes(type)) return 3;
           if (['withdrawal', 'transfer out', 'fee', 'tax'].includes(type)) return 4;
+          
+          const tDef = typeMap.get(type);
+          if (tDef) {
+            if (tDef.cashImpact === 'increase') return 0;
+            if (tDef.cashImpact === 'decrease') return 4;
+          }
           return 5;
         };
         return order(a) - order(b);
@@ -112,22 +120,26 @@ export default function ExportPage() {
 
       let balances: Record<string, number> = {};
       for (const t of chronologicalTxs) {
-        let amt = t.amount || 0;
+        let amt = Math.abs(t.amount || 0);
+        let c = Math.abs(t.commission || 0);
         const type = t.type.toLowerCase();
         
         if (balances[t.currency] === undefined) balances[t.currency] = 0;
         
-        if (['deposit', 'contribution', 'transfer in', 'dividend', 'interest', 'capital gain distribution', 'cash'].includes(type)) {
-          balances[t.currency] += amt;
-        } else if (['withdrawal', 'transfer out', 'fee', 'tax', 'buy'].includes(type)) {
-          balances[t.currency] -= amt;
-        } else if (type === 'sell') {
-          balances[t.currency] += amt;
-        } else if (type === 'currency_conversion') {
-          balances[t.currency] -= amt;
+        const tDef = typeMap.get(type);
+        if (type === 'currency_conversion' || type === 'currency conversion') {
+          balances[t.currency] -= (amt + c);
           if (t.targetCurrency) {
             if (balances[t.targetCurrency] === undefined) balances[t.targetCurrency] = 0;
-            balances[t.targetCurrency] += (t.targetAmount || 0);
+            balances[t.targetCurrency] += Math.abs(t.targetAmount || 0);
+          }
+        } else if (tDef) {
+          if (tDef.cashImpact === 'increase') {
+            balances[t.currency] += (amt - c);
+          } else if (tDef.cashImpact === 'decrease') {
+            balances[t.currency] -= (amt + c);
+          } else {
+            balances[t.currency] -= c;
           }
         }
 

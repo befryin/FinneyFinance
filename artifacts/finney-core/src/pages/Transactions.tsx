@@ -143,7 +143,7 @@ export default function Transactions() {
         }
       } else if (tDef) {
         if (tDef.cashImpact === 'increase') {
-          balances[t.currency] += Math.max(0, amt - c);
+          balances[t.currency] += (amt - c);
         } else if (tDef.cashImpact === 'decrease') {
           balances[t.currency] -= (amt + c);
         } else {
@@ -616,7 +616,7 @@ export default function Transactions() {
                       const tDef = typeMap.get(t.type.toLowerCase());
                       if (tDef) {
                         if (tDef.cashImpact === 'decrease') net = amt + c;
-                        else if (tDef.cashImpact === 'increase') net = Math.max(0, amt - c);
+                        else if (tDef.cashImpact === 'increase') net = (amt - c);
                         else net = c;
                       }
                       if (tDef?.cashImpact === 'decrease' || tDef?.cashImpact === 'none') {
@@ -840,7 +840,7 @@ export default function Transactions() {
                       net = amt + c;
                       net = -net; // Decrease cash -> negative net amount
                     } else if (tDef.cashImpact === 'increase') {
-                      net = Math.max(0, amt - c);
+                      net = (amt - c);
                     } else {
                       net = -c; // 'none' cashImpact -> only commission affects cash
                     }

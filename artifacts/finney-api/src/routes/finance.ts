@@ -94,7 +94,7 @@ router.get("/accounts", async (req: AuthRequest, res) => {
     const typeDef = txTypeMap.get(tx.type.toLowerCase());
     if (typeDef) {
       if (typeDef.cashImpact === 'increase') {
-        bals[tx.currency] += Math.max(0, amt - c);
+        bals[tx.currency] += (amt - c);
       } else if (typeDef.cashImpact === 'decrease') {
         bals[tx.currency] -= (amt + c);
       } else {

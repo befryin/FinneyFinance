@@ -383,12 +383,12 @@ export default function ImportPage() {
         const tDef = typeMap.get(typeStr.toLowerCase());
         if (tDef) {
           if (tDef.cashImpact === 'decrease' || tDef.cashImpact === 'none') {
-            finalAmount = Math.max(0, finalAmount - commission); // Deduct commission from amount since it was already factored into the raw amount
+            finalAmount = (finalAmount - commission); // Deduct commission from amount since it was already factored into the raw amount
           } else if (tDef.cashImpact === 'increase') {
             finalAmount += commission;
           }
         } else if (typeStr === 'currency_conversion' || typeStr.toLowerCase() === 'currency conversion') {
-          finalAmount = Math.max(0, finalAmount - commission);
+          finalAmount = (finalAmount - commission);
         }
       }
 

@@ -102,7 +102,7 @@ importers:
         specifier: ^1.32.0
         version: 1.32.0
 
-  artifacts/api-server:
+  artifacts/finney-api:
     dependencies:
       '@workspace/api-zod':
         specifier: workspace:*
@@ -169,7 +169,7 @@ importers:
         specifier: 3.1.0
         version: 3.1.0
 
-  artifacts/finance-tracker:
+  artifacts/finney-core:
     dependencies:
       '@radix-ui/react-accordion':
         specifier: ^1.2.2

@@ -162,3 +162,12 @@ export const appSettings = sqliteTable("app_settings", {
   tradingViewChartUrl: text("trading_view_chart_url").notNull().default("https://www.tradingview.com/chart/"),
   googleFinanceUrl: text("google_finance_url").notNull().default("https://www.google.com/finance/beta/quote/"),
 });
+
+export const transactionTypes = sqliteTable("transaction_types", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull().unique(),
+  cashImpact: text("cash_impact").notNull().default("none"), // 'increase', 'decrease', 'none'
+  costBasisImpact: text("cost_basis_impact").notNull().default("none"), // 'increase', 'decrease', 'none'
+  sharesImpact: text("shares_impact").notNull().default("none"), // 'increase', 'decrease', 'none'
+  isSystem: integer("is_system", { mode: "boolean" }).notNull().default(false),
+});

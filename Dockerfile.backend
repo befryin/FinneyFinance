@@ -7,8 +7,8 @@ RUN apt-get update && apt-get install -y python3 make g++ && npm install -g pnpm
 
 # Copy package configs for caching
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-COPY artifacts/api-server/package.json ./artifacts/api-server/
-COPY artifacts/finance-tracker/package.json ./artifacts/finance-tracker/
+COPY artifacts/finney-api/package.json ./artifacts/finney-api/
+COPY artifacts/finney-core/package.json ./artifacts/finney-core/
 COPY artifacts/mockup-sandbox/package.json ./artifacts/mockup-sandbox/
 COPY lib/api-client-react/package.json ./lib/api-client-react/
 COPY lib/api-spec/package.json ./lib/api-spec/
@@ -21,11 +21,11 @@ RUN pnpm install
 
 # Copy repository
 COPY . .
-RUN pnpm --filter @workspace/api-server... run build
+RUN pnpm --filter @workspace/finney-api... run build
 
 EXPOSE 3001
 ENV PORT=3001
 ENV NODE_ENV=production
 
 # Run the API server
-CMD ["node", "artifacts/api-server/dist/index.mjs"]
+CMD ["node", "artifacts/finney-api/dist/index.mjs"]

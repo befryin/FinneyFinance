@@ -461,7 +461,7 @@ export default function Reports() {
                       <tr key={t.id} className="border-b border-border last:border-0">
                         <td className="px-3 py-2 text-xs num">{t.date.split('T')[0]}</td>
                         <td className="px-3 py-2 text-xs num font-semibold">{sec?.symbol || '—'}</td>
-                        <td className="px-3 py-2 text-right text-xs num">{formatCurrency(t.amount, t.currency)}</td>
+                        <td className="px-3 py-2 text-right text-xs num">{formatCurrency(t.amount, t.currency as "CAD" | "USD")}</td>
                       </tr>
                     );
                   })}

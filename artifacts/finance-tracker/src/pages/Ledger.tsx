@@ -4,6 +4,7 @@ import { useState, useMemo } from 'react';
 import { db, type LedgerTransaction, type LedgerSplit } from '@/lib/db';
 import { formatCurrency } from '@/lib/csvUtils';
 import { Plus, Pencil, Trash2, ReceiptText, ArrowRightLeft, Search, Filter } from 'lucide-react';
+import { Link } from 'wouter';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
@@ -175,9 +176,14 @@ export default function Ledger() {
           <h1 className="text-2xl font-bold">Ledger</h1>
           <p className="text-muted-foreground text-sm">All transactions across your accounts</p>
         </div>
-        <Button onClick={openNew} size="sm">
-          <Plus className="h-4 w-4 mr-1" /> Add Transaction
-        </Button>
+        <div className="flex gap-2">
+          <Button size="sm" variant="outline" asChild>
+            <Link href="/import">Import Transactions</Link>
+          </Button>
+          <Button onClick={openNew} size="sm">
+            <Plus className="h-4 w-4 mr-1" /> Add Transaction
+          </Button>
+        </div>
       </div>
 
       <div className="flex gap-3 items-center bg-card p-3 rounded-lg border shadow-sm">
@@ -266,8 +272,8 @@ export default function Ledger() {
                   <td className="px-4 py-3 text-right">
                     <div className="flex justify-end gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
                       <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => {
-                          if (t.isSplitItem) {
-                             const parent = transactions.find(x => x.id === t.originalTransactionId);
+                          if ((t as any).isSplitItem) {
+                             const parent = transactions.find(x => x.id === (t as any).originalTransactionId);
                              if (parent) openEdit(parent);
                           } else {
                              openEdit(t);

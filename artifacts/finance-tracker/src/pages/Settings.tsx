@@ -19,7 +19,7 @@ export default function SettingsPage() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [clearDialog, setClearDialog] = useState(false);
-  const [clearScope, setClearScope] = useState<{type: 'all' | 'portfolio' | 'account', id?: string}>({type: 'all'});
+  const [clearScope, setClearScope] = useState<{type: '' | 'all' | 'portfolio' | 'account', id?: string}>({type: ''});
   const [clearing, setClearing] = useState(false);
   
   const portfolios = usePortfolios().data || [];
@@ -391,21 +391,11 @@ export default function SettingsPage() {
           <Separator />
           <div className="flex items-center justify-between py-2">
             <div>
-              <p className="text-sm font-medium text-destructive">Clear Transactions</p>
-              <p className="text-xs text-muted-foreground">Delete transactions for a specific account or portfolio</p>
+              <p className="text-sm font-medium text-destructive">Clear Data</p>
+              <p className="text-xs text-muted-foreground">Delete transactions or permanently wipe the entire database</p>
             </div>
-            <Button variant="destructive" size="sm" onClick={() => { setClearScope({type: 'portfolio'}); setClearDialog(true); }}>
-              <Trash2 className="h-3.5 w-3.5 mr-1.5" /> Clear Scope...
-            </Button>
-          </div>
-          <Separator />
-          <div className="flex items-center justify-between py-2">
-            <div>
-              <p className="text-sm font-medium text-destructive">Clear All Data</p>
-              <p className="text-xs text-muted-foreground">Permanently delete all portfolios, accounts, and transactions</p>
-            </div>
-            <Button variant="destructive" size="sm" onClick={() => { setClearScope({type: 'all'}); setClearDialog(true); }} data-testid="button-clear-data">
-              <Trash2 className="h-3.5 w-3.5 mr-1.5" /> Clear All Data
+            <Button variant="destructive" size="sm" onClick={() => { setClearScope({type: ''}); setClearDialog(true); }} data-testid="button-clear-data">
+              <Trash2 className="h-3.5 w-3.5 mr-1.5" /> Clear Data...
             </Button>
           </div>
         </CardContent>
@@ -428,43 +418,44 @@ export default function SettingsPage() {
         <DialogContent>
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-destructive">
-              <AlertTriangle className="h-5 w-5" /> {clearScope.type === 'all' ? 'Clear All Data' : 'Clear Transactions'}
+              <AlertTriangle className="h-5 w-5" /> Clear Data
             </DialogTitle>
           </DialogHeader>
           <div className="py-2 space-y-4">
-            {clearScope.type === 'all' ? (
-              <p className="text-sm text-muted-foreground">
+            <div className="space-y-1.5">
+              <Label>Scope Type</Label>
+              <Select value={clearScope.type || 'none'} onValueChange={(v: any) => setClearScope({type: v === 'none' ? '' : v, id: ''})}>
+                <SelectTrigger><SelectValue placeholder="Select Option" /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">Select Option</SelectItem>
+                  <SelectItem value="account">Specific Account</SelectItem>
+                  <SelectItem value="portfolio">Specific Portfolio</SelectItem>
+                  <SelectItem value="all">Entire Database</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            
+            {clearScope.type === 'all' && (
+              <p className="text-sm text-destructive font-medium mt-4">
                 This will permanently delete all portfolios, accounts, securities, transactions, holdings, and contribution records. This action cannot be undone. Export a backup first if you want to keep your data.
               </p>
-            ) : (
-              <div className="space-y-4">
-                <p className="text-sm text-muted-foreground">
-                  Select a scope to delete all its transactions and holdings. The portfolio or account will remain, but its transaction history will be wiped.
+            )}
+            
+            {(clearScope.type === 'portfolio' || clearScope.type === 'account') && (
+              <div className="space-y-1.5 mt-4">
+                <Label>Target</Label>
+                <Select value={clearScope.id || ''} onValueChange={v => setClearScope(s => ({...s, id: v}))}>
+                  <SelectTrigger><SelectValue placeholder={`Select ${clearScope.type}...`} /></SelectTrigger>
+                  <SelectContent>
+                    {clearScope.type === 'portfolio' 
+                      ? portfolios.map(p => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)
+                      : accounts.map(a => <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>)
+                    }
+                  </SelectContent>
+                </Select>
+                <p className="text-xs text-muted-foreground mt-2">
+                  The {clearScope.type} will remain, but its transaction history will be wiped.
                 </p>
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="space-y-1.5">
-                    <Label>Scope Type</Label>
-                    <Select value={clearScope.type} onValueChange={(v: any) => setClearScope({type: v})}>
-                      <SelectTrigger><SelectValue /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="portfolio">Portfolio</SelectItem>
-                        <SelectItem value="account">Account</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label>Target</Label>
-                    <Select value={clearScope.id || ''} onValueChange={v => setClearScope(s => ({...s, id: v}))}>
-                      <SelectTrigger><SelectValue placeholder="Select target..." /></SelectTrigger>
-                      <SelectContent>
-                        {clearScope.type === 'portfolio' 
-                          ? portfolios.map(p => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)
-                          : accounts.map(a => <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>)
-                        }
-                      </SelectContent>
-                    </Select>
-                  </div>
-                </div>
               </div>
             )}
           </div>

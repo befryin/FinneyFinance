@@ -383,7 +383,7 @@ const [refreshing, setRefreshing] = useState(false);
                     {formatPercent(h.gainPct)}
                   </td>
                   <td className={cn('px-3 py-2 text-right font-mono text-xs', (h.price?.change || 0) >= 0 ? 'text-emerald-600' : 'text-rose-600')}>
-                    {h.price ? `${(h.price.change || 0) >= 0 ? '+' : ''}${formatPercent(h.price.changePercent || 0)}` : '—'}
+                    {h.price ? `${(h.price.change || 0) >= 0 ? '+' : ''}${formatPercent(h.price.changePct || 0)}` : '—'}
                   </td>
                 </tr>
               ))}

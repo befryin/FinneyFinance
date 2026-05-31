@@ -18,13 +18,14 @@ import { cn } from '@/lib/utils';
 import { searchSymbols, inferAssetAllocations, type SearchResult } from '@/lib/marketData';
 import { generateId } from '@/lib/utils';
 import { apiFetch } from '@/lib/api';
+import { Link } from 'wouter';
 
-const TX_TYPES = ['Buy', 'Sell', 'Dividend', 'Interest', 'Contribution', 'Withdrawal', 'Transfer In', 'Transfer Out', 'Distribution', 'Return of Capital', 'Capital Gain Distribution', 'Fee', 'Reinvested Dividend', 'Stock Split', 'Tax', 'Cash', 'Stock Lending'] as const;
+const TX_TYPES = ['Buy', 'Sell', 'Dividend', 'Interest', 'Contribution', 'Withdrawal', 'Transfer In', 'Transfer Out', 'Distribution', 'Return of Capital', 'Capital Gain Distribution', 'Fee', 'Reinvested Dividend', 'Stock Split', 'Tax', 'Cash', 'Stock Lending', 'Currency Conversion'] as const;
 
 const APP_FIELDS = [
   { key: 'date', label: 'Date', required: true },
   { key: 'type', label: 'Transaction Type', required: true },
-  { key: 'amount', label: 'Source Amount (Amount Deducted)', required: true },
+  { key: 'amount', label: 'Amount (or Source Currency Amount for Currency Conversions)', required: true },
   { key: 'symbol', label: 'Ticker / Symbol', required: false },
   { key: 'securityName', label: 'Security Name / Desc.', required: false },
   { key: 'shares', label: 'Shares / Units', required: false },
@@ -78,7 +79,7 @@ export default function ImportPage() {
   const [selectedAccountId, setSelectedAccountId] = useState('');
   const [importing, setImporting] = useState(false);
   const [autoMapCash, setAutoMapCash] = useState(true);
-  const [commissionIncludedInAmount, setCommissionIncludedInAmount] = useState(true);
+  const [commissionIncludedInAmount, setCommissionIncludedInAmount] = useState(false);
 
   // Resolution state
   const [symbolResolutions, setSymbolResolutions] = useState<Record<string, string>>(() => {
@@ -374,15 +375,15 @@ export default function ImportPage() {
       if (!amountRaw && amountRaw !== 0) error = `Row ${i + 1}: Invalid amount`;
 
       let finalAmount = Math.abs(amountRaw);
-      if (!commissionIncludedInAmount && commission) {
-        if (['Buy', 'Withdrawal', 'Transfer Out', 'Fee', 'Tax'].includes(typeStr)) {
-          finalAmount += commission;
-        } else if (['Sell', 'Dividend', 'Interest', 'Deposit', 'Contribution', 'Transfer In', 'Return of Capital', 'Capital Gain Distribution'].includes(typeStr)) {
+      if (commissionIncludedInAmount && commission) {
+        if (['Buy', 'Withdrawal', 'Transfer Out', 'Fee', 'Tax', 'currency_conversion'].includes(typeStr)) {
           finalAmount = Math.max(0, finalAmount - commission);
+        } else if (['Sell', 'Dividend', 'Interest', 'Deposit', 'Contribution', 'Transfer In', 'Return of Capital', 'Capital Gain Distribution', 'Cash', 'Stock Lending'].includes(typeStr)) {
+          finalAmount += commission;
         }
       }
 
-      return { originalIndex: i + 2, date, type: typeStr, amount: finalAmount, symbol, securityName: secName, shares, price, commission, currency, targetCurrency, targetAmount, notes, classification, splitRatio, valid: !error, error, isNewSecurity };
+      return { originalIndex: i + 2, date, type: typeStr, amount: finalAmount, symbol, securityName: secName, shares, price, commission, currency: currency as 'CAD' | 'USD' | undefined, targetCurrency: targetCurrency as 'CAD' | 'USD' | undefined, targetAmount, notes, classification, splitRatio, valid: !error, error, isNewSecurity };
     });
     
     // Check for name conflicts
@@ -441,11 +442,11 @@ export default function ImportPage() {
         id: generateId(),
         symbol,
         name: finalName,
-        currency: (secData.exchange && ['NYQ', 'NMS', 'NASDAQ', 'NYSE', 'PCX'].includes(secData.exchange.toUpperCase())) ? 'USD' : 'CAD',
+        currency: 'CAD' as const,
         type: secType,
         assetClass: 'Equity' as const,
         assetAllocations: inferAssetAllocations(symbol, secType, assetCategories),
-        exchange: isSynthetic ? 'None' : secData.exchange || 'Unknown',
+        exchange: isSynthetic ? 'None' : 'Unknown',
         createdAt: new Date().toISOString(),
       };
       await db.securities.add(newSec);
@@ -644,7 +645,7 @@ export default function ImportPage() {
                 {field.key === 'amount' && (
                   <div className="flex items-center gap-2 ml-4">
                     <Checkbox id="comm-inc" checked={commissionIncludedInAmount} onCheckedChange={(c) => setCommissionIncludedInAmount(!!c)} />
-                    <Label htmlFor="comm-inc" className="text-xs font-normal">Amount includes commission</Label>
+                    <Label htmlFor="comm-inc" className="text-xs font-normal">Amount is Net of Commission (i.e. already factored in)</Label>
                   </div>
                 )}
               </div>
@@ -880,6 +881,7 @@ export default function ImportPage() {
                     <th className="text-left px-3 py-2 font-medium text-muted-foreground cursor-pointer hover:bg-muted" onClick={() => handleSort('securityName')}>Security <SortIcon column="securityName"/></th>
                     <th className="text-right px-3 py-2 font-medium text-muted-foreground cursor-pointer hover:bg-muted" onClick={() => handleSort('shares')}>Shares <SortIcon column="shares"/></th>
                     <th className="text-right px-3 py-2 font-medium text-muted-foreground cursor-pointer hover:bg-muted" onClick={() => handleSort('amount')}>Amount <SortIcon column="amount"/></th>
+                    <th className="text-right px-3 py-2 font-medium text-muted-foreground cursor-pointer hover:bg-muted" onClick={() => handleSort('commission')}>Commission <SortIcon column="commission"/></th>
                     <th className="text-center px-3 py-2 font-medium text-muted-foreground cursor-pointer hover:bg-muted" onClick={() => handleSort('currency')}>Currency <SortIcon column="currency"/></th>
                     <th className="px-3 py-2"></th>
                   </tr>
@@ -904,6 +906,7 @@ export default function ImportPage() {
                       </td>
                       <td className="px-3 py-1.5 text-right font-mono">{r.shares ?? '—'}</td>
                       <td className="px-3 py-1.5 text-right font-mono">{r.amount}</td>
+                      <td className="px-3 py-1.5 text-right font-mono">{r.commission ?? '—'}</td>
                       <td className="px-3 py-1.5 text-center font-mono">{r.currency}</td>
                       <td className="px-3 py-1.5 text-right flex justify-end gap-1">
                         <Button variant="ghost" size="sm" className="h-6 px-2 text-xs" onClick={() => { setResolveRowIdx(r.originalIndex); setResolveData(r); }}>Resolve</Button>
@@ -943,9 +946,16 @@ export default function ImportPage() {
           </div>
           <p className="text-lg font-semibold">Import Complete</p>
           <p className="text-sm text-muted-foreground">Your transactions have been added successfully.</p>
-          <Button onClick={() => { setStep('upload'); setHeaders([]); setRawRows([]); setParsed([]); }} data-testid="button-import-again">
-            Import Another File
-          </Button>
+          <div className="flex justify-center gap-3">
+            <Button onClick={() => { setStep('upload'); setHeaders([]); setRawRows([]); setParsed([]); }} data-testid="button-import-again">
+              Import Another File
+            </Button>
+            {selectedAccountId && (
+              <Button variant="outline" asChild>
+                <Link href={`/transactions?account=${selectedAccountId}`}>View Transactions</Link>
+              </Button>
+            )}
+          </div>
         </div>
       )}
 
@@ -1005,7 +1015,7 @@ export default function ImportPage() {
               <Label>Type</Label>
               <Select value={resolveData.type || ''} onValueChange={v => setResolveData(d => ({ ...d, type: v }))}>
                 <SelectTrigger><SelectValue placeholder="Select type" /></SelectTrigger>
-                <SelectContent>{TX_TYPES.map(t => <SelectItem key={t} value={t}>{t}</SelectItem>)}</SelectContent>
+                <SelectContent position="popper" className="max-h-[300px] overflow-y-auto">{TX_TYPES.map(t => <SelectItem key={t} value={t}>{t}</SelectItem>)}</SelectContent>
               </Select>
             </div>
             <div className="space-y-2"><Label>Ticker</Label><Input value={resolveData.symbol || ''} onChange={e => setResolveData(d => ({ ...d, symbol: e.target.value.toUpperCase() }))} /></div>

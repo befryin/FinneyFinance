@@ -16,6 +16,8 @@ export interface Account {
   institution?: string;
   beneficiary?: string; // for RESP — child name
   balances?: Record<string, number>; // calculated by backend
+  isMultiCurrency?: boolean;
+  secondaryCurrency?: 'CAD' | 'USD';
   createdAt: string;
 }
 

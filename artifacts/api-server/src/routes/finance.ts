@@ -84,22 +84,18 @@ router.get("/accounts", async (req: AuthRequest, res) => {
       case "capital gain distribution":
       case "cash":
       case "stock lending":
-        bals[tx.currency] += amt;
+      case "sell":
+        bals[tx.currency] += Math.max(0, amt - (tx.commission || 0));
         break;
       case "withdrawal":
       case "transfer out":
       case "fee":
       case "tax":
-        bals[tx.currency] -= amt;
-        break;
       case "buy":
-        bals[tx.currency] -= amt; // UI usually sets amount = shares * price + commission
-        break;
-      case "sell":
-        bals[tx.currency] += amt; // UI usually sets amount = shares * price - commission
+        bals[tx.currency] -= (amt + (tx.commission || 0));
         break;
       case "currency_conversion":
-        bals[tx.currency] -= amt; // subtract from source currency
+        bals[tx.currency] -= (amt + (tx.commission || 0)); // subtract from source currency
         if (tx.targetCurrency) {
           if (bals[tx.targetCurrency] === undefined) bals[tx.targetCurrency] = 0;
           bals[tx.targetCurrency] += (tx.targetAmount || 0);

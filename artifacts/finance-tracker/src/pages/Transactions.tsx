@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { db, type Transaction } from '@/lib/db';
 import { formatCurrency } from '@/lib/csvUtils';
 import { apiFetch } from '@/lib/api';
+import { Link } from 'wouter';
 import { Plus, Pencil, Trash2, Search, Filter, ArrowUpDown, ChevronDown, ChevronUp , RefreshCw } from "lucide-react";
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -411,9 +412,14 @@ export default function Transactions() {
           )}
         </div>
         <div className="flex flex-col items-end gap-2">
-          <Button size="sm" onClick={openNew} data-testid="button-add-transaction">
-            <Plus className="h-4 w-4 mr-1" /> Add Transaction
-          </Button>
+          <div className="flex gap-2">
+            <Button size="sm" variant="outline" asChild>
+              <Link href="/import">Import Transactions</Link>
+            </Button>
+            <Button size="sm" onClick={openNew} data-testid="button-add-transaction">
+              <Plus className="h-4 w-4 mr-1" /> Add Transaction
+            </Button>
+          </div>
         </div>
       </div>
 
@@ -531,8 +537,10 @@ export default function Transactions() {
                   <div className="flex items-center justify-end gap-1">Price {sortCol === 'price' ? (sortDir === 'asc' ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />) : <ArrowUpDown className="h-3 w-3 opacity-0 group-hover:opacity-50" />}</div>
                 </th>
                 <th className="text-right px-3 py-2.5 text-xs font-medium text-muted-foreground cursor-pointer hover:text-foreground select-none" onClick={() => toggleSort('amount')}>
-                  <div className="flex items-center justify-end gap-1">Amount {sortCol === 'amount' ? (sortDir === 'asc' ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />) : <ArrowUpDown className="h-3 w-3 opacity-0 group-hover:opacity-50" />}</div>
+                  <div className="flex items-center justify-end gap-1">Gross Amount {sortCol === 'amount' ? (sortDir === 'asc' ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />) : <ArrowUpDown className="h-3 w-3 opacity-0 group-hover:opacity-50" />}</div>
                 </th>
+                <th className="text-right px-3 py-2.5 text-xs font-medium text-muted-foreground">Commission</th>
+                <th className="text-right px-3 py-2.5 text-xs font-medium text-muted-foreground">Net Amount</th>
                 {isFilteredByAccount && !selectedAccount?.isMultiCurrency && <th className="text-right px-3 py-2.5 text-xs font-medium text-muted-foreground">Balance</th>}
                 {isFilteredByAccount && selectedAccount?.isMultiCurrency && (
                   <>
@@ -540,7 +548,6 @@ export default function Transactions() {
                     <th className="text-right px-3 py-2.5 text-xs font-medium text-muted-foreground">Balance ({selectedAccount.secondaryCurrency})</th>
                   </>
                 )}
-                <th className="text-right px-3 py-2.5 text-xs font-medium text-muted-foreground">Commission</th>
                 <th className="text-left px-3 py-2.5 text-xs font-medium text-muted-foreground">Classification</th>
                 <th className="px-2 py-2.5"></th>
               </tr>
@@ -569,13 +576,24 @@ export default function Transactions() {
                       <Badge className={cn('text-xs border-0 px-1.5 py-0', TYPE_COLORS[t.type] || 'bg-gray-100 text-gray-700')}>{t.type === 'currency_conversion' ? 'Currency Conversion' : t.type}</Badge>
                     </td>
                     <td className="px-3 py-2 text-right text-xs font-mono">{t.type === 'currency_conversion' ? '—' : (t.shares != null ? t.shares : '—')}</td>
-                    <td className="px-3 py-2 text-right text-xs font-mono">{t.type === 'currency_conversion' ? (t.targetAmount && t.amount ? `${(Math.abs(t.targetAmount) / Math.abs(t.amount)).toFixed(4)} ${t.targetCurrency}/${t.currency}` : '—') : (((t as any).pricePerShare ?? t.price) != null ? formatCurrency(((t as any).pricePerShare ?? t.price), t.currency) : '—')}</td>
-                    <td className="px-3 py-2 text-right text-xs font-mono font-semibold">{t.type === 'currency_conversion' ? (
+                    <td className="px-3 py-2 text-right text-xs font-mono">{t.type === 'currency_conversion' ? (t.targetAmount && t.amount ? `${(Math.abs(t.targetAmount) / Math.abs(t.amount)).toFixed(4)} ${t.targetCurrency}/${t.currency}` : '—') : (((t as any).pricePerShare ?? t.price) != null ? formatCurrency(((t as any).pricePerShare ?? t.price), t.currency as "CAD" | "USD") : '—')}</td>
+                    <td className="px-3 py-2 text-right text-xs font-mono">{t.type === 'currency_conversion' ? (
                       <span className="flex flex-col items-end">
-                        <span className="text-muted-foreground text-[10px]">{formatCurrency(-Math.abs(t.amount), t.currency)} ➔</span>
-                        <span>{formatCurrency(Math.abs(t.targetAmount || 0), t.targetCurrency || 'USD')}</span>
+                        <span className="text-muted-foreground text-[10px]">{formatCurrency(-Math.abs(t.amount), t.currency as "CAD" | "USD")} ➔</span>
+                        <span>{formatCurrency(Math.abs(t.targetAmount || 0), t.targetCurrency as "CAD" | "USD" || 'USD')}</span>
                       </span>
-                    ) : formatCurrency(t.amount, t.currency)}</td>
+                    ) : formatCurrency(t.amount, t.currency as "CAD" | "USD")}</td>
+                    <td className="px-3 py-2 text-right text-xs font-mono">{t.commission ? formatCurrency(t.commission, t.currency as "CAD" | "USD") : '—'}</td>
+                    <td className="px-3 py-2 text-right text-xs font-mono font-semibold">{t.type === 'currency_conversion' ? '—' : (() => {
+                      const c = t.commission || 0;
+                      let net = t.amount;
+                      if (['Buy', 'Withdrawal', 'Transfer Out', 'Fee', 'Tax'].includes(t.type)) {
+                        net = t.amount + c;
+                      } else if (['Sell', 'Dividend', 'Interest', 'Deposit', 'Contribution', 'Transfer In', 'Return of Capital', 'Capital Gain Distribution', 'Cash', 'Stock Lending'].includes(t.type)) {
+                        net = Math.max(0, t.amount - c);
+                      }
+                      return formatCurrency(net, t.currency as "CAD" | "USD");
+                    })()}</td>
                     {isFilteredByAccount && !selectedAccount?.isMultiCurrency && (
                       <td className="px-3 py-2 text-right text-xs font-mono text-muted-foreground">
                         {txBalances.has(t.id) ? (
@@ -602,7 +620,6 @@ export default function Transactions() {
                         </td>
                       </>
                     )}
-                    <td className="px-3 py-2 text-right text-xs font-mono">{t.commission ? formatCurrency(t.commission, t.currency) : '—'}</td>
                     <td className="px-3 py-2 text-xs text-muted-foreground">{t.distributionClassification || '—'}</td>
                     <td className="px-2 py-2">
                       <div className="flex gap-1">

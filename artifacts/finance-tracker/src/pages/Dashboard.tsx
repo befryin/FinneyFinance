@@ -101,7 +101,7 @@ const [refreshing, setRefreshing] = useState(false);
     const bookVal = (h.bookValue !== null && h.bookValue !== undefined && !isNaN(Number(h.bookValue))) ? Number(h.bookValue) : (shares * avgCost);
     let marketValue = bookVal;
     let dayChange = 0;
-    const dayChangePct = price?.changePercent ?? 0;
+    const dayChangePct = price?.changePct ?? 0;
     
     if (price && sec && acct) {
       let rawMarketValue = shares * price.price;

@@ -1020,8 +1020,16 @@ export default function ImportPage() {
             </div>
             <div className="space-y-2"><Label>Ticker</Label><Input value={resolveData.symbol || ''} onChange={e => setResolveData(d => ({ ...d, symbol: e.target.value.toUpperCase() }))} /></div>
             <div className="space-y-2"><Label>Amount</Label><Input type="number" step="0.01" value={resolveData.amount || 0} onChange={e => setResolveData(d => ({ ...d, amount: parseFloat(e.target.value) || 0 }))} /></div>
+            <div className="space-y-2"><Label>Currency</Label><Input value={resolveData.currency || ''} onChange={e => setResolveData(d => ({ ...d, currency: e.target.value as any }))} /></div>
+            <div className="space-y-2"><Label>Commission</Label><Input type="number" step="0.01" value={resolveData.commission || ''} onChange={e => setResolveData(d => ({ ...d, commission: parseFloat(e.target.value) || undefined }))} /></div>
             <div className="space-y-2"><Label>Shares</Label><Input type="number" step="0.0001" value={resolveData.shares || ''} onChange={e => setResolveData(d => ({ ...d, shares: parseFloat(e.target.value) || undefined }))} /></div>
             <div className="space-y-2"><Label>Price</Label><Input type="number" step="0.01" value={resolveData.price || ''} onChange={e => setResolveData(d => ({ ...d, price: parseFloat(e.target.value) || undefined }))} /></div>
+            {resolveData.type === 'currency_conversion' && (
+              <>
+                <div className="space-y-2"><Label>Target Currency</Label><Input value={resolveData.targetCurrency || ''} onChange={e => setResolveData(d => ({ ...d, targetCurrency: e.target.value as any }))} /></div>
+                <div className="space-y-2"><Label>Target Amount</Label><Input type="number" step="0.01" value={resolveData.targetAmount || ''} onChange={e => setResolveData(d => ({ ...d, targetAmount: parseFloat(e.target.value) || undefined }))} /></div>
+              </>
+            )}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setResolveRowIdx(null)}>Cancel</Button>

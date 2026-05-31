@@ -585,14 +585,15 @@ export default function Transactions() {
                     ) : formatCurrency(t.amount, t.currency as "CAD" | "USD")}</td>
                     <td className="px-3 py-2 text-right text-xs font-mono">{t.commission ? formatCurrency(t.commission, t.currency as "CAD" | "USD") : '—'}</td>
                     <td className="px-3 py-2 text-right text-xs font-mono font-semibold">{t.type === 'currency_conversion' ? '—' : (() => {
-                      const c = t.commission || 0;
-                      let net = t.amount;
+                      const c = Math.abs(t.commission || 0);
+                      const amt = Math.abs(t.amount || 0);
+                      let net = amt;
                       if (['Buy', 'Withdrawal', 'Transfer Out', 'Fee', 'Tax'].includes(t.type)) {
-                        net = t.amount + c;
+                        net = amt + c;
                       } else if (['Sell', 'Dividend', 'Interest', 'Deposit', 'Contribution', 'Transfer In', 'Return of Capital', 'Capital Gain Distribution', 'Cash', 'Stock Lending'].includes(t.type)) {
-                        net = Math.max(0, t.amount - c);
+                        net = Math.max(0, amt - c);
                       }
-                      return formatCurrency(net, t.currency as "CAD" | "USD");
+                      return formatCurrency(net * (t.amount < 0 ? -1 : 1), t.currency as "CAD" | "USD");
                     })()}</td>
                     {isFilteredByAccount && !selectedAccount?.isMultiCurrency && (
                       <td className="px-3 py-2 text-right text-xs font-mono text-muted-foreground">
@@ -795,6 +796,23 @@ export default function Transactions() {
               <Label>Commission (optional)</Label>
               <Input type="number" step="0.01" data-testid="input-tx-commission" value={form.commission ?? ''} onChange={e => setForm(f => ({ ...f, commission: e.target.value ? parseFloat(e.target.value) : undefined }))} />
             </div>
+            {form.type !== 'currency_conversion' && (
+              <div className="space-y-1.5">
+                <Label>Net Amount (Cash Impact)</Label>
+                <Input type="text" disabled value={(() => {
+                  const amt = Math.abs(form.amount || 0);
+                  const c = Math.abs(form.commission || 0);
+                  let net = amt;
+                  const type = form.type || '';
+                  if (['Buy', 'Withdrawal', 'Transfer Out', 'Fee', 'Tax'].includes(type)) {
+                    net = amt + c;
+                  } else if (['Sell', 'Dividend', 'Interest', 'Deposit', 'Contribution', 'Transfer In', 'Return of Capital', 'Capital Gain Distribution', 'Cash', 'Stock Lending'].includes(type)) {
+                    net = Math.max(0, amt - c);
+                  }
+                  return (form.amount || 0) === 0 && (form.commission || 0) === 0 ? '' : formatCurrency(net * ((form.amount || 0) < 0 ? -1 : 1), form.currency as "CAD" | "USD");
+                })()} className="bg-muted text-muted-foreground font-mono" />
+              </div>
+            )}
             {/* Currency selector removed, it is already rendered above */}
             <div className="space-y-1.5">
               <Label>Tax Year (optional)</Label>

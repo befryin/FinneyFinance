@@ -4,6 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { db, type Transaction } from '@/lib/db';
 import { formatCurrency } from '@/lib/csvUtils';
+import { apiFetch } from '@/lib/api';
 import { Plus, Pencil, Trash2, Search, Filter, ArrowUpDown, ChevronDown, ChevronUp , RefreshCw } from "lucide-react";
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -116,7 +117,7 @@ export default function Transactions() {
       
       if (['deposit', 'contribution', 'transfer in', 'dividend', 'interest', 'return of capital', 'capital gain distribution', 'cash'].includes(type)) {
         balances[t.currency] += amt;
-      } else if (['withdrawal', 'transfer out', 'fee', 'tax', 'buy', 'reinvested dividend'].includes(type)) {
+      } else if (['withdrawal', 'transfer out', 'fee', 'tax', 'buy'].includes(type)) {
         balances[t.currency] -= amt;
       } else if (type === 'sell') {
         balances[t.currency] += amt;
@@ -223,10 +224,7 @@ export default function Transactions() {
     }
     const accs = new Set(Array.from(selectedIds).map(id => allTx.find(x => x.id === id)?.accountId).filter(Boolean));
     for (const a of Array.from(accs)) {
-      await fetch(`/api/finance/accounts/${a}/recalculate-holdings`, { 
-        method: 'POST',
-        headers: { 'Authorization': `Bearer ${localStorage.getItem('finney_token')}` }
-      });
+      await apiFetch(`/finance/accounts/${a}/recalculate-holdings`, { method: 'POST' });
     }
     
     await queryClient.invalidateQueries({ queryKey: ['transactions'] });
@@ -265,10 +263,7 @@ export default function Transactions() {
     if (updates.accountId) accs.add(updates.accountId); // recalculate new account too
     
     for (const a of Array.from(accs)) {
-      await fetch(`/api/finance/accounts/${a}/recalculate-holdings`, { 
-        method: 'POST',
-        headers: { 'Authorization': `Bearer ${localStorage.getItem('finney_token')}` }
-      });
+      await apiFetch(`/finance/accounts/${a}/recalculate-holdings`, { method: 'POST' });
     }
 
     await queryClient.invalidateQueries({ queryKey: ['transactions'] });
@@ -357,10 +352,7 @@ export default function Transactions() {
         toast({ title: 'Transaction added' });
       }
       
-      await fetch(`/api/finance/accounts/${form.accountId}/recalculate-holdings`, { 
-        method: 'POST',
-        headers: { 'Authorization': `Bearer ${localStorage.getItem('finney_token')}` }
-      });
+      await apiFetch(`/finance/accounts/${form.accountId}/recalculate-holdings`, { method: 'POST' });
       
       await queryClient.invalidateQueries({ queryKey: ['transactions'] });
       await queryClient.invalidateQueries({ queryKey: ['holdings'] });
@@ -377,10 +369,7 @@ export default function Transactions() {
     const t = allTx.find(x => x.id === id);
     await db.transactions.delete(id);
     if (t?.accountId) {
-      await fetch(`/api/finance/accounts/${t.accountId}/recalculate-holdings`, { 
-        method: 'POST',
-        headers: { 'Authorization': `Bearer ${localStorage.getItem('finney_token')}` }
-      });
+      await apiFetch(`/finance/accounts/${t.accountId}/recalculate-holdings`, { method: 'POST' });
     }
     
     await queryClient.invalidateQueries({ queryKey: ['transactions'] });
@@ -719,7 +708,7 @@ export default function Transactions() {
               </Select>
             </div>
             <div className="space-y-1.5">
-              <Label>{form.type === 'currency_conversion' ? 'Source Currency (Amount Paid)' : 'Currency'}</Label>
+              <Label>{form.type === 'currency_conversion' ? 'Source Currency (From)' : 'Currency'}</Label>
               <Select value={form.currency} onValueChange={v => setForm(f => ({ ...f, currency: v as any }))}>
                 <SelectTrigger data-testid="select-tx-currency"><SelectValue /></SelectTrigger>
                 <SelectContent>
@@ -729,13 +718,13 @@ export default function Transactions() {
               </Select>
             </div>
             <div className="space-y-1.5">
-              <Label>{form.type === 'currency_conversion' ? 'Source Amount' : 'Amount'}</Label>
+              <Label>{form.type === 'currency_conversion' ? 'Source Amount (Amount Deducted)' : 'Amount'}</Label>
               <Input type="number" step="0.01" data-testid="input-tx-amount" value={form.amount} onChange={e => handleAmountChange(e.target.value)} />
             </div>
             {form.type === 'currency_conversion' && (
               <>
                 <div className="space-y-1.5">
-                  <Label>Target Currency (Amount Received)</Label>
+                  <Label>Target Currency (To)</Label>
                   <Select value={form.targetCurrency} onValueChange={v => setForm(f => ({ ...f, targetCurrency: v as any }))}>
                     <SelectTrigger data-testid="select-tx-target-currency"><SelectValue /></SelectTrigger>
                     <SelectContent>
@@ -745,7 +734,7 @@ export default function Transactions() {
                   </Select>
                 </div>
                 <div className="space-y-1.5">
-                  <Label>Target Amount</Label>
+                  <Label>Target Amount (Amount Received)</Label>
                   <Input type="number" step="0.01" data-testid="input-tx-target-amount" value={form.targetAmount || ''} onChange={e => setForm(f => ({ ...f, targetAmount: parseFloat(e.target.value) || 0 }))} />
                 </div>
               </>

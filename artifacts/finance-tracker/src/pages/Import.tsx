@@ -16,13 +16,14 @@ import { useQueryClient } from '@tanstack/react-query';
 import { cn } from '@/lib/utils';
 import { searchSymbols, inferAssetAllocations, type SearchResult } from '@/lib/marketData';
 import { generateId } from '@/lib/utils';
+import { apiFetch } from '@/lib/api';
 
 const TX_TYPES = ['Buy', 'Sell', 'Dividend', 'Interest', 'Contribution', 'Withdrawal', 'Transfer In', 'Transfer Out', 'Distribution', 'Return of Capital', 'Capital Gain Distribution', 'Fee', 'Reinvested Dividend', 'Stock Split', 'Tax'] as const;
 
 const APP_FIELDS = [
   { key: 'date', label: 'Date', required: true },
   { key: 'type', label: 'Transaction Type', required: true },
-  { key: 'amount', label: 'Amount', required: true },
+  { key: 'amount', label: 'Source Amount (Amount Deducted)', required: true },
   { key: 'symbol', label: 'Ticker / Symbol', required: false },
   { key: 'securityName', label: 'Security Name / Desc.', required: false },
   { key: 'shares', label: 'Shares / Units', required: false },
@@ -475,10 +476,7 @@ export default function ImportPage() {
     }
     
       // Recalculate holdings for the account
-    await fetch(`/api/finance/accounts/${selectedAccountId}/recalculate-holdings`, { 
-      method: 'POST',
-      headers: { 'Authorization': `Bearer ${localStorage.getItem('finney_token')}` }
-    });
+    await apiFetch(`/finance/accounts/${selectedAccountId}/recalculate-holdings`, { method: 'POST' });
     
       // Invalidate react query caches so Transactions page updates immediately
       await queryClient.invalidateQueries({ queryKey: ["securities"] });

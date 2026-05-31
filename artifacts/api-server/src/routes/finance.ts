@@ -93,7 +93,6 @@ router.get("/accounts", async (req: AuthRequest, res) => {
         bals[tx.currency] -= amt;
         break;
       case "buy":
-      case "reinvested dividend":
         bals[tx.currency] -= amt; // UI usually sets amount = shares * price + commission
         break;
       case "sell":

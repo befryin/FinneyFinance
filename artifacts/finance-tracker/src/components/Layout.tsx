@@ -2,12 +2,13 @@ import { Link, useLocation } from 'wouter';
 import {
   LayoutDashboard, Briefcase, TrendingUp, List, Upload, Download,
   PieChart, BarChart3, Wallet, Settings, ChevronRight, ChevronLeft, Calculator,
-  Landmark, ReceiptText, Tags
+  Landmark, ReceiptText, Tags, LogOut
 } from 'lucide-react';
 import pkg from '../../package.json';
 import { useState, useEffect } from 'react';
 import { cn } from '@/lib/utils';
 import { APP_NAME } from '@/config';
+import { useAuth } from '@/contexts/AuthContext';
 
 const OVERVIEW_NAV_ITEMS = [
   { path: '/', label: 'Overview', icon: LayoutDashboard },
@@ -43,6 +44,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   const [location] = useLocation();
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
+  const { logout, user } = useAuth();
 
   const toggleSection = (section: string) => {
     setCollapsedSections(prev => ({ ...prev, [section]: !prev[section] }));
@@ -197,8 +199,17 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           </div>
         </nav>
         <div className="px-4 py-4 border-t border-sidebar-border/50 bg-sidebar-accent/10 flex flex-col gap-4">
+          <button 
+            onClick={() => logout()}
+            className={cn("flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all duration-300 text-sidebar-foreground/60 hover:text-rose-500 hover:bg-rose-500/10", isSidebarCollapsed && "justify-center")}
+            title="Log Out"
+          >
+            <LogOut className="h-4 w-4 shrink-0" />
+            {!isSidebarCollapsed && <span>Log Out</span>}
+          </button>
           {!isSidebarCollapsed && (
-            <div className="flex justify-center px-2">
+            <div className="flex flex-col items-center justify-center px-2 gap-1">
+              <span className="text-sidebar-foreground/60 text-xs font-medium">{user?.username}</span>
               <span className="text-sidebar-foreground/40 text-[10px] font-mono">v{pkg.version}</span>
             </div>
           )}

@@ -225,7 +225,7 @@ router.delete("/:table", async (req, res) => {
   try {
     const table = getTable(req.params.table);
     // Rough check: if they try to clear the table, require admin unless they filter by accountId
-    if (req.user?.role !== 'admin' && !req.query.accountId && !req.query.portfolioId) return res.status(403).json({ error: "Forbidden" });
+    if (req.user?.role !== 'admin' && !req.query.accountId && !req.query.portfolioId && !req.query.accountId_in && !req.query.portfolioId_in) return res.status(403).json({ error: "Forbidden" });
     
     // Check access if accountId is passed
     if (req.query.accountId) {
@@ -234,6 +234,20 @@ router.delete("/:table", async (req, res) => {
     // Check access if portfolioId is passed
     if (req.query.portfolioId) {
         if (!(await checkEditAccess(req, table, { portfolioId: req.query.portfolioId }))) return res.status(403).json({ error: "Forbidden" });
+    }
+    // Check access if accountId_in is passed
+    if (req.query.accountId_in) {
+        const accountIds = (req.query.accountId_in as string).split(',');
+        for (const accountId of accountIds) {
+            if (!(await checkEditAccess(req, table, { accountId }))) return res.status(403).json({ error: "Forbidden" });
+        }
+    }
+    // Check access if portfolioId_in is passed
+    if (req.query.portfolioId_in) {
+        const portfolioIds = (req.query.portfolioId_in as string).split(',');
+        for (const portfolioId of portfolioIds) {
+            if (!(await checkEditAccess(req, table, { portfolioId }))) return res.status(403).json({ error: "Forbidden" });
+        }
     }
 
     const filters: any[] = [];

@@ -36,7 +36,7 @@ export interface Transaction {
   accountId: string;
   securityId?: string; // null for cash transactions
   date: string; // ISO date
-  type: 'Buy' | 'Sell' | 'Dividend' | 'Interest' | 'Contribution' | 'Withdrawal' | 'Transfer In' | 'Transfer Out' | 'Distribution' | 'Return of Capital' | 'Capital Gain Distribution' | 'Fee' | 'Reinvested Dividend' | 'Stock Split' | 'currency_conversion';
+  type: 'Buy' | 'Sell' | 'Dividend' | 'Interest' | 'Contribution' | 'Withdrawal' | 'Transfer In' | 'Transfer Out' | 'Distribution' | 'Return of Capital' | 'Capital Gain Distribution' | 'Fee' | 'Reinvested Dividend' | 'Stock Split' | 'currency_conversion' | 'Cash' | 'Stock Lending';
   shares?: number;
   price?: number; // per share
   pricePerShare?: number;

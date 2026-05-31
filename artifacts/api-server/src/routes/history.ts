@@ -16,7 +16,7 @@ async function fetchStartPrice(symbol: string, period: string): Promise<number |
   try {
     const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=1d&range=${period}`;
     const r = await fetch(url, {
-      headers: { "user-agent": "Mozilla/5.0 (compatible; FolioBot/1.0)" },
+      headers: { "user-agent": "Mozilla/5.0 (compatible; FinneyBot/1.0)" },
     });
     if (!r.ok) return null;
     const j = (await r.json()) as ChartResp;

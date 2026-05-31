@@ -68,6 +68,7 @@ export const transactions = sqliteTable("transactions", {
   securityId: text("security_id"),
   shares: real("shares"),
   pricePerShare: real("price_per_share"),
+  commission: real("commission"),
   exchangeRate: real("exchange_rate").default(1.0),
   categoryId: text("category_id"),
   description: text("description"),

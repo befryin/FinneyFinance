@@ -25,7 +25,7 @@ async function fetchYahoo(symbols: string[], baseUrl: string) {
       const finalUrl = baseUrl.includes('query2.finance.yahoo.com/v8/finance') ? 
         `${baseUrl.replace('/chart/', '/chart')}/${encodeURIComponent(symbol)}?interval=1d&range=1d` : url;
       
-      const r = await fetch(finalUrl, { headers: { "user-agent": "Mozilla/5.0 (compatible; FolioBot/1.0)" } });
+      const r = await fetch(finalUrl, { headers: { "user-agent": "Mozilla/5.0 (compatible; FinneyBot/1.0)" } });
       if (!r.ok) return;
       const data = await r.json();
       const meta = data?.chart?.result?.[0]?.meta;
@@ -168,7 +168,7 @@ router.get("/search", async (req, res) => {
     const url = `${searchUrlBase}?q=${encodeURIComponent(q.trim())}`;
     
     const r = await fetch(url, {
-      headers: { "user-agent": "Mozilla/5.0 (compatible; FolioBot/1.0)" },
+      headers: { "user-agent": "Mozilla/5.0 (compatible; FinneyBot/1.0)" },
     });
     if (!r.ok) throw new Error(`Yahoo ${r.status}`);
     const data = await r.json();

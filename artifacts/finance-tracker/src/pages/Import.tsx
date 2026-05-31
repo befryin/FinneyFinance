@@ -18,7 +18,7 @@ import { searchSymbols, inferAssetAllocations, type SearchResult } from '@/lib/m
 import { generateId } from '@/lib/utils';
 import { apiFetch } from '@/lib/api';
 
-const TX_TYPES = ['Buy', 'Sell', 'Dividend', 'Interest', 'Contribution', 'Withdrawal', 'Transfer In', 'Transfer Out', 'Distribution', 'Return of Capital', 'Capital Gain Distribution', 'Fee', 'Reinvested Dividend', 'Stock Split', 'Tax'] as const;
+const TX_TYPES = ['Buy', 'Sell', 'Dividend', 'Interest', 'Contribution', 'Withdrawal', 'Transfer In', 'Transfer Out', 'Distribution', 'Return of Capital', 'Capital Gain Distribution', 'Fee', 'Reinvested Dividend', 'Stock Split', 'Tax', 'Cash', 'Stock Lending'] as const;
 
 const APP_FIELDS = [
   { key: 'date', label: 'Date', required: true },
@@ -247,7 +247,7 @@ export default function ImportPage() {
     rawRows.forEach(r => {
       const typeRaw = (mapping.type ? r[mapping.type] : '').trim();
       const typeStr = actionMapping[typeRaw] || typeRaw || 'Buy';
-      const isSecurityTx = ['Buy', 'Sell', 'Dividend', 'Reinvested Dividend', 'Return of Capital', 'Capital Gain Distribution'].includes(typeStr);
+      const isSecurityTx = ['Buy', 'Sell', 'Dividend', 'Reinvested Dividend', 'Return of Capital', 'Capital Gain Distribution', 'Stock Lending'].includes(typeStr);
       
       const symbol = mapping.symbol ? r[mapping.symbol]?.trim() : '';
       const secName = r[mapping.securityName]?.trim();
@@ -353,7 +353,7 @@ export default function ImportPage() {
       const priceStr = mapping.price ? r[mapping.price]?.toString().replace(/[$,\s]/g, '') : '';
       const price = priceStr ? parseFloat(priceStr) : undefined;
       const commission = mapping.commission ? parseFloat(r[mapping.commission]?.replace(/[$,]/g, '')) || undefined : undefined;
-      const currency = (mapping.currency ? r[mapping.currency] : 'CAD') as 'CAD' | 'USD';
+      const currency = mapping.currency ? r[mapping.currency] : undefined;
       const targetCurrency = mapping.targetCurrency ? r[mapping.targetCurrency] : undefined;
       const targetAmountStr = mapping.targetAmount ? r[mapping.targetAmount]?.replace(/[$,]/g, '') : undefined;
       const targetAmount = targetAmountStr ? parseFloat(targetAmountStr) : undefined;
@@ -430,11 +430,11 @@ export default function ImportPage() {
         id: generateId(),
         symbol,
         name: finalName,
-        currency: 'CAD' as const,
+        currency: (secData.exchange && ['NYQ', 'NMS', 'NASDAQ', 'NYSE', 'PCX'].includes(secData.exchange.toUpperCase())) ? 'USD' : 'CAD',
         type: secType,
         assetClass: 'Equity' as const,
         assetAllocations: inferAssetAllocations(symbol, secType, assetCategories),
-        exchange: isSynthetic ? 'None' : 'Unknown',
+        exchange: isSynthetic ? 'None' : secData.exchange || 'Unknown',
         createdAt: new Date().toISOString(),
       };
       await db.securities.add(newSec);
@@ -459,7 +459,7 @@ export default function ImportPage() {
         id: generateId(), accountId: selectedAccountId,
         securityId: sec?.id || null, date: r.date!, type,
         shares: r.shares ?? null, pricePerShare: r.price ?? null, amount: r.amount!,
-        commission: r.commission ?? null, currency: r.currency || 'CAD',
+        commission: r.commission ?? null, currency: r.currency || sec?.currency || 'CAD',
         description: r.notes || null,
         distributionClassification: (r.classification as Transaction['distributionClassification']) || null,
         splitRatio: r.splitRatio ?? null,

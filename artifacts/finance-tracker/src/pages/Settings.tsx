@@ -90,7 +90,7 @@ export default function SettingsPage() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `folio-backup-${new Date().toISOString().split('T')[0]}.json`;
+    a.download = `finney-backup-${new Date().toISOString().split('T')[0]}.json`;
     a.click();
     URL.revokeObjectURL(url);
     toast({ title: 'Backup exported' });
@@ -279,7 +279,7 @@ export default function SettingsPage() {
 
       <Card>
         <CardHeader className="pb-2">
-          <CardTitle className="text-base">About Folio</CardTitle>
+          <CardTitle className="text-base">About Finney</CardTitle>
         </CardHeader>
         <CardContent className="space-y-3 text-sm">
           <div className="flex items-center justify-between py-1">

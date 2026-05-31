@@ -83,6 +83,7 @@ router.get("/accounts", async (req: AuthRequest, res) => {
       case "interest":
       case "capital gain distribution":
       case "cash":
+      case "stock lending":
         bals[tx.currency] += amt;
         break;
       case "withdrawal":
@@ -105,6 +106,7 @@ router.get("/accounts", async (req: AuthRequest, res) => {
         }
         break;
     }
+    
   }
 
   const enriched = filtered.map(a => ({

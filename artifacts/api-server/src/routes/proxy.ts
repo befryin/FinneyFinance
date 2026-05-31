@@ -10,7 +10,7 @@ router.get("/proxy-file", async (req, res) => {
   }
   try {
     const r = await fetch(target, {
-      headers: { "user-agent": "Mozilla/5.0 (compatible; FolioBot/1.0)" },
+      headers: { "user-agent": "Mozilla/5.0 (compatible; FinneyBot/1.0)" },
     });
     if (!r.ok) {
       res.status(502).json({ error: `Upstream ${r.status}` });

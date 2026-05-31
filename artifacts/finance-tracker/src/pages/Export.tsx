@@ -131,6 +131,7 @@ export default function ExportPage() {
           }
         }
 
+
         if (startDate && t.date < startDate) continue;
         if (endDate && t.date > endDate) continue;
 
@@ -167,7 +168,7 @@ export default function ExportPage() {
     try {
       const rows = await getProcessedRows();
       const cols = columns.filter(c => c.selected).map(c => c.key);
-      exportToCSV(rows, cols, `folio-transactions-${new Date().toISOString().split('T')[0]}.csv`);
+      exportToCSV(rows, cols, `finney-transactions-${new Date().toISOString().split('T')[0]}.csv`);
       toast({ title: `Exported ${rows.length} transactions` });
     } finally {
       setExporting(false);

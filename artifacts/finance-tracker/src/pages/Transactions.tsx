@@ -17,7 +17,7 @@ import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 
-const TX_TYPES = ['Buy', 'Sell', 'Dividend', 'Interest', 'Contribution', 'Withdrawal', 'Transfer In', 'Transfer Out', 'Distribution', 'Return of Capital', 'Capital Gain Distribution', 'Fee', 'Reinvested Dividend', 'currency_conversion'] as const;
+const TX_TYPES = ['Buy', 'Sell', 'Dividend', 'Interest', 'Contribution', 'Withdrawal', 'Transfer In', 'Transfer Out', 'Distribution', 'Return of Capital', 'Capital Gain Distribution', 'Fee', 'Reinvested Dividend', 'currency_conversion', 'Cash', 'Stock Lending'] as const;
 const TYPE_COLORS: Record<string, string> = {
   Buy: 'bg-blue-100 text-blue-700', Sell: 'bg-rose-100 text-rose-700',
   Dividend: 'bg-emerald-100 text-emerald-700', Interest: 'bg-emerald-100 text-emerald-700',
@@ -27,6 +27,8 @@ const TYPE_COLORS: Record<string, string> = {
   'Capital Gain Distribution': 'bg-yellow-100 text-yellow-700', Fee: 'bg-red-100 text-red-700',
   'Reinvested Dividend': 'bg-teal-100 text-teal-700',
   'Transfer In': 'bg-cyan-100 text-cyan-700', 'Transfer Out': 'bg-pink-100 text-pink-700',
+  Cash: 'bg-green-100 text-green-700',
+  'Stock Lending': 'bg-amber-100 text-amber-700',
 };
 
 const PAGE_SIZE = 50;
@@ -98,7 +100,7 @@ export default function Transactions() {
       
       const order = (t: Transaction) => {
         const type = t.type.toLowerCase();
-        if (['deposit', 'contribution', 'transfer in', 'dividend', 'interest', 'return of capital', 'capital gain distribution', 'cash'].includes(type)) return 0;
+        if (['deposit', 'contribution', 'transfer in', 'dividend', 'interest', 'return of capital', 'capital gain distribution', 'cash', 'stock lending'].includes(type)) return 0;
         if (type === 'sell') return 1;
         if (type === 'currency_conversion') return 2;
         if (['buy', 'reinvested dividend'].includes(type)) return 3;
@@ -115,7 +117,7 @@ export default function Transactions() {
       
       if (balances[t.currency] === undefined) balances[t.currency] = 0;
       
-      if (['deposit', 'contribution', 'transfer in', 'dividend', 'interest', 'capital gain distribution', 'cash'].includes(type)) {
+      if (['deposit', 'contribution', 'transfer in', 'dividend', 'interest', 'capital gain distribution', 'cash', 'stock lending'].includes(type)) {
         balances[t.currency] += amt;
       } else if (['withdrawal', 'transfer out', 'fee', 'tax', 'buy'].includes(type)) {
         balances[t.currency] -= amt;
@@ -128,6 +130,7 @@ export default function Transactions() {
           balances[t.targetCurrency] += (t.targetAmount || 0);
         }
       }
+      
       
       txBalances.set(t.id, { ...balances });
     }
@@ -750,7 +753,11 @@ export default function Transactions() {
             </div>
             <div className="space-y-1.5">
               <Label>Security (optional)</Label>
-              <Select value={form.securityId || 'none'} onValueChange={v => setForm(f => ({ ...f, securityId: v === 'none' ? undefined : v }))}>
+              <Select value={form.securityId || 'none'} onValueChange={v => {
+                const secId = v === 'none' ? undefined : v;
+                const sec = securities?.find(s => s.id === secId);
+                setForm(f => ({ ...f, securityId: secId, currency: sec && sec.currency ? (sec.currency as 'CAD'|'USD') : f.currency }));
+              }}>
                 <SelectTrigger data-testid="select-tx-security"><SelectValue placeholder="None" /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="none">None (cash)</SelectItem>

@@ -27,7 +27,7 @@ async function fetchYahoo(symbols: string[], baseUrl: string) {
       
       const r = await fetch(finalUrl, { headers: { "user-agent": "Mozilla/5.0 (compatible; FinneyBot/1.0)" } });
       if (!r.ok) return;
-      const data = await r.json();
+      const data: any = await r.json();
       const meta = data?.chart?.result?.[0]?.meta;
       if (!meta) return;
       const price = meta.regularMarketPrice ?? 0;
@@ -92,9 +92,9 @@ router.get("/quotes", async (req, res) => {
     const cacheValidTime = new Date(now.getTime() - 60 * 60 * 1000).toISOString(); // 1 hour
 
     // 1. Check cache
-    const cachedPrices = await db.select().from(priceCache).where(inArray(priceCache.ticker, symbols));
+    const cachedPrices = await db.select().from(priceCache).where(inArray(priceCache.symbol, symbols));
     const freshCache = cachedPrices.filter(c => c.fetchedAt >= cacheValidTime);
-    const freshSymbols = freshCache.map(c => c.ticker);
+    const freshSymbols = freshCache.map(c => c.symbol);
 
     const symbolsToFetch = symbols.filter(s => !freshSymbols.includes(s));
     let newQuotes: any[] = [];
@@ -109,7 +109,7 @@ router.get("/quotes", async (req, res) => {
         const todayStr = now.toISOString().split("T")[0];
         const cacheEntries = newQuotes.map(q => ({
           id: `${q.symbol}_${todayStr}`,
-          ticker: q.symbol,
+          symbol: q.symbol,
           date: todayStr,
           price: q.price,
           change: q.change,
@@ -130,7 +130,7 @@ router.get("/quotes", async (req, res) => {
     // 3. Combine and return
     const allQuotes = [
       ...freshCache.map(c => ({
-        symbol: c.ticker,
+        symbol: c.symbol,
         price: c.price,
         change: c.change,
         changePct: c.changePct,
@@ -171,7 +171,7 @@ router.get("/search", async (req, res) => {
       headers: { "user-agent": "Mozilla/5.0 (compatible; FinneyBot/1.0)" },
     });
     if (!r.ok) throw new Error(`Yahoo ${r.status}`);
-    const data = await r.json();
+    const data: any = await r.json();
     const results = (data.quotes || [])
       .slice(0, 7)
       .map((q: any) => ({

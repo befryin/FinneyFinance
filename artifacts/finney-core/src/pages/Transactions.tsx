@@ -533,10 +533,10 @@ export default function Transactions() {
 
       {/* Table */}
       <div className="rounded-lg border border-border overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="bg-muted/50 border-b border-border group">
+        <div className="max-h-[calc(100vh-250px)] overflow-auto">
+          <table className="w-full text-sm relative">
+            <thead className="sticky top-0 z-20 shadow-sm bg-muted/95 backdrop-blur supports-[backdrop-filter]:bg-muted/50">
+              <tr className="border-b border-border group">
                 <th className="px-3 py-2.5 w-10">
                   <Checkbox checked={selectedIds.size === paged.length && paged.length > 0} onCheckedChange={toggleSelectAll} />
                 </th>

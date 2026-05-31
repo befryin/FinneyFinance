@@ -157,18 +157,18 @@ router.get("/accounts/:accountId/transactions", async (req: AuthRequest, res) =>
     }
   }
 
-  const canView = await checkAccountAccess(req, accountId, "view");
+  const canView = await checkAccountAccess(req, accountId as string, "view");
   if (!canView) {
     res.status(403).json({ error: "Forbidden" });
     return;
   }
-  const txs = await db.select().from(transactions).where(eq(transactions.accountId, accountId));
+  const txs = await db.select().from(transactions).where(eq(transactions.accountId, accountId as string));
   res.json(txs);
 });
 
 router.post("/accounts/:accountId/transactions", async (req: AuthRequest, res) => {
   const { accountId } = req.params;
-  const canEdit = await checkAccountAccess(req, accountId, "edit");
+  const canEdit = await checkAccountAccess(req, accountId as string, "edit");
   if (!canEdit) {
     res.status(403).json({ error: "Forbidden" });
     return;
@@ -176,19 +176,13 @@ router.post("/accounts/:accountId/transactions", async (req: AuthRequest, res) =
   const tx = req.body;
   await db.insert(transactions).values({
     id: tx.id || crypto.randomUUID(),
-    accountId,
+    accountId: accountId as string,
     ...tx
   });
   res.json({ success: true });
 });
-router.post("/accounts/:accountId/recalculate-holdings", async (req: AuthRequest, res) => {
-  const { accountId } = req.params;
-  const canEdit = await checkAccountAccess(req, accountId, "edit");
-  if (!canEdit) {
-    res.status(403).json({ error: "Forbidden" });
-    return;
-  }
 
+export async function recalculateAccountHoldings(accountId: string) {
   const txs = await db.select().from(transactions).where(eq(transactions.accountId, accountId));
   const allTxTypes = await db.select().from(transactionTypes);
   const txTypeMap = new Map<string, typeof allTxTypes[0]>();
@@ -255,7 +249,17 @@ router.post("/accounts/:accountId/recalculate-holdings", async (req: AuthRequest
   if (newHoldings.length > 0) {
     await db.insert(holdings).values(newHoldings);
   }
+}
 
+router.post("/accounts/:accountId/recalculate-holdings", async (req: AuthRequest, res) => {
+  const { accountId } = req.params;
+  const canEdit = await checkAccountAccess(req, accountId as string, "edit");
+  if (!canEdit) {
+    res.status(403).json({ error: "Forbidden" });
+    return;
+  }
+
+  await recalculateAccountHoldings(accountId as string);
   res.json({ success: true });
 });
 
@@ -268,7 +272,8 @@ router.post("/transaction-types/:id/reassign-and-delete", async (req: AuthReques
   const { replacementTypeName } = req.body;
 
   try {
-    const typeToDelete = await db.select().from(schema.transactionTypes).where(eq(schema.transactionTypes.id, id)).get();
+    const typeId = id as string;
+    const typeToDelete = await db.select().from(transactionTypes).where(eq(transactionTypes.id, typeId)).get();
     if (!typeToDelete) {
       res.status(404).json({ error: "Transaction type not found" });
       return;
@@ -279,10 +284,19 @@ router.post("/transaction-types/:id/reassign-and-delete", async (req: AuthReques
     }
 
     if (replacementTypeName) {
+      // Find affected accounts before reassigning
+      const affectedTxs = await db.select({ accountId: transactions.accountId }).from(transactions).where(eq(transactions.type, typeToDelete.name));
+      const affectedAccountIds = [...new Set(affectedTxs.map(t => t.accountId))];
+
       // Reassign transactions
       await db.update(transactions)
         .set({ type: replacementTypeName })
         .where(eq(transactions.type, typeToDelete.name));
+        
+      // Recalculate holdings for affected accounts
+      for (const accId of affectedAccountIds) {
+        await recalculateAccountHoldings(accId);
+      }
     } else {
       // Check if there are any transactions using this type
       const existingTxs = await db.select().from(transactions).where(eq(transactions.type, typeToDelete.name)).limit(1);
@@ -293,7 +307,7 @@ router.post("/transaction-types/:id/reassign-and-delete", async (req: AuthReques
     }
 
     // Now delete the type
-    await db.delete(schema.transactionTypes).where(eq(schema.transactionTypes.id, id));
+    await db.delete(transactionTypes).where(eq(transactionTypes.id, typeId));
     res.json({ success: true });
   } catch (err: any) {
     res.status(500).json({ error: err.message });

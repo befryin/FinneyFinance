@@ -2,7 +2,7 @@ import { Router } from "express";
 import * as schema from "@workspace/db";
 import { db } from "@workspace/db";
 import { eq, inArray, and } from "drizzle-orm";
-import { requireAuth } from "../middlewares/auth";
+import { requireAuth, AuthRequest } from "../middlewares/auth";
 
 const router = Router();
 router.use(requireAuth);
@@ -26,9 +26,10 @@ async function getAllowedPortfolioIds(userId: string): Promise<string[]> {
 }
 
 // GET /api/db/:table
-router.get("/:table", async (req, res) => {
+router.get("/:table", async (req: AuthRequest, res) => {
   try {
-    const table = getTable(req.params.table);
+    const tableParam = req.params.table as string;
+    const table = getTable(tableParam);
     let query = db.select().from(table);
     
     const filters: any[] = [];
@@ -37,7 +38,8 @@ router.get("/:table", async (req, res) => {
     if (req.user?.role !== 'admin' && table.accountId) {
       const allowedIds = await getAllowedAccountIds(req.user!.id);
       if (allowedIds.length === 0) {
-        return res.json([]); // No access
+        res.json([]); // No access
+        return;
       }
       filters.push(inArray(table.accountId, allowedIds));
     }
@@ -46,13 +48,15 @@ router.get("/:table", async (req, res) => {
     if (req.user?.role !== 'admin' && table.portfolioId) {
       const allowedIds = await getAllowedPortfolioIds(req.user!.id);
       if (allowedIds.length === 0) {
-        return res.json([]);
+        res.json([]);
+        return;
       }
       filters.push(inArray(table.portfolioId, allowedIds));
     } else if (req.user?.role !== 'admin' && req.params.table === 'portfolios') {
       const allowedIds = await getAllowedPortfolioIds(req.user!.id);
       if (allowedIds.length === 0) {
-        return res.json([]);
+        res.json([]);
+        return;
       }
       filters.push(inArray(table.id, allowedIds));
     }
@@ -101,8 +105,10 @@ router.get("/:table", async (req, res) => {
     }
 
     res.json(results);
+    return;
   } catch (err: any) {
     res.status(500).json({ error: err.message });
+    return;
   }
 });
 
@@ -152,38 +158,54 @@ async function checkEditAccess(req: any, table: any, bodyOrId: any) {
 }
 
 // POST /api/db/:table (Single Add)
-router.post("/:table", async (req, res) => {
+router.post("/:table", async (req: AuthRequest, res) => {
   try {
-    const table = getTable(req.params.table);
-    if (!(await checkEditAccess(req, table, req.body))) return res.status(403).json({ error: "Forbidden" });
+    const tableParam = req.params.table as string;
+    const table = getTable(tableParam);
+    if (!(await checkEditAccess(req, table, req.body))) {
+      res.status(403).json({ error: "Forbidden" });
+      return;
+    }
     await db.insert(table).values(req.body);
     res.json({ success: true });
+    return;
   } catch (err: any) {
     res.status(500).json({ error: err.message });
+    return;
   }
 });
 
 // POST /api/db/:table/bulk (Bulk Add)
-router.post("/:table/bulk", async (req, res) => {
+router.post("/:table/bulk", async (req: AuthRequest, res) => {
   try {
-    const table = getTable(req.params.table);
+    const tableParam = req.params.table as string;
+    const table = getTable(tableParam);
     if (Array.isArray(req.body) && req.body.length > 0) {
       // Just check the first item for now to save performance, assuming homogeneous payload
-      if (!(await checkEditAccess(req, table, req.body[0]))) return res.status(403).json({ error: "Forbidden" });
+      if (!(await checkEditAccess(req, table, req.body[0]))) {
+        res.status(403).json({ error: "Forbidden" });
+        return;
+      }
       await db.insert(table).values(req.body);
     }
     res.json({ success: true });
+    return;
   } catch (err: any) {
     res.status(500).json({ error: err.message });
+    return;
   }
 });
 
 // PUT /api/db/:table/bulk (Bulk Put / Upsert)
-router.put("/:table/bulk", async (req, res) => {
+router.put("/:table/bulk", async (req: AuthRequest, res) => {
   try {
-    const table = getTable(req.params.table);
+    const tableParam = req.params.table as string;
+    const table = getTable(tableParam);
     if (Array.isArray(req.body) && req.body.length > 0) {
-      if (!(await checkEditAccess(req, table, req.body[0]))) return res.status(403).json({ error: "Forbidden" });
+      if (!(await checkEditAccess(req, table, req.body[0]))) {
+        res.status(403).json({ error: "Forbidden" });
+        return;
+      }
       const ids = req.body.map(item => item.id).filter(Boolean);
       if (ids.length > 0 && table.id) {
         await db.delete(table).where(inArray(table.id, ids));
@@ -191,62 +213,92 @@ router.put("/:table/bulk", async (req, res) => {
       await db.insert(table).values(req.body);
     }
     res.json({ success: true });
+    return;
   } catch (err: any) {
     res.status(500).json({ error: err.message });
+    return;
   }
 });
 
 // PATCH /api/db/:table/:id
-router.patch("/:table/:id", async (req, res) => {
+router.patch("/:table/:id", async (req: AuthRequest, res) => {
   try {
-    const table = getTable(req.params.table);
-    if (!(await checkEditAccess(req, table, { id: req.params.id }))) return res.status(403).json({ error: "Forbidden" });
+    const tableParam = req.params.table as string;
+    const table = getTable(tableParam);
+    if (!(await checkEditAccess(req, table, { id: req.params.id }))) {
+      res.status(403).json({ error: "Forbidden" });
+      return;
+    }
     await db.update(table).set(req.body).where(eq(table.id, req.params.id));
     res.json({ success: true });
+    return;
   } catch (err: any) {
     res.status(500).json({ error: err.message });
+    return;
   }
 });
 
 // DELETE /api/db/:table/:id
-router.delete("/:table/:id", async (req, res) => {
+router.delete("/:table/:id", async (req: AuthRequest, res) => {
   try {
-    const table = getTable(req.params.table);
-    if (!(await checkEditAccess(req, table, { id: req.params.id }))) return res.status(403).json({ error: "Forbidden" });
+    const tableParam = req.params.table as string;
+    const table = getTable(tableParam);
+    if (!(await checkEditAccess(req, table, { id: req.params.id }))) {
+      res.status(403).json({ error: "Forbidden" });
+      return;
+    }
     await db.delete(table).where(eq(table.id, req.params.id));
     res.json({ success: true });
+    return;
   } catch (err: any) {
     res.status(500).json({ error: err.message });
+    return;
   }
 });
 
 // DELETE /api/db/:table (Delete with filters or clear all)
-router.delete("/:table", async (req, res) => {
+router.delete("/:table", async (req: AuthRequest, res) => {
   try {
-    const table = getTable(req.params.table);
+    const tableParam = req.params.table as string;
+    const table = getTable(tableParam);
     // Rough check: if they try to clear the table, require admin unless they filter by accountId
-    if (req.user?.role !== 'admin' && !req.query.accountId && !req.query.portfolioId && !req.query.accountId_in && !req.query.portfolioId_in) return res.status(403).json({ error: "Forbidden" });
+    if (req.user?.role !== 'admin' && !req.query.accountId && !req.query.portfolioId && !req.query.accountId_in && !req.query.portfolioId_in) {
+      res.status(403).json({ error: "Forbidden" });
+      return;
+    }
     
     // Check access if accountId is passed
     if (req.query.accountId) {
-        if (!(await checkEditAccess(req, table, { accountId: req.query.accountId }))) return res.status(403).json({ error: "Forbidden" });
+        if (!(await checkEditAccess(req, table, { accountId: req.query.accountId }))) {
+          res.status(403).json({ error: "Forbidden" });
+          return;
+        }
     }
     // Check access if portfolioId is passed
     if (req.query.portfolioId) {
-        if (!(await checkEditAccess(req, table, { portfolioId: req.query.portfolioId }))) return res.status(403).json({ error: "Forbidden" });
+        if (!(await checkEditAccess(req, table, { portfolioId: req.query.portfolioId }))) {
+          res.status(403).json({ error: "Forbidden" });
+          return;
+        }
     }
     // Check access if accountId_in is passed
     if (req.query.accountId_in) {
         const accountIds = (req.query.accountId_in as string).split(',');
         for (const accountId of accountIds) {
-            if (!(await checkEditAccess(req, table, { accountId }))) return res.status(403).json({ error: "Forbidden" });
+            if (!(await checkEditAccess(req, table, { accountId }))) {
+              res.status(403).json({ error: "Forbidden" });
+              return;
+            }
         }
     }
     // Check access if portfolioId_in is passed
     if (req.query.portfolioId_in) {
         const portfolioIds = (req.query.portfolioId_in as string).split(',');
         for (const portfolioId of portfolioIds) {
-            if (!(await checkEditAccess(req, table, { portfolioId }))) return res.status(403).json({ error: "Forbidden" });
+            if (!(await checkEditAccess(req, table, { portfolioId }))) {
+              res.status(403).json({ error: "Forbidden" });
+              return;
+            }
         }
     }
 
@@ -275,8 +327,10 @@ router.delete("/:table", async (req, res) => {
     }
     
     res.json({ success: true });
+    return;
   } catch (err: any) {
     res.status(500).json({ error: err.message });
+    return;
   }
 });
 

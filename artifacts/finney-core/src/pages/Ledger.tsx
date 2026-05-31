@@ -136,9 +136,9 @@ export default function Ledger() {
         </div>
       )}
 
-      <div className="flex-1 overflow-auto border rounded-lg bg-card">
-        <table className="w-full text-sm text-left">
-          <thead className="bg-muted/50 sticky top-0 z-10 shadow-sm text-muted-foreground font-medium">
+      <div className="flex-1 max-h-[calc(100vh-250px)] overflow-auto border rounded-lg bg-card relative">
+        <table className="w-full text-sm text-left relative">
+          <thead className="bg-muted/95 backdrop-blur supports-[backdrop-filter]:bg-muted/50 sticky top-0 z-20 shadow-sm text-muted-foreground font-medium">
             <tr>
               <th className="px-4 py-3">Date</th>
               <th className="px-4 py-3">Account</th>

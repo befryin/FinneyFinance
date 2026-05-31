@@ -24,7 +24,7 @@ async function fetchOverviewData(): Promise<any[]> {
       const url = `https://query2.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=1d&range=1d`;
       const r = await fetch(url);
       if (!r.ok) return null;
-      const j = await r.json();
+      const j = await r.json() as any;
       return j.chart?.result?.[0] || null;
     } catch {
       return null;
@@ -59,7 +59,8 @@ router.get("/overview", async (req, res) => {
     const forceRefresh = req.query.refresh === 'true';
 
     if (!forceRefresh && overviewCache && (now - overviewCache.fetchedAt) < OVERVIEW_TTL_MS) {
-      return res.json({ markets: overviewCache.data, cached: true });
+      res.json({ markets: overviewCache.data, cached: true });
+      return;
     }
 
     const markets = await fetchOverviewData();
@@ -68,7 +69,8 @@ router.get("/overview", async (req, res) => {
   } catch (error) {
     // Return stale cache on error rather than failing
     if (overviewCache) {
-      return res.json({ markets: overviewCache.data, cached: true, stale: true });
+      res.json({ markets: overviewCache.data, cached: true, stale: true });
+      return;
     }
     res.status(502).json({ error: (error as Error).message, markets: [] });
   }
@@ -130,7 +132,7 @@ async function fetchNewsData(customFeeds?: { url: string, publisher: string }[])
     const url = `https://query2.finance.yahoo.com/v1/finance/search?q=markets&newsCount=15`;
     const r = await fetch(url);
     if (r.ok) {
-      const j = await r.json();
+      const j = await r.json() as any;
       const yNews = (j.news || []).map((n: any) => ({
         uuid: n.uuid,
         title: n.title,
@@ -197,7 +199,8 @@ router.get("/news", async (req, res) => {
     const cacheKeyString = customFeeds ? JSON.stringify(customFeeds) : 'default';
 
     if (!forceRefresh && newsCache && (now - newsCache.fetchedAt) < NEWS_TTL_MS && (newsCache as any).feedHash === cacheKeyString) {
-      return res.json({ news: newsCache.data, cached: true });
+      res.json({ news: newsCache.data, cached: true });
+      return;
     }
 
     const news = await fetchNewsData(customFeeds);
@@ -205,7 +208,8 @@ router.get("/news", async (req, res) => {
     res.json({ news, cached: false });
   } catch (error) {
     if (newsCache) {
-      return res.json({ news: newsCache.data, cached: true, stale: true });
+      res.json({ news: newsCache.data, cached: true, stale: true });
+      return;
     }
     res.status(502).json({ error: (error as Error).message, news: [] });
   }
@@ -223,7 +227,8 @@ router.get("/news/:symbol", async (req, res) => {
     const cached = symbolNewsCache.get(symbol);
 
     if (cached && (now - cached.fetchedAt) < SYMBOL_NEWS_TTL_MS) {
-      return res.json({ news: cached.data, cached: true });
+      res.json({ news: cached.data, cached: true });
+      return;
     }
 
     const rssParser = new Parser({ timeout: 5000 });
@@ -245,7 +250,10 @@ router.get("/news/:symbol", async (req, res) => {
     res.json({ news: items, cached: false });
   } catch (error) {
     const cached = symbolNewsCache.get(req.params.symbol);
-    if (cached) return res.json({ news: cached.data, cached: true, stale: true });
+    if (cached) {
+      res.json({ news: cached.data, cached: true, stale: true });
+      return;
+    }
     res.status(502).json({ error: (error as Error).message, news: [] });
   }
 });

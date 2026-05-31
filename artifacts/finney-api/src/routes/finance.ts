@@ -2,6 +2,7 @@ import { Router } from "express";
 import { db, portfolios, accounts, transactions, holdings, accountPermissions, transactionTypes } from "@workspace/db";
 import { eq, inArray, and } from "drizzle-orm";
 import { requireAuth, AuthRequest } from "../middlewares/auth";
+import { calculateHoldings } from "@workspace/finance-logic";
 
 const router = Router();
 router.use(requireAuth);
@@ -190,64 +191,18 @@ export async function recalculateAccountHoldings(accountId: string) {
     txTypeMap.set(t.name.toLowerCase(), t);
   }
   
-  const holdingsMap = new Map<string, { shares: number, costBase: number }>();
-  for (const tx of txs) {
-    if (!tx.securityId) continue;
-    
-    const typeDef = txTypeMap.get(tx.type.toLowerCase());
-    if (!typeDef) continue;
-    
-    // Skip if there's no impact on shares or cost basis
-    if (typeDef.sharesImpact === 'none' && typeDef.costBasisImpact === 'none') continue;
-
-    const current = holdingsMap.get(tx.securityId) || { shares: 0, costBase: 0 };
-    const shares = Math.abs(tx.shares || 0);
-    const amount = Math.abs(tx.amount || 0);
-
-    // Apply share impacts
-    if (typeDef.sharesImpact === 'increase') {
-      current.shares += shares;
-    } else if (typeDef.sharesImpact === 'decrease') {
-      current.shares -= shares;
-    }
-
-    // Apply cost basis impacts
-    if (typeDef.costBasisImpact === 'increase') {
-      current.costBase += amount;
-    } else if (typeDef.costBasisImpact === 'decrease') {
-      // If it's a Sell, the cost base is reduced proportionally based on average cost of shares sold
-      if (tx.type.toLowerCase() === 'sell') {
-        const prevShares = current.shares + shares; // current.shares was just reduced above
-        if (prevShares > 0) {
-          const avgCost = current.costBase / prevShares;
-          current.costBase -= shares * avgCost;
-        }
-      } else {
-        // Simple reduction (e.g. Return of Capital)
-        current.costBase -= amount;
-      }
-    }
-
-    holdingsMap.set(tx.securityId, current);
-  }
+  const newHoldings = calculateHoldings(txs as any, accountId, txTypeMap as any);
 
   await db.delete(holdings).where(eq(holdings.accountId, accountId));
 
-  const newHoldings = [];
-  for (const [secId, data] of holdingsMap.entries()) {
-    if (data.shares > 0.0001) {
-      newHoldings.push({
-        id: crypto.randomUUID(),
-        accountId,
-        securityId: secId,
-        shares: data.shares,
-        averageCost: data.costBase / data.shares
-      });
-    }
-  }
-
   if (newHoldings.length > 0) {
-    await db.insert(holdings).values(newHoldings);
+    await db.insert(holdings).values(newHoldings.map(h => ({
+      id: crypto.randomUUID(),
+      accountId: h.accountId,
+      securityId: h.securityId,
+      shares: h.shares,
+      averageCost: h.averageCost
+    })));
   }
 }
 

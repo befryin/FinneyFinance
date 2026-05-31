@@ -110,6 +110,9 @@ importers:
       '@workspace/db':
         specifier: workspace:*
         version: link:../../lib/db
+      '@workspace/finance-logic':
+        specifier: workspace:*
+        version: link:../../lib/finance-logic
       bcryptjs:
         specifier: ^3.0.3
         version: 3.0.3
@@ -258,6 +261,9 @@ importers:
       '@tanstack/react-query':
         specifier: 'catalog:'
         version: 5.100.10(react@18.3.1)
+      '@workspace/finance-logic':
+        specifier: workspace:*
+        version: link:../../lib/finance-logic
       class-variance-authority:
         specifier: ^0.7.1
         version: 0.7.1
@@ -608,6 +614,15 @@ importers:
       drizzle-kit:
         specifier: ^0.31.9
         version: 0.31.10
+
+  lib/finance-logic:
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 25.8.0
+      typescript:
+        specifier: ^5.0.0
+        version: 5.9.3
 
   scripts:
     devDependencies:

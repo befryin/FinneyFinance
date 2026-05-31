@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { db, type Transaction } from '@/lib/db';
 import { formatCurrency } from '@/lib/csvUtils';
 import { apiFetch } from '@/lib/api';
+import { calculateRunningBalances, getChronologicalOrder, sortTransactionsChronologically } from '@workspace/finance-logic';
 import { Link } from 'wouter';
 import { Plus, Pencil, Trash2, Search, Filter, ArrowUpDown, ChevronDown, ChevronUp , RefreshCw } from "lucide-react";
 import { Button } from '@/components/ui/button';
@@ -98,61 +99,15 @@ export default function Transactions() {
   const selectedAccount = isFilteredByAccount ? accounts.find(a => a.id === accountFilter) : null;
 
   const txBalances = new Map<string, Record<string, number>>();
-  const getChronologicalOrder = (t: Transaction) => {
-    const type = t.type.toLowerCase();
-    if (['deposit', 'contribution', 'transfer in', 'dividend', 'interest', 'return of capital', 'capital gain distribution', 'cash', 'stock lending'].includes(type)) return 0;
-    if (type === 'sell') return 1;
-    if (type === 'currency_conversion' || type === 'currency conversion') return 2;
-    if (['buy', 'reinvested dividend'].includes(type)) return 3;
-    if (['withdrawal', 'transfer out', 'fee', 'tax'].includes(type)) return 4;
-    
-    const tDef = typeMap.get(type);
-    if (tDef) {
-      if (tDef.cashImpact === 'increase') return 0;
-      if (tDef.cashImpact === 'decrease') return 4;
-    }
-    return 5;
-  };
 
   if (isFilteredByAccount && selectedAccount) {
-    const balances: Record<string, number> = {};
-
-    const chronologicalTxs = [...(allTx || [])].filter(t => t.accountId === accountFilter).sort((a, b) => {
-      const d = a.date.localeCompare(b.date);
-      if (d !== 0) return d;
-      
-      const cmpType = getChronologicalOrder(a) - getChronologicalOrder(b);
-      if (cmpType !== 0) return cmpType;
-      
-      return a.id.localeCompare(b.id);
-    });
+    const txsForAccount = (allTx || []).filter(t => t.accountId === accountFilter);
+    const chronologicalTxs = sortTransactionsChronologically(txsForAccount as any, typeMap as any);
     
+    let currentBalances: Record<string, number> = {};
     for (const t of chronologicalTxs) {
-      const amt = Math.abs(t.amount || 0);
-      const c = Math.abs(t.commission || 0);
-      const type = t.type.toLowerCase();
-      
-      if (balances[t.currency] === undefined) balances[t.currency] = 0;
-      
-      const tDef = typeMap.get(type);
-      if (type === 'currency_conversion' || type === 'currency conversion') {
-        balances[t.currency] -= (amt + c);
-        if (t.targetCurrency) {
-          if (balances[t.targetCurrency] === undefined) balances[t.targetCurrency] = 0;
-          balances[t.targetCurrency] += Math.abs(t.targetAmount || 0);
-        }
-      } else if (tDef) {
-        if (tDef.cashImpact === 'increase') {
-          balances[t.currency] += (amt - c);
-        } else if (tDef.cashImpact === 'decrease') {
-          balances[t.currency] -= (amt + c);
-        } else {
-          balances[t.currency] -= c;
-        }
-      }
-      
-      
-      txBalances.set(t.id, { ...balances });
+      currentBalances = calculateRunningBalances([t as any], typeMap as any, currentBalances);
+      txBalances.set(t.id, { ...currentBalances });
     }
   }
 
@@ -201,7 +156,7 @@ export default function Transactions() {
     if (valA > valB) return sortDir === 'asc' ? 1 : -1;
     
     if (sortCol === 'date') {
-      const cmpType = getChronologicalOrder(a) - getChronologicalOrder(b);
+      const cmpType = getChronologicalOrder(a as any, typeMap as any) - getChronologicalOrder(b as any, typeMap as any);
       const tieBreaker = cmpType !== 0 ? cmpType : a.id.localeCompare(b.id);
       return sortDir === 'asc' ? tieBreaker : -tieBreaker;
     }
@@ -505,31 +460,24 @@ export default function Transactions() {
 
       </div>
 
-      {totalPages > 1 && (
-        <div className="flex items-center justify-between">
-          <p className="text-xs text-muted-foreground">Showing {page * PAGE_SIZE + 1}–{Math.min((page + 1) * PAGE_SIZE, filtered.length)} of {filtered.length}</p>
-          <div className="flex gap-2">
-            <Button variant="outline" size="sm" disabled={page === 0} onClick={() => setPage(p => p - 1)} data-testid="button-prev-page-top">Previous</Button>
-            <Button variant="outline" size="sm" disabled={page >= totalPages - 1} onClick={() => setPage(p => p + 1)} data-testid="button-next-page-top">Next</Button>
-          </div>
-        </div>
-      )}
-
-      {selectedIds.size > 0 && (
-        <div className="bg-muted/50 border rounded-lg p-3 flex items-center justify-between">
-          
-          {isFilteredByAccount && filtered.length > 0 && (
-            <Button size="sm" variant="outline" onClick={() => setSelectedIds(new Set(filtered.map(t => t.id)))}>
-              Select All {filtered.length} in Account
-            </Button>
+      <div className="flex flex-col md:flex-row gap-4 items-start md:items-center justify-between mt-4">
+        <div className="flex items-center gap-2">
+          {selectedIds.size > 0 ? (
+            <div className="flex gap-2">
+              <Button size="sm" variant="destructive" onClick={bulkDelete}>Delete {selectedIds.size} Selected</Button>
+            </div>
+          ) : (
+            <span className="text-sm text-muted-foreground">{filtered.length} transactions</span>
           )}
-          <span className="text-sm font-medium">{selectedIds.size} selected</span>
-          <div className="flex gap-2">
-            <Button size="sm" variant="outline" onClick={() => setBulkEditOpen(true)}>Edit Selected</Button>
-            <Button size="sm" variant="destructive" onClick={bulkDelete}>Delete Selected</Button>
-          </div>
         </div>
-      )}
+        {totalPages > 1 && (
+          <div className="flex items-center gap-2">
+            <Button size="sm" variant="outline" onClick={() => setPage(p => Math.max(0, p - 1))} disabled={page === 0}>Previous</Button>
+            <span className="text-sm">Page {page + 1} of {totalPages}</span>
+            <Button size="sm" variant="outline" onClick={() => setPage(p => Math.min(totalPages - 1, p + 1))} disabled={page === totalPages - 1}>Next</Button>
+          </div>
+        )}
+      </div>
 
       {/* Table */}
       <div className="rounded-lg border border-border overflow-hidden">

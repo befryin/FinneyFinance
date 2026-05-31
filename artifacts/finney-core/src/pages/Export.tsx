@@ -1,6 +1,7 @@
 import { useState, useRef } from 'react';
 import { db } from '@/lib/db';
 import { exportToCSV } from '@/lib/csvUtils';
+import { calculateRunningBalances, sortTransactionsChronologically } from '@workspace/finance-logic';
 import { Download, GripVertical, Check, Save } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
@@ -97,51 +98,11 @@ export default function ExportPage() {
     }
 
     for (const [, accTxs] of txsByAccount.entries()) {
-      const chronologicalTxs = [...accTxs].sort((a, b) => {
-        const dateDiff = a.date.localeCompare(b.date);
-        if (dateDiff !== 0) return dateDiff;
-        const order = (t: import('@/lib/db').Transaction) => {
-          const type = t.type.toLowerCase();
-          if (['deposit', 'contribution', 'transfer in', 'dividend', 'interest', 'return of capital', 'capital gain distribution', 'cash', 'stock lending'].includes(type)) return 0;
-          if (type === 'sell') return 1;
-          if (type === 'currency_conversion' || type === 'currency conversion') return 2;
-          if (['buy', 'reinvested dividend'].includes(type)) return 3;
-          if (['withdrawal', 'transfer out', 'fee', 'tax'].includes(type)) return 4;
-          
-          const tDef = typeMap.get(type);
-          if (tDef) {
-            if (tDef.cashImpact === 'increase') return 0;
-            if (tDef.cashImpact === 'decrease') return 4;
-          }
-          return 5;
-        };
-        return order(a) - order(b);
-      });
+      const chronologicalTxs = sortTransactionsChronologically(accTxs as any, typeMap as any);
 
       let balances: Record<string, number> = {};
       for (const t of chronologicalTxs) {
-        let amt = Math.abs(t.amount || 0);
-        let c = Math.abs(t.commission || 0);
-        const type = t.type.toLowerCase();
-        
-        if (balances[t.currency] === undefined) balances[t.currency] = 0;
-        
-        const tDef = typeMap.get(type);
-        if (type === 'currency_conversion' || type === 'currency conversion') {
-          balances[t.currency] -= (amt + c);
-          if (t.targetCurrency) {
-            if (balances[t.targetCurrency] === undefined) balances[t.targetCurrency] = 0;
-            balances[t.targetCurrency] += Math.abs(t.targetAmount || 0);
-          }
-        } else if (tDef) {
-          if (tDef.cashImpact === 'increase') {
-            balances[t.currency] += (amt - c);
-          } else if (tDef.cashImpact === 'decrease') {
-            balances[t.currency] -= (amt + c);
-          } else {
-            balances[t.currency] -= c;
-          }
-        }
+        balances = calculateRunningBalances([t as any], typeMap as any, balances);
 
 
         if (startDate && t.date < startDate) continue;

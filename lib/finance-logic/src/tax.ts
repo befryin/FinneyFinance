@@ -1,21 +1,19 @@
-import { type Transaction } from './db';
-
-// ─── Types ───────────────────────────────────────────────────────────────────
+import { Transaction, TransactionTypeDef } from './types';
+import { sortTransactionsChronologically } from './sorting';
 
 export interface TaxLot {
-  /** Unique id (purchaseDate + securityId + index) */
   lotId: string;
   securityId: string;
   symbol: string;
   accountId: string;
-  purchaseDate: string;       // ISO date of the Buy tx
+  purchaseDate: string;
   purchaseTransactionId: string;
   sharesOriginal: number;
-  sharesRemaining: number;    // shares not yet matched to a Sell
-  costPerShare: number;       // adjusted cost per share (incl. commission)
-  totalCost: number;          // sharesOriginal × costPerShare
+  sharesRemaining: number;
+  costPerShare: number;
+  totalCost: number;
   currency: string;
-  holdingDays: number;        // days from purchaseDate to today
+  holdingDays: number;
 }
 
 export interface LotDisposal {
@@ -26,13 +24,13 @@ export interface LotDisposal {
   purchaseDate: string;
   saleDate: string;
   holdingDays: number;
-  isLongTerm: boolean;        // > 365 days (informational — Canada uses ACB, not holding period)
+  isLongTerm: boolean;
   sharesSold: number;
-  costPerShare: number;       // per-lot cost basis per share
-  salePricePerShare: number;  // from the Sell transaction
+  costPerShare: number;
+  salePricePerShare: number;
   proceeds: number;
-  acbRemoved: number;         // costPerShare × sharesSold (FIFO basis, not average cost)
-  gainLoss: number;           // proceeds - acbRemoved
+  acbRemoved: number;
+  gainLoss: number;
   saleTransactionId: string;
   currency: string;
   year: number;
@@ -43,29 +41,20 @@ export interface LotSummary {
   disposals: LotDisposal[];
 }
 
-// ─── Core FIFO engine ─────────────────────────────────────────────────────────
-
-/**
- * Compute FIFO tax lots for a single security across all accounts.
- * Returns open lots (unsold shares) and completed disposals (matched lots).
- *
- * NOTE: For Canadian tax reporting, use the ACB (average cost) method via
- * calculateRealizedGainsPerSell(). The FIFO disposals here are informational —
- * useful for US securities, tax-loss harvesting analysis, and holding period tracking.
- */
 export function computeLots(
   transactions: Transaction[],
   securityId: string,
   symbol: string,
+  typeMap: Map<string, TransactionTypeDef>
 ): LotSummary {
   const today = new Date();
 
-  // Only this security's transactions, sorted oldest first
-  const sorted = transactions
-    .filter(t => t.securityId === securityId)
-    .sort((a, b) => a.date.localeCompare(b.date));
+  // Only this security's transactions, sorted chronologically
+  const sorted = sortTransactionsChronologically(
+    transactions.filter(t => t.securityId === securityId),
+    typeMap
+  );
 
-  // FIFO queue: each entry is a mutable lot record
   type Lot = {
     lotId: string;
     purchaseDate: string;
@@ -78,15 +67,16 @@ export function computeLots(
   };
   const queue: Lot[] = [];
   let lotIndex = 0;
-
   const disposals: LotDisposal[] = [];
 
-  // Track ROC reductions per lot (simplified: apply proportionally to open lots)
   let totalSharesHeld = 0;
   let totalRocPending = 0;
 
   for (const tx of sorted) {
-    if (tx.type === 'Buy' || tx.type === 'Reinvested Dividend') {
+    const type = tx.type.toLowerCase();
+    const typeDef = typeMap.get(type);
+
+    if (['buy', 'reinvested dividend'].includes(type) || (typeDef && typeDef.sharesImpact === 'increase' && typeDef.costBasisImpact === 'increase')) {
       const shares = tx.shares ?? 0;
       if (shares <= 0) continue;
       const rawCost = tx.amount + (tx.commission ?? 0);
@@ -103,17 +93,14 @@ export function computeLots(
       });
       totalSharesHeld += shares;
 
-    } else if (tx.type === 'Sell') {
+    } else if (type === 'sell' || (typeDef && typeDef.sharesImpact === 'decrease' && typeDef.costBasisImpact === 'decrease')) {
       let sharesToSell = tx.shares ?? 0;
       if (sharesToSell <= 0) continue;
       const saleDate = tx.date.split('T')[0]!;
       const saleYear = Number(tx.date.substring(0, 4));
       const commission = tx.commission ?? 0;
       const grossProceeds = tx.amount;
-      // Net sale price per share (commission deducted proportionally)
-      const salePricePerShare = sharesToSell > 0
-        ? (grossProceeds - commission) / sharesToSell
-        : 0;
+      const salePricePerShare = sharesToSell > 0 ? (grossProceeds - commission) / sharesToSell : 0;
 
       while (sharesToSell > 1e-9 && queue.length > 0) {
         const lot = queue[0]!;
@@ -157,8 +144,7 @@ export function computeLots(
         }
       }
 
-    } else if (tx.type === 'Return of Capital') {
-      // ROC reduces cost basis of open lots proportionally
+    } else if (type === 'return of capital' || (typeDef && typeDef.costBasisImpact === 'decrease' && typeDef.sharesImpact === 'none')) {
       if (totalSharesHeld > 0) {
         totalRocPending += tx.amount;
         const rocPerShare = tx.amount / totalSharesHeld;
@@ -170,9 +156,6 @@ export function computeLots(
     }
   }
 
-  void totalRocPending;
-
-  // Build open lot output
   const openLots: TaxLot[] = queue
     .filter(lot => lot.sharesRemaining > 1e-9)
     .map(lot => {
@@ -197,33 +180,87 @@ export function computeLots(
   return { openLots, disposals };
 }
 
-/**
- * Run the FIFO engine across all securities and aggregate results.
- */
 export function computeAllLots(
   transactions: Transaction[],
-  securities: Array<{ id: string; symbol: string }>,
+  securities: { id: string; symbol: string }[],
+  typeMap: Map<string, TransactionTypeDef>
 ): LotSummary {
-  const allOpen: TaxLot[] = [];
+  const allOpenLots: TaxLot[] = [];
   const allDisposals: LotDisposal[] = [];
 
   for (const sec of securities) {
-    const { openLots, disposals } = computeLots(transactions, sec.id, sec.symbol);
-    allOpen.push(...openLots);
+    const { openLots, disposals } = computeLots(transactions, sec.id, sec.symbol, typeMap);
+    allOpenLots.push(...openLots);
     allDisposals.push(...disposals);
   }
 
-  return { openLots: allOpen, disposals: allDisposals };
+  return { openLots: allOpenLots, disposals: allDisposals };
 }
-
-// ─── Helpers ─────────────────────────────────────────────────────────────────
 
 export function formatHoldingPeriod(days: number): string {
   if (days < 30) return `${days}d`;
-  if (days < 365) return `${Math.round(days / 30)}mo`;
-  const years = Math.floor(days / 365);
-  const months = Math.round((days % 365) / 30);
-  return months > 0 ? `${years}y ${months}mo` : `${years}y`;
+  if (days < 365) return `${Math.floor(days / 30)}mo`;
+  const y = Math.floor(days / 365);
+  const m = Math.floor((days % 365) / 30);
+  return m > 0 ? `${y}y ${m}m` : `${y}y`;
 }
 
+export type RealizedGainRow = {
+  securityId: string;
+  symbol: string;
+  date: string;
+  year: number;
+  proceeds: number;
+  acbRemoved: number;
+  gain: number;
+};
 
+export function calculateRealizedGainsPerSell(
+  transactions: Transaction[],
+  securityId: string,
+  symbol: string,
+  typeMap: Map<string, TransactionTypeDef>
+): RealizedGainRow[] {
+  const sorted = sortTransactionsChronologically(
+    transactions.filter(t => t.securityId === securityId),
+    typeMap
+  );
+
+  let shares = 0;
+  let bookValue = 0;
+  const rows: RealizedGainRow[] = [];
+
+  for (const t of sorted) {
+    const type = t.type.toLowerCase();
+    const typeDef = typeMap.get(type);
+
+    if (['buy', 'reinvested dividend'].includes(type) || (typeDef && typeDef.sharesImpact === 'increase' && typeDef.costBasisImpact === 'increase')) {
+      shares += (t.shares || 0);
+      bookValue += t.amount + (t.commission || 0);
+    } else if (type === 'sell' || (typeDef && typeDef.sharesImpact === 'decrease' && typeDef.costBasisImpact === 'decrease')) {
+      const s = t.shares || 0;
+      if (shares > 0 && s > 0) {
+        const avg = bookValue / shares;
+        const acbRemoved = avg * s;
+        const proceeds = t.amount - (t.commission || 0);
+        const gain = proceeds - acbRemoved;
+        rows.push({
+          securityId,
+          symbol,
+          date: t.date.split('T')[0]!,
+          year: Number(t.date.substring(0, 4)),
+          proceeds,
+          acbRemoved,
+          gain,
+        });
+        bookValue -= acbRemoved;
+        shares -= s;
+        if (shares < 1e-9) { shares = 0; bookValue = 0; }
+      }
+    } else if (type === 'return of capital' || (typeDef && typeDef.costBasisImpact === 'decrease' && typeDef.sharesImpact === 'none')) {
+      bookValue = Math.max(0, bookValue - t.amount);
+    }
+  }
+
+  return rows;
+}

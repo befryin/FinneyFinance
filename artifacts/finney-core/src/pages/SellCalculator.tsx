@@ -2,8 +2,7 @@ import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useT
 import { useState, useMemo } from 'react';
 import { db } from '@/lib/db';
 import { formatCurrency, formatPercent } from '@/lib/csvUtils';
-import { calculateACB } from '@/lib/calculations';
-import { computeLots, formatHoldingPeriod } from '@/lib/lotTracking';
+import { computeLots, formatHoldingPeriod } from '@workspace/finance-logic';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
@@ -49,6 +48,9 @@ export default function SellCalculator() {
   const accounts    = useAccounts().data || [];
   const prices      = usePrices().data || [];
   const transactions = useTransactions('all').data || [];
+
+  const allTxTypes = db.transactionTypes.useQuery().data || [];
+  const typeMap = new Map(allTxTypes.map(t => [t.name.toLowerCase(), t]));
 
   const secMap   = new Map((securities  || []).map(s => [s.id, s]));
   const acctMap  = new Map((accounts    || []).map(a => [a.id, a]));
@@ -120,9 +122,9 @@ export default function SellCalculator() {
   // ── FIFO lot matching for selected security ───────────────────────────────
   const fifoLots = useMemo(() => {
     if (!selected || !transactions) return null;
-    const { openLots } = computeLots(transactions, selected.h.securityId, selected.sec!.symbol);
+    const { openLots } = computeLots(transactions as any, selected.h.securityId, selected.sec!.symbol, typeMap as any);
     return openLots;
-  }, [selected, transactions]);
+  }, [selected, transactions, typeMap]);
 
   // Show which FIFO lots would be sold for the entered quantity
   const fifoMatch = useMemo(() => {

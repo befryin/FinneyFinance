@@ -2,8 +2,7 @@ import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useT
 import { useState, useMemo } from 'react';
 import { db } from '@/lib/db';
 import { formatCurrency, formatPercent } from '@/lib/csvUtils';
-import { calculateModifiedDietz, calculateDollarGainLoss, calculateRealizedGainsPerSell, buildXirrFlows, xirr } from '@/lib/calculations';
-import { computeAllLots, formatHoldingPeriod } from '@/lib/lotTracking';
+import { calculateModifiedDietz, calculateDollarGainLoss, calculateRealizedGainsPerSell, buildXirrFlows, xirr, computeAllLots, formatHoldingPeriod } from '@workspace/finance-logic';
 import {
   PieChart, Pie, Cell, Tooltip, Legend, ResponsiveContainer,
   BarChart, Bar, XAxis, YAxis, CartesianGrid, LineChart, Line,
@@ -34,6 +33,9 @@ export default function Reports() {
   const securities = useSecurities().data || [];
   const prices = usePrices().data || [];
   const transactions = useTransactions('all').data || [];
+
+  const allTxTypes = db.transactionTypes.useQuery().data || [];
+  const typeMap = new Map(allTxTypes.map(t => [t.name.toLowerCase(), t]));
 
   const priceMap = new Map((prices || []).map(p => [p.symbol, p]));
   const secMap = new Map((securities || []).map(s => [s.id, s]));
@@ -124,11 +126,11 @@ export default function Reports() {
     const secs = securities || [];
     const rows = [];
     for (const sec of secs) {
-      const secRows = calculateRealizedGainsPerSell(allTx, sec.id, sec.symbol);
+      const secRows = calculateRealizedGainsPerSell(allTx as any, sec.id, sec.symbol, typeMap as any);
       rows.push(...secRows);
     }
     return rows.sort((a, b) => b.date.localeCompare(a.date));
-  }, [transactions, securities]);
+  }, [transactions, securities, typeMap]);
 
   const years = useMemo(() =>
     Array.from(new Set([
@@ -144,8 +146,8 @@ export default function Reports() {
 
   // ── FIFO Tax Lots ─────────────────────────────────────────────────────────
   const { openLots, disposals } = useMemo(() =>
-    computeAllLots(transactions || [], securities || []),
-    [transactions, securities],
+    computeAllLots(transactions as any, securities || [], typeMap as any),
+    [transactions, securities, typeMap],
   );
 
   // Filter to selected portfolio's accounts

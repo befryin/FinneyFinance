@@ -40,6 +40,7 @@
     "@radix-ui/react-tooltip": "^1.1.7",
     "@tailwindcss/typography": "^0.5.19",
     "@tanstack/react-query": "catalog:",
+    "@workspace/finance-logic": "workspace:*",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "cmdk": "^1.0.4",

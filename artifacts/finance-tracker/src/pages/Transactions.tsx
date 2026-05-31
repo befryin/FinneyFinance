@@ -113,22 +113,22 @@ export default function Transactions() {
     });
     
     for (const t of chronologicalTxs) {
-      let amt = t.amount || 0;
+      const amt = Math.abs(t.amount || 0);
+      const c = Math.abs(t.commission || 0);
       const type = t.type.toLowerCase();
+      const sign = (t.amount || 0) < 0 ? -1 : 1;
       
       if (balances[t.currency] === undefined) balances[t.currency] = 0;
       
-      if (['deposit', 'contribution', 'transfer in', 'dividend', 'interest', 'capital gain distribution', 'cash', 'stock lending'].includes(type)) {
-        balances[t.currency] += amt;
-      } else if (['withdrawal', 'transfer out', 'fee', 'tax', 'buy'].includes(type)) {
-        balances[t.currency] -= amt;
-      } else if (type === 'sell') {
-        balances[t.currency] += amt;
+      if (['deposit', 'contribution', 'transfer in', 'dividend', 'interest', 'capital gain distribution', 'cash', 'stock lending', 'sell', 'return of capital'].includes(type)) {
+        balances[t.currency] += Math.max(0, amt - c) * sign;
+      } else if (['withdrawal', 'transfer out', 'fee', 'tax', 'buy', 'reinvested dividend'].includes(type)) {
+        balances[t.currency] -= (amt + c) * sign;
       } else if (type === 'currency_conversion') {
-        balances[t.currency] -= amt;
+        balances[t.currency] -= (amt + c) * sign;
         if (t.targetCurrency) {
           if (balances[t.targetCurrency] === undefined) balances[t.targetCurrency] = 0;
-          balances[t.targetCurrency] += (t.targetAmount || 0);
+          balances[t.targetCurrency] += Math.abs(t.targetAmount || 0) * ((t.targetAmount || 0) < 0 ? -1 : 1);
         }
       }
       

@@ -81,7 +81,6 @@ router.get("/accounts", async (req: AuthRequest, res) => {
       case "transfer in":
       case "dividend":
       case "interest":
-      case "return of capital":
       case "capital gain distribution":
       case "cash":
         bals[tx.currency] += amt;
@@ -201,7 +200,8 @@ router.post("/accounts/:accountId/recalculate-holdings", async (req: AuthRequest
     if (!tx.securityId) continue;
     const isBuy = tx.type === 'Buy' || tx.type === 'Reinvested Dividend';
     const isSell = tx.type === 'Sell';
-    if (!isBuy && !isSell) continue;
+    const isRoC = tx.type === 'Return of Capital';
+    if (!isBuy && !isSell && !isRoC) continue;
 
     const current = holdingsMap.get(tx.securityId) || { shares: 0, costBase: 0 };
     const shares = tx.shares || 0;
@@ -216,6 +216,8 @@ router.post("/accounts/:accountId/recalculate-holdings", async (req: AuthRequest
         current.shares -= shares;
         current.costBase -= shares * avgCost;
       }
+    } else if (isRoC) {
+      current.costBase -= amount;
     }
     holdingsMap.set(tx.securityId, current);
   }

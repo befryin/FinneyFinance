@@ -117,7 +117,7 @@ export default function ExportPage() {
         
         if (balances[t.currency] === undefined) balances[t.currency] = 0;
         
-        if (['deposit', 'contribution', 'transfer in', 'dividend', 'interest', 'return of capital', 'capital gain distribution', 'cash'].includes(type)) {
+        if (['deposit', 'contribution', 'transfer in', 'dividend', 'interest', 'capital gain distribution', 'cash'].includes(type)) {
           balances[t.currency] += amt;
         } else if (['withdrawal', 'transfer out', 'fee', 'tax', 'buy'].includes(type)) {
           balances[t.currency] -= amt;

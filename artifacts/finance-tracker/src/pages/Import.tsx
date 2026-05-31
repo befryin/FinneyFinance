@@ -10,6 +10,7 @@ import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Progress } from '@/components/ui/progress';
+import { Checkbox } from '@/components/ui/checkbox';
 import { useToast } from '@/hooks/use-toast';
 import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useAssetCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports } from '../hooks/useFinanceData';
 import { useQueryClient } from '@tanstack/react-query';
@@ -77,6 +78,7 @@ export default function ImportPage() {
   const [selectedAccountId, setSelectedAccountId] = useState('');
   const [importing, setImporting] = useState(false);
   const [autoMapCash, setAutoMapCash] = useState(true);
+  const [commissionIncludedInAmount, setCommissionIncludedInAmount] = useState(true);
 
   // Resolution state
   const [symbolResolutions, setSymbolResolutions] = useState<Record<string, string>>(() => {
@@ -371,7 +373,16 @@ export default function ImportPage() {
       if (!date) error = `Row ${i + 1}: Invalid date "${dateRaw}"`;
       if (!amountRaw && amountRaw !== 0) error = `Row ${i + 1}: Invalid amount`;
 
-      return { originalIndex: i + 2, date, type: typeStr, amount: Math.abs(amountRaw), symbol, securityName: secName, shares, price, commission, currency, targetCurrency, targetAmount, notes, classification, splitRatio, valid: !error, error, isNewSecurity };
+      let finalAmount = Math.abs(amountRaw);
+      if (!commissionIncludedInAmount && commission) {
+        if (['Buy', 'Withdrawal', 'Transfer Out', 'Fee', 'Tax'].includes(typeStr)) {
+          finalAmount += commission;
+        } else if (['Sell', 'Dividend', 'Interest', 'Deposit', 'Contribution', 'Transfer In', 'Return of Capital', 'Capital Gain Distribution'].includes(typeStr)) {
+          finalAmount = Math.max(0, finalAmount - commission);
+        }
+      }
+
+      return { originalIndex: i + 2, date, type: typeStr, amount: finalAmount, symbol, securityName: secName, shares, price, commission, currency, targetCurrency, targetAmount, notes, classification, splitRatio, valid: !error, error, isNewSecurity };
     });
     
     // Check for name conflicts
@@ -629,6 +640,12 @@ export default function ImportPage() {
                 </Select>
                 {mapping[field.key] && rawRows[0] && (
                   <span className="text-xs text-muted-foreground italic truncate max-w-[120px]">e.g. "{rawRows[0][mapping[field.key]]}"</span>
+                )}
+                {field.key === 'amount' && (
+                  <div className="flex items-center gap-2 ml-4">
+                    <Checkbox id="comm-inc" checked={commissionIncludedInAmount} onCheckedChange={(c) => setCommissionIncludedInAmount(!!c)} />
+                    <Label htmlFor="comm-inc" className="text-xs font-normal">Amount includes commission</Label>
+                  </div>
                 )}
               </div>
             ))}

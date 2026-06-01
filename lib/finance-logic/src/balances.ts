@@ -8,9 +8,12 @@ export function calculateRunningBalances(
   const balances = { ...initialBalances };
 
   for (const t of chronologicalTxs) {
-    const amt = Math.abs(t.amount || 0);
-    const c = Math.abs(t.commission || 0);
     const type = t.type.toLowerCase();
+    const hasSharesAndPrice = t.shares && (t.pricePerShare != null || t.price != null);
+    const amt = (hasSharesAndPrice && (type === 'buy' || type === 'sell'))
+      ? Math.abs(t.shares! * (t.pricePerShare != null ? t.pricePerShare : t.price!)!)
+      : Math.abs(t.amount || 0);
+    const c = Math.abs(t.commission || 0);
     
     if (balances[t.currency] === undefined) balances[t.currency] = 0;
     

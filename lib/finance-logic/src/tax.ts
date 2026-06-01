@@ -79,7 +79,12 @@ export function computeLots(
     if (['buy', 'reinvested dividend'].includes(type) || (typeDef && typeDef.sharesImpact === 'increase' && typeDef.costBasisImpact === 'increase')) {
       const shares = tx.shares ?? 0;
       if (shares <= 0) continue;
-      const rawCost = tx.amount + (tx.commission ?? 0);
+      const txType = tx.type.toLowerCase();
+      const hasSharesAndPrice = tx.shares && (tx.pricePerShare != null || tx.price != null);
+      const txAmount = (hasSharesAndPrice && (txType === 'buy' || txType === 'sell'))
+        ? (tx.shares! * (tx.pricePerShare != null ? tx.pricePerShare : tx.price!)!)
+        : tx.amount;
+      const rawCost = txAmount + (tx.commission ?? 0);
       const costPerShare = shares > 0 ? rawCost / shares : 0;
       queue.push({
         lotId: `${securityId}-${tx.date}-${lotIndex++}`,
@@ -99,7 +104,12 @@ export function computeLots(
       const saleDate = tx.date.split('T')[0]!;
       const saleYear = Number(tx.date.substring(0, 4));
       const commission = tx.commission ?? 0;
-      const grossProceeds = tx.amount;
+      const txType = tx.type.toLowerCase();
+      const hasSharesAndPrice = tx.shares && (tx.pricePerShare != null || tx.price != null);
+      const txAmount = (hasSharesAndPrice && (txType === 'buy' || txType === 'sell'))
+        ? (tx.shares! * (tx.pricePerShare != null ? tx.pricePerShare : tx.price!)!)
+        : tx.amount;
+      const grossProceeds = txAmount;
       const salePricePerShare = sharesToSell > 0 ? (grossProceeds - commission) / sharesToSell : 0;
 
       while (sharesToSell > 1e-9 && queue.length > 0) {
@@ -234,15 +244,20 @@ export function calculateRealizedGainsPerSell(
     const type = t.type.toLowerCase();
     const typeDef = typeMap.get(type);
 
+    const hasSharesAndPrice = t.shares && (t.pricePerShare != null || t.price != null);
+    const txAmount = (hasSharesAndPrice && (type === 'buy' || type === 'sell'))
+      ? (t.shares! * (t.pricePerShare != null ? t.pricePerShare : t.price!)!)
+      : t.amount;
+
     if (['buy', 'reinvested dividend'].includes(type) || (typeDef && typeDef.sharesImpact === 'increase' && typeDef.costBasisImpact === 'increase')) {
       shares += (t.shares || 0);
-      bookValue += t.amount + (t.commission || 0);
+      bookValue += txAmount + (t.commission || 0);
     } else if (type === 'sell' || (typeDef && typeDef.sharesImpact === 'decrease' && typeDef.costBasisImpact === 'decrease')) {
       const s = t.shares || 0;
       if (shares > 0 && s > 0) {
         const avg = bookValue / shares;
         const acbRemoved = avg * s;
-        const proceeds = t.amount - (t.commission || 0);
+        const proceeds = txAmount - (t.commission || 0);
         const gain = proceeds - acbRemoved;
         rows.push({
           securityId,

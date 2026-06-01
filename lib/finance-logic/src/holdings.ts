@@ -23,7 +23,11 @@ export function calculateHoldings(
 
     const current = holdingsMap.get(tx.securityId) || { shares: 0, costBase: 0 };
     const shares = Math.abs(tx.shares || 0);
-    const amount = Math.abs(tx.amount || 0);
+    const txType = tx.type.toLowerCase();
+    const hasSharesAndPrice = tx.shares && (tx.pricePerShare != null || tx.price != null);
+    const amount = (hasSharesAndPrice && (txType === 'buy' || txType === 'sell'))
+      ? Math.abs(tx.shares! * (tx.pricePerShare != null ? tx.pricePerShare : tx.price!)!)
+      : Math.abs(tx.amount || 0);
 
     // Apply share impacts
     if (typeDef.sharesImpact === 'increase') {

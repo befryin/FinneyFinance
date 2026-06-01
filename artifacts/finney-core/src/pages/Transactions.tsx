@@ -555,13 +555,22 @@ export default function Transactions() {
                         <span className="text-muted-foreground text-[10px]">{formatCurrency(-Math.abs(t.amount), t.currency as "CAD" | "USD")} ➔</span>
                         <span>{formatCurrency(Math.abs(t.targetAmount || 0), t.targetCurrency as "CAD" | "USD" || 'USD')}</span>
                       </span>
-                    ) : formatCurrency(t.amount, t.currency as "CAD" | "USD")}</td>
+                     ) : formatCurrency(
+                      (t.shares && ((t as any).pricePerShare != null || t.price != null) && (t.type.toLowerCase() === 'buy' || t.type.toLowerCase() === 'sell'))
+                        ? (t.shares * ((t as any).pricePerShare != null ? (t as any).pricePerShare : t.price!)!)
+                        : t.amount,
+                      t.currency as "CAD" | "USD"
+                    )}</td>
                     <td className="px-3 py-2 text-right text-xs font-mono">{t.commission ? formatCurrency(t.commission, t.currency as "CAD" | "USD") : '—'}</td>
                     <td className="px-3 py-2 text-right text-xs font-mono font-semibold">{t.type === 'currency_conversion' ? '—' : (() => {
                       const c = Math.abs(t.commission || 0);
-                      const amt = Math.abs(t.amount || 0);
+                      const typeLower = t.type.toLowerCase();
+                      const hasSharesAndPrice = t.shares && ((t as any).pricePerShare != null || t.price != null);
+                      const amt = (hasSharesAndPrice && (typeLower === 'buy' || typeLower === 'sell'))
+                        ? Math.abs(t.shares! * ((t as any).pricePerShare != null ? (t as any).pricePerShare : t.price!)!)
+                        : Math.abs(t.amount || 0);
                       let net = amt;
-                      const tDef = typeMap.get(t.type.toLowerCase());
+                      const tDef = typeMap.get(typeLower);
                       if (tDef) {
                         if (tDef.cashImpact === 'decrease') net = amt + c;
                         else if (tDef.cashImpact === 'increase') net = (amt - c);

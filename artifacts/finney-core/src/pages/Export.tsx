@@ -128,10 +128,13 @@ export default function ExportPage() {
         const sec = t.securityId ? secMap.get(t.securityId) : null;
         const acct = acctMap.get(t.accountId);
         
-        // Calculate Net Amount matching Transactions.tsx perfectly
+        // Calculate Gross Amount and Net Amount dynamically for Buy/Sell transactions
         const typeLower = t.type.toLowerCase();
         const c = Math.abs(t.commission || 0);
-        const amt = Math.abs(t.amount || 0);
+        const hasSharesAndPrice = t.shares && ((t as any).pricePerShare != null || t.price != null);
+        const amt = (hasSharesAndPrice && (typeLower === 'buy' || typeLower === 'sell'))
+          ? Math.abs(t.shares! * ((t as any).pricePerShare != null ? (t as any).pricePerShare : t.price!)!)
+          : Math.abs(t.amount || 0);
         let net = amt;
         const tDef = typeMap.get(typeLower);
         if (tDef) {
@@ -160,7 +163,9 @@ export default function ExportPage() {
           securityName: sec?.name || '',
           shares: t.shares ?? '',
           price: (t as any).pricePerShare ?? t.price ?? '',
-          amount: t.amount,
+          amount: (hasSharesAndPrice && (typeLower === 'buy' || typeLower === 'sell'))
+            ? (t.shares! * ((t as any).pricePerShare != null ? (t as any).pricePerShare : t.price!)!)
+            : t.amount,
           commission: t.commission ?? '',
           netAmount: netAmountVal.toFixed(2),
           balance: acct ? (balances[acct.currency] ? balances[acct.currency].toFixed(2) : '0.00') : '',

@@ -115,18 +115,18 @@ export default function ExportPage() {
           date: t.date.split('T')[0],
           account: acct?.name || '',
           type: t.type,
-          symbol: sec?.symbol || '',
+          ticker: sec?.symbol || '',
           securityName: sec?.name || '',
           shares: t.shares ?? '',
-          price: t.price ?? '',
+          price: (t as any).pricePerShare ?? t.price ?? '',
           amount: t.amount,
-          balance: balances[t.currency] ? balances[t.currency].toFixed(2) : (t.currency ? '0.00' : ''),
-          balanceUSD: balances['USD'] ? balances['USD'].toFixed(2) : (t.currency === 'USD' ? '0.00' : ''),
+          balance: acct ? (balances[acct.currency] ? balances[acct.currency].toFixed(2) : '0.00') : '',
+          balanceUSD: acct?.isMultiCurrency && acct.secondaryCurrency ? (balances[acct.secondaryCurrency] ? balances[acct.secondaryCurrency].toFixed(2) : '0.00') : '',
           commission: t.commission ?? '',
           currency: t.currency,
           classification: t.distributionClassification || '',
           taxYear: t.taxYear ?? '',
-          notes: t.notes || '',
+          notes: (t as any).description ?? t.notes ?? '',
         });
       }
     }

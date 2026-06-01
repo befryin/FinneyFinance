@@ -80,10 +80,14 @@ router.get("/accounts", async (req: AuthRequest, res) => {
     const bals = balancesByAccount.get(tx.accountId)!;
     if (bals[tx.currency] === undefined) bals[tx.currency] = 0;
     
-    const amt = Math.abs(tx.amount || 0);
+    const typeLower = tx.type.toLowerCase();
+    const hasSharesAndPrice = tx.shares && tx.pricePerShare != null;
+    const amt = (hasSharesAndPrice && (typeLower === 'buy' || typeLower === 'sell'))
+      ? Math.abs(tx.shares! * tx.pricePerShare!)
+      : Math.abs(tx.amount || 0);
     const c = Math.abs(tx.commission || 0);
     
-    if (tx.type.toLowerCase() === "currency_conversion" || tx.type.toLowerCase() === "currency conversion") {
+    if (typeLower === "currency_conversion" || typeLower === "currency conversion") {
       bals[tx.currency] -= (amt + c); // subtract from source currency
       if (tx.targetCurrency) {
         if (bals[tx.targetCurrency] === undefined) bals[tx.targetCurrency] = 0;
@@ -92,7 +96,7 @@ router.get("/accounts", async (req: AuthRequest, res) => {
       continue;
     }
 
-    const typeDef = txTypeMap.get(tx.type.toLowerCase());
+    const typeDef = txTypeMap.get(typeLower);
     if (typeDef) {
       if (typeDef.cashImpact === 'increase') {
         bals[tx.currency] += (amt - c);

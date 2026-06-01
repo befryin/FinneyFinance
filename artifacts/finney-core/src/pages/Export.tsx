@@ -18,10 +18,11 @@ const DEFAULT_COLUMNS = [
   { key: 'securityName', label: 'Security Name' },
   { key: 'shares', label: 'Shares' },
   { key: 'price', label: 'Price' },
-  { key: 'amount', label: 'Amount' },
+  { key: 'amount', label: 'Gross Amount' },
+  { key: 'commission', label: 'Commission' },
+  { key: 'netAmount', label: 'Net Amount' },
   { key: 'balance', label: 'Balance' },
   { key: 'balanceUSD', label: 'Balance (USD)' },
-  { key: 'commission', label: 'Commission' },
   { key: 'currency', label: 'Currency' },
   { key: 'classification', label: 'Classification' },
   { key: 'taxYear', label: 'Tax Year' },
@@ -111,6 +112,30 @@ export default function ExportPage() {
         const sec = t.securityId ? secMap.get(t.securityId) : null;
         const acct = acctMap.get(t.accountId);
         
+        // Calculate Net Amount matching Transactions.tsx perfectly
+        const typeLower = t.type.toLowerCase();
+        const c = Math.abs(t.commission || 0);
+        const amt = Math.abs(t.amount || 0);
+        let net = amt;
+        const tDef = typeMap.get(typeLower);
+        if (tDef) {
+          if (tDef.cashImpact === 'decrease') net = amt + c;
+          else if (tDef.cashImpact === 'increase') net = amt - c;
+          else net = c;
+        } else {
+          // Fallback matching balances.ts
+          if (['deposit', 'contribution', 'transfer in', 'dividend', 'interest', 'capital gain distribution', 'cash', 'return of capital', 'stock lending'].includes(typeLower)) {
+            net = amt - c;
+          } else if (['withdrawal', 'transfer out', 'fee', 'tax', 'buy', 'reinvested dividend'].includes(typeLower)) {
+            net = amt + c;
+          } else if (typeLower === 'sell') {
+            net = amt - c;
+          }
+        }
+        
+        const cashImpactSign = (tDef?.cashImpact === 'decrease' || tDef?.cashImpact === 'none' || (!tDef && ['withdrawal', 'transfer out', 'fee', 'tax', 'buy', 'reinvested dividend'].includes(typeLower))) ? -1 : 1;
+        const netAmountVal = cashImpactSign * net;
+        
         rows.push({
           date: t.date.split('T')[0],
           account: acct?.name || '',
@@ -120,9 +145,10 @@ export default function ExportPage() {
           shares: t.shares ?? '',
           price: (t as any).pricePerShare ?? t.price ?? '',
           amount: t.amount,
+          commission: t.commission ?? '',
+          netAmount: netAmountVal.toFixed(2),
           balance: acct ? (balances[acct.currency] ? balances[acct.currency].toFixed(2) : '0.00') : '',
           balanceUSD: acct?.isMultiCurrency && acct.secondaryCurrency ? (balances[acct.secondaryCurrency] ? balances[acct.secondaryCurrency].toFixed(2) : '0.00') : '',
-          commission: t.commission ?? '',
           currency: t.currency,
           classification: t.distributionClassification || '',
           taxYear: t.taxYear ?? '',

@@ -34,7 +34,7 @@ export function calculateHoldings(
 
     // Apply cost basis impacts
     if (typeDef.costBasisImpact === 'increase') {
-      current.costBase += amount;
+      current.costBase += amount + Math.abs(tx.commission || 0);
     } else if (typeDef.costBasisImpact === 'decrease') {
       // If it's a Sell, the cost base is reduced proportionally based on average cost of shares sold
       if (tx.type.toLowerCase() === 'sell') {

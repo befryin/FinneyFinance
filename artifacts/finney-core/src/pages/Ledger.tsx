@@ -1,5 +1,6 @@
 import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports } from '../hooks/useFinanceData';
 import { useFormDraft } from '../hooks/useFormDraft';
+import { useQueryClient } from '@tanstack/react-query';
 import { useState, useMemo } from 'react';
 import { db, type LedgerTransaction, type LedgerSplit } from '@/lib/db';
 import { formatCurrency } from '@/lib/csvUtils';
@@ -35,6 +36,7 @@ const defaultTxForm: TransactionForm = {
 
 export default function Ledger() {
   const { toast } = useToast();
+  const queryClient = useQueryClient();
   const [dialog, setDialog] = useState<{ open: boolean; editing?: LedgerTransaction; editingSplits?: LedgerSplit[] }>({ open: false });
   const [form, setForm, clearDraft] = useFormDraft<TransactionForm>('finney_ledger_draft', defaultTxForm);
   const [searchTerm, setSearchTerm] = useState('');
@@ -73,13 +75,137 @@ export default function Ledger() {
   }, [filteredTx, page]);
 
   function openNew() {
-// ... existing openNew
     if (dialog.editing) {
       setForm({ ...defaultTxForm, accountId: accountFilter !== 'all' ? accountFilter : (bankingAccounts[0]?.id || '') });
     } else if (!form.accountId) {
       setForm(f => ({ ...f, accountId: accountFilter !== 'all' ? accountFilter : (bankingAccounts[0]?.id || '') }));
     }
     setDialog({ open: true });
+  }
+
+  function openEdit(t: LedgerTransaction) {
+    const txSplits = splits.filter(s => s.transactionId === t.id);
+    setForm({
+      accountId: t.accountId,
+      date: t.date,
+      payee: t.payee,
+      amount: t.amount,
+      categoryId: t.isSplit ? 'split' : (t.transferAccountId ? 'transfer' : (t.categoryId || '')),
+      transferAccountId: t.transferAccountId || '',
+      memo: t.memo || '',
+      status: t.status as any,
+      splits: txSplits.map(s => ({ categoryId: s.categoryId, amount: s.amount, memo: s.memo || '' })),
+    });
+    setDialog({ open: true, editing: t, editingSplits: txSplits });
+  }
+
+  async function remove(t: LedgerTransaction) {
+    if (!confirm('Are you sure you want to delete this transaction?')) return;
+    try {
+      if (t.isSplit) {
+        const txSplits = splits.filter(s => s.transactionId === t.id);
+        for (const s of txSplits) {
+          await db.ledgerSplits.delete(s.id);
+        }
+      }
+      await db.ledgerTransactions.delete(t.id);
+      
+      await queryClient.invalidateQueries({ queryKey: ['ledgerTransactions'] });
+      await queryClient.invalidateQueries({ queryKey: ['ledgerSplits'] });
+      toast({ title: 'Transaction deleted' });
+    } catch (e: any) {
+      toast({ title: 'Error deleting transaction', description: e.message, variant: 'destructive' });
+    }
+  }
+
+  function updateSplit(index: number, field: keyof SplitForm, value: any) {
+    setForm(f => {
+      const nextSplits = [...f.splits];
+      nextSplits[index] = { ...nextSplits[index], [field]: value };
+      return { ...f, splits: nextSplits };
+    });
+  }
+
+  function addSplit() {
+    setForm(f => ({
+      ...f,
+      splits: [...f.splits, { categoryId: '', amount: 0, memo: '' }]
+    }));
+  }
+
+  async function save() {
+    if (!form.accountId || !form.date || !form.payee) {
+      toast({ title: 'Missing fields', description: 'Please fill in all required fields.', variant: 'destructive' });
+      return;
+    }
+    
+    const isSplit = form.categoryId === 'split';
+    const isTransfer = form.categoryId === 'transfer';
+    
+    if (isSplit) {
+      const totalSplits = form.splits.reduce((sum, s) => sum + (s.amount || 0), 0);
+      if (Math.abs(totalSplits - form.amount) > 0.001) {
+        toast({ title: 'Split mismatch', description: 'The split amounts must sum to the transaction amount.', variant: 'destructive' });
+        return;
+      }
+      if (form.splits.some(s => !s.categoryId)) {
+        toast({ title: 'Missing category', description: 'Please select a category for all split lines.', variant: 'destructive' });
+        return;
+      }
+    }
+    
+    try {
+      const txData: Omit<LedgerTransaction, 'id' | 'createdAt'> = {
+        accountId: form.accountId,
+        date: form.date,
+        payee: form.payee,
+        amount: Number(form.amount),
+        categoryId: isSplit || isTransfer ? null : (form.categoryId || null),
+        isSplit,
+        memo: form.memo || null,
+        tags: [],
+        status: form.status,
+        transferAccountId: isTransfer ? form.transferAccountId : undefined,
+      };
+      
+      const txId = dialog.editing?.id || crypto.randomUUID();
+      
+      if (dialog.editing) {
+        await db.ledgerTransactions.update(txId, txData);
+        if (dialog.editingSplits) {
+          for (const s of dialog.editingSplits) {
+            await db.ledgerSplits.delete(s.id);
+          }
+        }
+      } else {
+        await db.ledgerTransactions.add({
+          id: txId,
+          ...txData,
+          createdAt: new Date().toISOString(),
+        });
+      }
+      
+      if (isSplit) {
+        for (const s of form.splits) {
+          await db.ledgerSplits.add({
+            id: crypto.randomUUID(),
+            transactionId: txId,
+            categoryId: s.categoryId,
+            amount: Number(s.amount),
+            memo: s.memo || null,
+          });
+        }
+      }
+      
+      await queryClient.invalidateQueries({ queryKey: ['ledgerTransactions'] });
+      await queryClient.invalidateQueries({ queryKey: ['ledgerSplits'] });
+      
+      clearDraft();
+      setDialog({ open: false });
+      toast({ title: dialog.editing ? 'Transaction updated' : 'Transaction added' });
+    } catch (e: any) {
+      toast({ title: 'Error saving transaction', description: e.message, variant: 'destructive' });
+    }
   }
 
 // ... skipped down to UI ...

@@ -44,7 +44,7 @@ type Step = 'upload' | 'map' | 'map-actions' | 'resolve-symbols' | 'preview' | '
 type ParsedRow = {
   originalIndex: number;
   date: string | null; type: string; amount: number; symbol?: string;
-  shares?: number; price?: number; commission?: number; currency: 'CAD' | 'USD'; targetCurrency?: string; targetAmount?: number;
+  shares?: number; price?: number; commission?: number; currency?: 'CAD' | 'USD'; targetCurrency?: string; targetAmount?: number;
   notes?: string; classification?: string; splitRatio?: number; valid: boolean; error?: string;
   isNewSecurity?: boolean;
   securityName?: string;

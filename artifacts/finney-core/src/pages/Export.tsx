@@ -1,7 +1,7 @@
 import { useState, useRef } from 'react';
 import { exportToCSV } from '@/lib/csvUtils';
-import { calculateRunningBalances, sortTransactionsChronologically } from '@workspace/finance-logic';
-import { Download, GripVertical, Check, Save } from 'lucide-react';
+import { calculateRunningBalances, sortTransactionsChronologically, getChronologicalOrder } from '@workspace/finance-logic';
+import { Download, GripVertical, Check, Save, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -70,14 +70,30 @@ export default function ExportPage() {
     toast({ title: 'Export layout saved' });
   }
 
-  const accounts = useAccounts().data || [];
-  const securities = useSecurities().data || [];
-  const txTypes = useTransactionTypes().data || [];
-  const allTransactions = useTransactions('all').data || [];
+  const accountsQuery = useAccounts();
+  const securitiesQuery = useSecurities();
+  const txTypesQuery = useTransactionTypes();
+  const allTransactionsQuery = useTransactions('all');
+
+  const accounts = accountsQuery.data || [];
+  const securities = securitiesQuery.data || [];
+  const txTypes = txTypesQuery.data || [];
+  const allTransactions = allTransactionsQuery.data || [];
+
+  const isLoading = accountsQuery.isLoading || securitiesQuery.isLoading || txTypesQuery.isLoading || allTransactionsQuery.isLoading;
 
   const secMap = new Map((securities || []).map(s => [s.id, s]));
   const acctMap = new Map((accounts || []).map(a => [a.id, a]));
   const typeMap = new Map((txTypes || []).map(t => [t.name.toLowerCase(), t]));
+
+  if (isLoading) {
+    return (
+      <div className="p-6 flex flex-col items-center justify-center min-h-[300px] space-y-4">
+        <Loader2 className="h-8 w-8 animate-spin text-primary" />
+        <p className="text-sm text-muted-foreground">Loading transaction and portfolio data...</p>
+      </div>
+    );
+  }
 
   function toggleCol(index: number) {
     setColumns(prev => {
@@ -153,11 +169,22 @@ export default function ExportPage() {
           classification: t.distributionClassification || '',
           taxYear: t.taxYear ?? '',
           notes: (t as any).description ?? t.notes ?? '',
+          _tx: t,
         });
       }
     }
 
-    rows.sort((a, b) => String(a.date).localeCompare(String(b.date)));
+    rows.sort((a, b) => {
+      const txA = (a as any)._tx;
+      const txB = (b as any)._tx;
+      const dateDiff = txA.date.localeCompare(txB.date);
+      if (dateDiff !== 0) return dateDiff;
+      
+      const cmpType = getChronologicalOrder(txA, typeMap as any) - getChronologicalOrder(txB, typeMap as any);
+      if (cmpType !== 0) return cmpType;
+      
+      return txA.id.localeCompare(txB.id);
+    });
     if (limit) return rows.slice(0, limit);
     return rows;
   }

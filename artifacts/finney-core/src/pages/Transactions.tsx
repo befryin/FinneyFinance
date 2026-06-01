@@ -72,7 +72,7 @@ export default function Transactions() {
   const [bulkEditOpen, setBulkEditOpen] = useState(false);
   const [bulkForm, setBulkForm] = useState<{
     accountId?: string;
-    type?: Transaction['type'] | '';
+    type?: string;
     date?: string;
     securityId?: string;
     currency?: string;
@@ -372,7 +372,7 @@ export default function Transactions() {
               <span className="text-muted-foreground">Cash:</span>
               <div className="flex gap-3">
                 {Object.entries(selectedAccount.balances || {}).map(([ccy, val]) => (
-                  <span key={ccy} className="font-mono font-medium">{formatCurrency(val, ccy)}</span>
+                  <span key={ccy} className="font-mono font-medium">{formatCurrency(val, ccy as "CAD" | "USD")}</span>
                 ))}
                 {Object.keys(selectedAccount.balances || {}).length === 0 && (
                   <span className="font-mono font-medium">{formatCurrency(0, selectedAccount.currency)}</span>
@@ -579,11 +579,11 @@ export default function Transactions() {
                           <div className="flex flex-col items-end">
                             {t.type === 'currency_conversion' && t.targetCurrency ? (
                               <>
-                                <div>{formatCurrency(txBalances.get(t.id)![t.currency] || 0, t.currency)}</div>
+                                <div>{formatCurrency(txBalances.get(t.id)![t.currency] || 0, t.currency as "CAD" | "USD")}</div>
                                 <div>{formatCurrency(txBalances.get(t.id)![t.targetCurrency] || 0, t.targetCurrency as "CAD" | "USD" | undefined)}</div>
                               </>
                             ) : (
-                              formatCurrency(txBalances.get(t.id)![t.currency] || 0, t.currency)
+                              formatCurrency(txBalances.get(t.id)![t.currency] || 0, t.currency as "CAD" | "USD")
                             )}
                           </div>
                         ) : '—'}
@@ -774,7 +774,7 @@ export default function Transactions() {
               <Label>Commission (optional)</Label>
               <Input type="number" step="0.01" data-testid="input-tx-commission" value={form.commission ?? ''} onChange={e => setForm(f => ({ ...f, commission: e.target.value ? parseFloat(e.target.value) : undefined }))} />
             </div>
-            {form.type !== 'currency_conversion' && form.type !== 'Currency Conversion' && (
+            {(form.type as string) !== 'currency_conversion' && (form.type as string) !== 'Currency Conversion' && (
               <div className="space-y-1.5">
                 <Label>Net Amount (Cash Impact)</Label>
                 <Input type="text" disabled value={(() => {

@@ -29,10 +29,10 @@ export function TransactionTypesSettings() {
   async function handleSave() {
     try {
       if (form.id) {
-        await apiFetch(`/db/transactionTypes/${form.id}`, { method: 'PATCH', body: form });
+        await apiFetch(`/db/transactionTypes/${form.id}`, { method: 'PATCH', body: JSON.stringify(form) });
         toast({ title: 'Transaction type updated' });
       } else {
-        await apiFetch(`/db/transactionTypes`, { method: 'POST', body: { ...form, id: crypto.randomUUID() } });
+        await apiFetch(`/db/transactionTypes`, { method: 'POST', body: JSON.stringify({ ...form, id: crypto.randomUUID() }) });
         toast({ title: 'Transaction type added' });
       }
       queryClient.invalidateQueries({ queryKey: ['transactionTypes'] });
@@ -47,7 +47,7 @@ export function TransactionTypesSettings() {
     try {
       await apiFetch(`/finance/transaction-types/${typeToDelete.id}/reassign-and-delete`, {
         method: 'POST',
-        body: { replacementTypeName: reassignType || undefined }
+        body: JSON.stringify({ replacementTypeName: reassignType || undefined })
       });
       toast({ title: 'Transaction type deleted' });
       queryClient.invalidateQueries({ queryKey: ['transactionTypes'] });

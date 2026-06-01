@@ -538,7 +538,7 @@ const [refreshing, setRefreshing] = useState(false);
                           )}
                         </span>
                         {a.balances && Object.entries(a.balances).map(([curr, amt]) => (
-                          amt !== 0 && <span key={curr} className="text-[9px] text-muted-foreground num">{formatCurrency(amt, curr)}</span>
+                          amt !== 0 && <span key={curr} className="text-[9px] text-muted-foreground num">{formatCurrency(amt, curr as "CAD" | "USD")}</span>
                         ))}
                       </div>
                     </div>
@@ -736,7 +736,7 @@ const [refreshing, setRefreshing] = useState(false);
                       </div>
                     </div>
                     <p className="text-xs num font-medium flex-shrink-0 ml-2">
-                      {formatCurrency(t.amount, t.currency)}
+                      {formatCurrency(t.amount, t.currency as "CAD" | "USD")}
                     </p>
                   </div>
                 );

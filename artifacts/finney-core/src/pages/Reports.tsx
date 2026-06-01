@@ -1,4 +1,4 @@
-import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports } from '../hooks/useFinanceData';
+import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useTransactionTypes } from '../hooks/useFinanceData';
 import { useState, useMemo } from 'react';
 import { db } from '@/lib/db';
 import { formatCurrency, formatPercent } from '@/lib/csvUtils';
@@ -34,7 +34,7 @@ export default function Reports() {
   const prices = usePrices().data || [];
   const transactions = useTransactions('all').data || [];
 
-  const allTxTypes = db.transactionTypes.useQuery().data || [];
+  const allTxTypes = useTransactionTypes().data || [];
   const typeMap = new Map(allTxTypes.map(t => [t.name.toLowerCase(), t]));
 
   const priceMap = new Map((prices || []).map(p => [p.symbol, p]));

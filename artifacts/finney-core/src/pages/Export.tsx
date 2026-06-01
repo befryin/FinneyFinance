@@ -1,5 +1,4 @@
 import { useState, useRef } from 'react';
-import { db } from '@/lib/db';
 import { exportToCSV } from '@/lib/csvUtils';
 import { calculateRunningBalances, sortTransactionsChronologically } from '@workspace/finance-logic';
 import { Download, GripVertical, Check, Save } from 'lucide-react';
@@ -8,7 +7,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Input } from '@/components/ui/input';
 import { useToast } from '@/hooks/use-toast';
-import { useAccounts, useSecurities, useTransactionTypes } from '../hooks/useFinanceData';
+import { useAccounts, useSecurities, useTransactionTypes, useTransactions } from '../hooks/useFinanceData';
 import { cn } from '@/lib/utils';
 
 const DEFAULT_COLUMNS = [
@@ -73,6 +72,7 @@ export default function ExportPage() {
   const accounts = useAccounts().data || [];
   const securities = useSecurities().data || [];
   const txTypes = useTransactionTypes().data || [];
+  const allTransactions = useTransactions('all').data || [];
 
   const secMap = new Map((securities || []).map(s => [s.id, s]));
   const acctMap = new Map((accounts || []).map(a => [a.id, a]));
@@ -87,7 +87,7 @@ export default function ExportPage() {
   }
 
   async function getProcessedRows(limit?: number) {
-    let allTxs = (await db.transactions.orderBy('date').toArray()) as import('@/lib/db').Transaction[];
+    let allTxs = [...allTransactions] as import('@/lib/db').Transaction[];
     if (accountFilter !== 'all') allTxs = allTxs.filter(t => t.accountId === accountFilter);
 
     const rows: Record<string, unknown>[] = [];

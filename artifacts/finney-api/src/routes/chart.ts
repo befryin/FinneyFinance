@@ -13,12 +13,16 @@ type ChartResp = {
   chart?: { result?: ChartResult[] };
 };
 
+// Map custom periods to Yahoo Finance API ranges
+const YAHOO_RANGE_MAP: Record<string, string> = { "3y": "5y", "20y": "max" };
+
 async function fetchSeries(
   symbol: string,
   period: string,
   interval: string,
 ): Promise<Array<{ date: string; close: number }>> {
-  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=${interval}&range=${period}`;
+  const yahooRange = YAHOO_RANGE_MAP[period] ?? period;
+  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=${interval}&range=${yahooRange}`;
   try {
     const r = await fetch(url, {
       headers: { "user-agent": "Mozilla/5.0 (compatible; FinneyBot/1.0)" },
@@ -46,7 +50,7 @@ async function fetchSeries(
   }
 }
 
-const ALLOWED_PERIODS = new Set(["1mo", "3mo", "6mo", "1y", "2y", "5y"]);
+const ALLOWED_PERIODS = new Set(["1mo", "3mo", "6mo", "1y", "2y", "3y", "5y", "10y", "20y"]);
 const ALLOWED_INTERVALS = new Set(["1d", "1wk", "1mo"]);
 
 router.get("/chart", async (req, res) => {
@@ -77,9 +81,17 @@ router.get("/chart", async (req, res) => {
     })),
   );
 
+  // For mapped periods (3y, 20y), trim series to the target time window
+  const PERIOD_DAYS: Record<string, number> = { "3y": 1095, "20y": 7300 };
+  const trimDays = PERIOD_DAYS[period];
+  const cutoffDate = trimDays
+    ? new Date(Date.now() - trimDays * 24 * 60 * 60 * 1000).toISOString().split("T")[0]!
+    : null;
+
   const series: Record<string, Array<{ date: string; close: number }>> = {};
   for (const { symbol, data } of results) {
-    if (data.length > 0) series[symbol] = data;
+    const trimmed = cutoffDate ? data.filter(d => d.date >= cutoffDate) : data;
+    if (trimmed.length > 0) series[symbol] = trimmed;
   }
 
   res.json({ series });

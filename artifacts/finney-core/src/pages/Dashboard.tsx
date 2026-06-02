@@ -3,7 +3,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useRefreshTimer } from '../hooks/useRefreshTimer';
 import { db } from '@/lib/db';
 import { formatCurrency, formatPercent } from '@/lib/csvUtils';
-import { calculateDollarGainLoss, buildXirrFlows, xirr } from '@workspace/finance-logic';
+import { calculateDollarGainLoss, buildXirrFlows, buildXirrFlowsForPeriod, xirr } from '@workspace/finance-logic';
 import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer, Legend } from 'recharts';
 import { TrendingUp, TrendingDown, RefreshCw, Calendar, ArrowRightLeft } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -16,12 +16,24 @@ import { BenchmarkChart } from '@/components/BenchmarkChart';
 
 const CHART_COLORS = ['#10b981', '#3b82f6', '#f59e0b', '#8b5cf6', '#ef4444', '#06b6d4', '#ec4899'];
 
-type PeriodKey = '3mo' | '6mo' | '1y';
+type PeriodKey = '1mo' | '3mo' | '6mo' | '1y' | '3y' | '5y' | '10y' | '20y';
 type HistMap = Record<string, number | null>;
+
+const ALL_PERIODS: PeriodKey[] = ['1mo', '3mo', '6mo', '1y', '3y', '5y', '10y', '20y'];
+const PERIOD_DAYS: Record<PeriodKey, number> = {
+  '1mo': 30,
+  '3mo': 91,
+  '6mo': 182,
+  '1y': 365,
+  '3y': 1095,
+  '5y': 1825,
+  '10y': 3650,
+  '20y': 7300,
+};
 
 export default function Dashboard() {
   const { timeAgo, updateRefreshTime } = useRefreshTimer();
-const [refreshing, setRefreshing] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [selectedPortfolioId, setSelectedPortfolioId] = useState<string | null>(null);
 
   // FX state
@@ -30,7 +42,9 @@ const [refreshing, setRefreshing] = useState(false);
   const [fxDirection, setFxDirection] = useState<'CAD_TO_USD' | 'USD_TO_CAD'>('CAD_TO_USD');
 
   // Historical prices state
-  const [histPrices, setHistPrices] = useState<Record<PeriodKey, HistMap>>({ '3mo': {}, '6mo': {}, '1y': {} });
+  const [histPrices, setHistPrices] = useState<Record<PeriodKey, HistMap>>(
+    () => Object.fromEntries(ALL_PERIODS.map(p => [p, {}])) as Record<PeriodKey, HistMap>
+  );
   const [histLoading, setHistLoading] = useState(false);
 
   const portfoliosQuery = usePortfolios();
@@ -183,12 +197,10 @@ const [refreshing, setRefreshing] = useState(false);
   const loadHistoricalPrices = useCallback(async (symbols: string[]) => {
     if (symbols.length === 0) return;
     setHistLoading(true);
-    const [mo3, mo6, y1] = await Promise.all([
-      fetchHistoricalPrices(symbols, '3mo'),
-      fetchHistoricalPrices(symbols, '6mo'),
-      fetchHistoricalPrices(symbols, '1y'),
-    ]);
-    setHistPrices({ '3mo': mo3, '6mo': mo6, '1y': y1 });
+    const results = await Promise.all(
+      ALL_PERIODS.map(async (p) => [p, await fetchHistoricalPrices(symbols, p)] as const)
+    );
+    setHistPrices(Object.fromEntries(results) as Record<PeriodKey, HistMap>);
     setHistLoading(false);
   }, []);
 
@@ -198,17 +210,20 @@ const [refreshing, setRefreshing] = useState(false);
   }, [symbolList, loadHistoricalPrices]);
 
   // Compute dollar change for a historical period
-  function periodChange(histMap: HistMap): { dollar: number; pct: number } | null {
+  function periodChange(histMap: HistMap): { dollar: number; pct: number; histValue: number } | null {
     if (Object.keys(histMap).length === 0) return null;
     let histValue = cashTotal; // cash unchanged
     let hasPrices = false;
     for (const h of filteredHoldings) {
       const sec = securityMap.get(h.securityId);
-      if (!sec) { histValue += h.bookValue; continue; }
+      const shares = Number(h.shares) || 0;
+      const avgCost = Number(h.averageCost) || 0;
+      const bv = (h.bookValue !== null && h.bookValue !== undefined && !isNaN(Number(h.bookValue))) ? Number(h.bookValue) : (shares * avgCost);
+      if (!sec) { histValue += bv; continue; }
       const hp = histMap[sec.symbol];
       const acct = accountMap.get(h.accountId);
       if (hp !== null && hp !== undefined) {
-        let val = h.shares * hp;
+        let val = shares * hp;
         // Convert to account currency
         const priceCcy = sec.currency; // Approximate past currency
         if (priceCcy === 'USD' && acct?.currency === 'CAD') val *= (usdCadRate || 1);
@@ -220,31 +235,40 @@ const [refreshing, setRefreshing] = useState(false);
         histValue += val;
         hasPrices = true;
       } else {
-        let bv = h.bookValue;
+        let fallback = bv;
         const rate = usdCadRate || 1;
         if (acct?.currency !== homeCurrency) {
-          if (homeCurrency === 'CAD' && acct?.currency === 'USD') bv *= rate;
-          else if (homeCurrency === 'USD' && acct?.currency === 'CAD') bv /= rate;
+          if (homeCurrency === 'CAD' && acct?.currency === 'USD') fallback *= rate;
+          else if (homeCurrency === 'USD' && acct?.currency === 'CAD') fallback /= rate;
         }
-        histValue += bv;
+        histValue += fallback;
       }
     }
     if (!hasPrices) return null;
     const dollar = totalPortfolioValue - histValue;
     const pct = histValue > 0 ? (dollar / histValue) * 100 : 0;
-    return { dollar, pct };
+    return { dollar, pct, histValue };
   }
 
   const todayChangePct = (totalPortfolioValue - todayChange) > 0
     ? (todayChange / (totalPortfolioValue - todayChange)) * 100
     : 0;
 
-  const changes = {
+  // Build changes with per-period XIRR
+  const changes: Record<string, { dollar?: number | null; pct?: number | null; xirrPct?: number | null; loading: boolean }> = {
     '1d': { dollar: todayChange, pct: todayChangePct, loading: false },
-    '3mo': { ...periodChange(histPrices['3mo']), loading: histLoading },
-    '6mo': { ...periodChange(histPrices['6mo']), loading: histLoading },
-    '1y': { ...periodChange(histPrices['1y']), loading: histLoading },
   };
+  for (const p of ALL_PERIODS) {
+    const pc = periodChange(histPrices[p]);
+    let xirrPct: number | null = null;
+    if (pc && pc.histValue > 0) {
+      const startDate = new Date(Date.now() - PERIOD_DAYS[p] * 24 * 60 * 60 * 1000);
+      const flows = buildXirrFlowsForPeriod(filteredTx as any, startDate, pc.histValue, totalPortfolioValue);
+      xirrPct = xirr(flows);
+      if (xirrPct !== null) xirrPct = xirrPct * 100;
+    }
+    changes[p] = { dollar: pc?.dollar, pct: pc?.pct, xirrPct, loading: histLoading };
+  }
 
   // Asset allocation by assetClass / assetAllocations
   const allocationMap = new Map<string, number>();
@@ -426,12 +450,17 @@ const [refreshing, setRefreshing] = useState(false);
       {/* Period Change Cards */}
       <div>
         <h2 className="text-xs font-bold text-muted-foreground uppercase tracking-widest mb-4">Portfolio Performance</h2>
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-5">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-9 gap-4">
           {([
             { label: '1 Day', key: '1d' },
+            { label: '1 Month', key: '1mo' },
             { label: '3 Months', key: '3mo' },
             { label: '6 Months', key: '6mo' },
             { label: '1 Year', key: '1y' },
+            { label: '3 Years', key: '3y' },
+            { label: '5 Years', key: '5y' },
+            { label: '10 Years', key: '10y' },
+            { label: '20 Years', key: '20y' },
           ] as const).map(({ label, key }) => {
             const c = changes[key];
             const loading = key !== '1d' && histLoading;
@@ -441,28 +470,35 @@ const [refreshing, setRefreshing] = useState(false);
             const isPositive = dollar >= 0;
             return (
               <Card key={key} className={cn("glass-card hover:scale-[1.02] hover:-translate-y-1 transition-all duration-300", hasData && isPositive ? "bg-gradient-to-br from-emerald-500/5 to-emerald-600/5 border-emerald-500/20" : hasData && !isPositive ? "bg-gradient-to-br from-rose-500/5 to-rose-600/5 border-rose-500/20" : "")}>
-                <CardContent className="p-5">
-                  <p className="text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1">{label}</p>
-                  {loading ? (
-                    <div className="mt-2 space-y-2">
-                      <div className="h-7 w-24 bg-muted animate-pulse rounded" />
-                      <div className="h-4 w-16 bg-muted animate-pulse rounded" />
-                    </div>
-                  ) : hasData ? (
-                    <>
-                      <p className={cn('text-2xl font-extrabold tracking-tight num', isPositive ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400')}>
-                        {isPositive ? '+' : ''}{formatCurrency(dollar, homeCurrency as "CAD" | "USD")}
-                      </p>
-                      <div className="flex items-center gap-1 mt-2">
-                        <div className={cn("flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold num", isPositive ? "bg-emerald-500/20 text-emerald-700 dark:text-emerald-400" : "bg-rose-500/20 text-rose-700 dark:text-rose-400")}>
-                          {isPositive ? <TrendingUp className="h-3 w-3 flex-shrink-0" /> : <TrendingDown className="h-3 w-3 flex-shrink-0" />}
-                          {isPositive ? '+' : ''}{formatPercent(pct)}
-                        </div>
+                <CardContent className="p-4 flex flex-col justify-between h-full min-h-[110px]">
+                  <div>
+                    <p className="text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1">{label}</p>
+                    {loading ? (
+                      <div className="mt-2 space-y-2">
+                        <div className="h-7 w-24 bg-muted animate-pulse rounded" />
+                        <div className="h-4 w-16 bg-muted animate-pulse rounded" />
                       </div>
-                    </>
-                  ) : (
-                    <p className="text-2xl font-extrabold mt-1 text-muted-foreground/50 tracking-tight">—</p>
-                  )}
+                    ) : hasData ? (
+                      <>
+                        <p className={cn('text-xl font-extrabold tracking-tight num', isPositive ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400')}>
+                          {isPositive ? '+' : ''}{formatCurrency(dollar, homeCurrency as "CAD" | "USD")}
+                        </p>
+                        <div className="flex flex-col gap-1.5 mt-2">
+                          <div className={cn("inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold num w-fit", isPositive ? "bg-emerald-500/20 text-emerald-700 dark:text-emerald-400" : "bg-rose-500/20 text-rose-700 dark:text-rose-400")}>
+                            {isPositive ? <TrendingUp className="h-2.5 w-2.5 flex-shrink-0" /> : <TrendingDown className="h-2.5 w-2.5 flex-shrink-0" />}
+                            {isPositive ? '+' : ''}{formatPercent(pct)}
+                          </div>
+                          {key !== '1d' && c.xirrPct !== null && c.xirrPct !== undefined && !isNaN(c.xirrPct) && (
+                            <span className="text-[9px] text-muted-foreground font-semibold uppercase tracking-wider">
+                              XIRR: {c.xirrPct >= 0 ? '+' : ''}{formatPercent(c.xirrPct)}
+                            </span>
+                          )}
+                        </div>
+                      </>
+                    ) : (
+                      <p className="text-xl font-extrabold mt-1 text-muted-foreground/50 tracking-tight">—</p>
+                    )}
+                  </div>
                 </CardContent>
               </Card>
             );

@@ -124,7 +124,7 @@ export type HistoricalPrices = Record<string, number | null>;
 
 export async function fetchHistoricalPrices(
   symbols: string[],
-  period: '1mo' | '3mo' | '6mo' | '1y',
+  period: '1mo' | '3mo' | '6mo' | '1y' | '3y' | '5y' | '10y' | '20y',
 ): Promise<HistoricalPrices> {
   if (symbols.length === 0) return {};
   try {

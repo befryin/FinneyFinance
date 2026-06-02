@@ -96,6 +96,50 @@ export function buildXirrFlows(
   return flows;
 }
 
+/**
+ * Build XIRR flows for a specific period.
+ * Uses the historical portfolio value as the initial "investment" at the period start,
+ * includes all intermediate cash flows (contributions, withdrawals) within the window,
+ * and uses the current portfolio value as the terminal flow.
+ */
+export function buildXirrFlowsForPeriod(
+  transactions: Transaction[],
+  startDate: Date,
+  historicalValue: number,
+  currentValue: number,
+): Array<{ date: Date; amount: number }> {
+  const flows: Array<{ date: Date; amount: number }> = [];
+
+  // Initial investment at period start (negative = money invested)
+  if (historicalValue > 0) {
+    flows.push({ date: startDate, amount: -historicalValue });
+  }
+
+  // Intermediate cash flows within the period
+  const startMs = startDate.getTime();
+  const now = Date.now();
+  for (const t of transactions) {
+    const tMs = new Date(t.date).getTime();
+    if (tMs < startMs || tMs > now) continue;
+
+    if (t.type === 'Contribution' || t.type === 'Transfer In') {
+      flows.push({ date: new Date(t.date), amount: -Math.abs(t.amount) });
+    } else if (t.type === 'Withdrawal' || t.type === 'Transfer Out') {
+      flows.push({ date: new Date(t.date), amount: Math.abs(t.amount) });
+    }
+    // Buy/Sell/Dividends are internal to the portfolio — they don't represent
+    // external cash flows for a portfolio-level XIRR
+  }
+
+  if (flows.length === 0 || currentValue <= 0) return [];
+
+  // Terminal value today (positive = money received)
+  flows.push({ date: new Date(), amount: currentValue });
+  flows.sort((a, b) => a.date.getTime() - b.date.getTime());
+
+  return flows;
+}
+
 export function calculateDollarGainLoss(bookValue: number, marketValue: number): { dollar: number; percent: number } {
   const dollar = marketValue - bookValue;
   const percent = bookValue > 0 ? (dollar / bookValue) * 100 : 0;
@@ -109,3 +153,4 @@ export function calculateUnrealizedGain(holding: { shares: number, averageCost: 
   const gainPercent = bookValue > 0 ? (gain / bookValue) * 100 : 0;
   return { gain, gainPercent };
 }
+

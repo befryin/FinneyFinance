@@ -20,7 +20,7 @@ interface Props {
   cashTotal: number;
 }
 
-type PeriodKey = '3mo' | '6mo' | '1y';
+type PeriodKey = '1mo' | '3mo' | '6mo' | '1y' | '3y' | '5y' | '10y' | '20y';
 
 const BENCH_SYMBOLS = ['^GSPTSE', '^GSPC'];
 const BENCH_LABELS: Record<string, string> = {
@@ -38,6 +38,12 @@ function closestClose(series: SeriesPoint[], dateStr: string): number | null {
     }
   }
   return best.close;
+}
+
+function getIntervalForPeriod(p: PeriodKey): '1d' | '1wk' | '1mo' {
+  if (p === '1mo' || p === '3mo') return '1d';
+  if (p === '6mo' || p === '1y') return '1wk';
+  return '1mo';
 }
 
 export function BenchmarkChart({ positions, cashTotal }: Props) {
@@ -58,8 +64,9 @@ export function BenchmarkChart({ positions, cashTotal }: Props) {
 
       setLoading(true);
       try {
+        const interval = getIntervalForPeriod(period);
         const res = await fetch(
-          `/api/chart?symbols=${encodeURIComponent(allSymbols.join(','))}&period=${period}&interval=1mo`,
+          `/api/chart?symbols=${encodeURIComponent(allSymbols.join(','))}&period=${period}&interval=${interval}`,
           { signal: ctrl.signal },
         );
         if (!res.ok) return;
@@ -119,7 +126,16 @@ export function BenchmarkChart({ positions, cashTotal }: Props) {
     return () => ctrl.abort();
   }, [period, positions, cashTotal]);
 
-  const periodLabels: Record<PeriodKey, string> = { '3mo': '3M', '6mo': '6M', '1y': '1Y' };
+  const periodLabels: Record<PeriodKey, string> = {
+    '1mo': '1M',
+    '3mo': '3M',
+    '6mo': '6M',
+    '1y': '1Y',
+    '3y': '3Y',
+    '5y': '5Y',
+    '10y': '10Y',
+    '20y': '20Y',
+  };
 
   return (
     <Card>
@@ -131,8 +147,8 @@ export function BenchmarkChart({ positions, cashTotal }: Props) {
           </CardTitle>
           <div className="flex items-center gap-2">
             {/* Period selector */}
-            <div className="flex gap-1">
-              {(['3mo', '6mo', '1y'] as const).map(p => (
+            <div className="flex gap-1 flex-wrap">
+              {(['1mo', '3mo', '6mo', '1y', '3y', '5y', '10y', '20y'] as const).map(p => (
                 <button
                   key={p}
                   onClick={() => setPeriod(p)}

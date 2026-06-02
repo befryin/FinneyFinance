@@ -45,7 +45,7 @@ export default function Distributions() {
   const [fetchUrl, setFetchUrl] = useState('');
   const [symbolHint, setSymbolHint] = useState('');
   const [provider, setProvider] = useState('ishares-ca');
-  const [fetchYear, setFetchYear] = useState(new Date().getFullYear().toString());
+  const [fetchYear, setFetchYear] = useState('2025');
   const [fetching, setFetching] = useState(false);
   const [fetchedPreview, setFetchedPreview] = useState<Distribution[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -232,7 +232,11 @@ export default function Distributions() {
       const file = new File([blob], "downloaded.xlsx", { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
       await handleFile(file);
     } catch (e) {
-      toast({ title: 'Fetch failed: ' + (e as Error).message, variant: 'destructive' });
+      toast({
+        title: 'Fetch failed',
+        description: `Error: ${(e as Error).message}. ETF providers frequently block automated requests (HTTP 403) or change file locations (HTTP 404). Please download the distribution spreadsheet manually from the provider's portal and drop/upload the file below.`,
+        variant: 'destructive',
+      });
     } finally {
       setFetching(false);
     }
@@ -488,6 +492,20 @@ export default function Distributions() {
 
         {/* ── Import ── */}
         <TabsContent value="import" className="mt-4 space-y-5">
+          {/* Scraping Warning Banner */}
+          <div className="rounded-lg border border-amber-200 bg-amber-50/50 p-4 flex gap-3 text-sm text-amber-800">
+            <AlertCircle className="h-5 w-5 text-amber-600 flex-shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <h4 className="font-semibold text-amber-900">ETF Provider Fetch Notice</h4>
+              <p className="text-xs text-amber-700 leading-relaxed">
+                ETF providers (Vanguard, BMO, and BlackRock/iShares) frequently block automated scraper bots with security systems (like Cloudflare or Akamai) or update their distribution file URLs.
+              </p>
+              <p className="text-xs text-amber-700 font-medium">
+                <strong>If automated fetch fails:</strong> Please download the distribution XLSX/CSV file manually from the provider's official tax center, then drag-and-drop or select it in the file upload area below.
+              </p>
+            </div>
+          </div>
+
           {/* Fetch from URL */}
           <div className="rounded-lg border border-border p-4 space-y-3">
             <div className="flex items-center gap-2">
@@ -532,6 +550,42 @@ export default function Distributions() {
             <Button size="sm" onClick={fetchFromUrl} disabled={fetching}>
               {fetching ? 'Fetching…' : 'Fetch distributions'}
             </Button>
+          </div>
+
+          {/* Drag & Drop File Upload */}
+          <div
+            onDragOver={e => { e.preventDefault(); setDragging(true); }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={async (e) => {
+              e.preventDefault();
+              setDragging(false);
+              if (e.dataTransfer.files?.[0]) {
+                await handleFile(e.dataTransfer.files[0]);
+              }
+            }}
+            className={cn(
+              'border-2 border-dashed rounded-xl p-12 text-center transition-all duration-200 cursor-pointer',
+              dragging
+                ? 'border-primary bg-primary/5 scale-[0.99] shadow-sm'
+                : 'border-border hover:border-primary/50 hover:bg-muted/30 hover:shadow-sm'
+            )}
+            onClick={() => document.getElementById('dist-file-upload')?.click()}
+          >
+            <Upload className="h-8 w-8 mx-auto mb-3 text-muted-foreground" />
+            <p className="font-semibold text-sm text-foreground">Drag and drop your distribution file here</p>
+            <p className="text-xs text-muted-foreground mt-1 font-normal">Supports iShares, BMO, and Vanguard XLSX, XLS, or CSV files</p>
+            <p className="text-[10px] text-muted-foreground/80 mt-2 font-normal">Or click to browse from your computer</p>
+            <input
+              id="dist-file-upload"
+              type="file"
+              accept=".xlsx,.xls,.csv"
+              className="hidden"
+              onChange={async (e) => {
+                if (e.target.files?.[0]) {
+                  await handleFile(e.target.files[0]);
+                }
+              }}
+            />
           </div>
         </TabsContent>
 

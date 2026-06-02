@@ -1,7 +1,8 @@
-import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useTransactionTypes } from '../hooks/useFinanceData';
-import { useState, useMemo } from 'react';
+import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useTransactionTypes, useAssetCategories, useAppSettings } from '../hooks/useFinanceData';
+import { useState, useMemo, useEffect, Fragment } from 'react';
 import { db } from '@/lib/db';
 import { formatCurrency, formatPercent } from '@/lib/csvUtils';
+import { fetchQuotes } from '@/lib/marketData';
 import { calculateModifiedDietz, calculateDollarGainLoss, calculateRealizedGainsPerSell, buildXirrFlows, xirr, computeAllLots, formatHoldingPeriod } from '@workspace/finance-logic';
 import {
   PieChart, Pie, Cell, Tooltip, Legend, ResponsiveContainer,
@@ -33,38 +34,110 @@ export default function Reports() {
   const securities = useSecurities().data || [];
   const prices = usePrices().data || [];
   const transactions = useTransactions('all').data || [];
+  const assetCategories = useAssetCategories().data || [];
+  const homeCurrency = useAppSettings().data?.homeCurrency || 'CAD';
+
+  const [usdCadRate, setUsdCadRate] = useState<number | null>(null);
+
+  // Fetch USD/CAD rate once on mount
+  useEffect(() => {
+    fetchQuotes(['USDCAD=X']).then(qs => {
+      const q = qs.find(x => x.symbol === 'USDCAD=X');
+      if (q) setUsdCadRate(q.price);
+    }).catch(() => {});
+  }, []);
 
   const allTxTypes = useTransactionTypes().data || [];
   const typeMap = new Map(allTxTypes.map(t => [t.name.toLowerCase(), t]));
 
   const priceMap = new Map((prices || []).map(p => [p.symbol, p]));
-  const secMap = new Map((securities || []).map(s => [s.id, s]));
-  const acctMap = new Map((accounts || []).map(a => [a.id, a]));
+  const securityMap = new Map((securities || []).map(s => [s.id, s]));
+  const accountMap = new Map((accounts || []).map(a => [a.id, a]));
+  const secMap = securityMap;
+  const acctMap = accountMap;
 
   const filteredAccounts = (accounts || []).filter(a =>
     portfolioFilter === 'all' || a.portfolioId === portfolioFilter
   );
   const filteredAccountIds = new Set(filteredAccounts.map(a => a.id));
+  const filteredHoldings = (holdings || []).filter(h => filteredAccountIds.has(h.accountId));
+
+  // Compute clean holdingDetails with safe bookValue fallback and currency conversions
+  const holdingDetails = filteredHoldings.map(h => {
+    const sec = securityMap.get(h.securityId);
+    const acct = accountMap.get(h.accountId);
+    const price = sec ? priceMap.get(sec.symbol) : null;
+    
+    const shares = Number(h.shares) || 0;
+    const avgCost = Number(h.averageCost) || 0;
+    const bookVal = (h.bookValue !== null && h.bookValue !== undefined && !isNaN(Number(h.bookValue))) ? Number(h.bookValue) : (shares * avgCost);
+    let marketValue = bookVal;
+    
+    if (price && sec && acct) {
+      let rawMarketValue = shares * price.price;
+      const priceCcy = price.currency || sec.currency;
+      
+      // Convert to account currency first for gain calculation
+      if (priceCcy === 'USD' && acct.currency === 'CAD') {
+        rawMarketValue *= (usdCadRate || 1);
+      } else if (priceCcy === 'CAD' && acct.currency === 'USD') {
+        rawMarketValue /= (usdCadRate || 1);
+      }
+      marketValue = rawMarketValue;
+    }
+    
+    // Convert everything to homeCurrency for totals
+    let baseBook = bookVal;
+    let baseMarket = marketValue;
+    
+    if (acct?.currency !== homeCurrency) {
+      const rate = usdCadRate || 1;
+      if (homeCurrency === 'CAD' && acct?.currency === 'USD') {
+        baseBook *= rate; baseMarket *= rate;
+      } else if (homeCurrency === 'USD' && acct?.currency === 'CAD') {
+        baseBook /= rate; baseMarket /= rate;
+      }
+    }
+    
+    return { ...h, sec, price, marketValue, baseBook, baseMarket };
+  });
 
   // ── Asset allocation ──────────────────────────────────────────────────────
   const allocationByAsset = new Map<string, number>();
-  for (const h of (holdings || []).filter(h => filteredAccountIds.has(h.accountId))) {
-    const sec = secMap.get(h.securityId);
-    const price = sec ? priceMap.get(sec.symbol) : null;
-    const val = price ? h.shares * price.price : h.bookValue;
-    const cls = sec?.assetClass || 'Other';
-    allocationByAsset.set(cls, (allocationByAsset.get(cls) || 0) + val);
+  const categoriesMap = new Map((assetCategories || []).map(c => [c.id, c.name]));
+  
+  for (const h of holdingDetails) {
+    if (h.sec?.assetAllocations) {
+       try {
+         const parsed = JSON.parse(h.sec.assetAllocations);
+         for (const alloc of parsed) {
+           const catName = categoriesMap.get(alloc.categoryId) || alloc.categoryId;
+           allocationByAsset.set(catName, (allocationByAsset.get(catName) || 0) + (h.baseMarket * alloc.weight));
+         }
+       } catch {
+         const cls = h.sec?.assetClass || 'Other';
+         allocationByAsset.set(cls, (allocationByAsset.get(cls) || 0) + h.baseMarket);
+       }
+    } else {
+       const cls = h.sec?.assetClass || 'Other';
+       allocationByAsset.set(cls, (allocationByAsset.get(cls) || 0) + h.baseMarket);
+    }
   }
   const assetData = Array.from(allocationByAsset.entries()).map(([name, value]) => ({ name, value }));
+
   const acctTypeData = (['RRSP', 'TFSA', 'RESP', 'Non-Registered', 'LIRA', 'FHSA'] as const).map(type => {
     const accts = filteredAccounts.filter(a => a.type === type);
     const value = accts.reduce((sum, a) => {
-      const hs = (holdings || []).filter(h => h.accountId === a.id);
-      return sum + hs.reduce((s2, h) => {
-        const sec = secMap.get(h.securityId);
-        const price = sec ? priceMap.get(sec.symbol) : null;
-        return s2 + (price ? h.shares * price.price : h.bookValue);
-      }, 0) + ((a.balances?.['CAD'] || 0) + (a.balances?.['USD'] || 0));
+      const hs = holdingDetails.filter(h => h.accountId === a.id);
+      const holdingsSum = hs.reduce((s, h) => s + h.baseMarket, 0);
+      let baseCash = (a.balances?.['CAD'] || 0);
+      if (a.balances?.['USD']) {
+        baseCash += a.balances['USD'] * (usdCadRate || 1);
+      }
+      if (homeCurrency === 'USD') {
+        baseCash /= (usdCadRate || 1);
+      }
+      return sum + holdingsSum + baseCash;
     }, 0);
     return { name: type, value };
   }).filter(d => d.value > 0);
@@ -87,13 +160,20 @@ export default function Reports() {
   const perfData = Array.from(monthlyMap.entries()).map(([month, value]) => ({ month, value }));
 
   const portTx = filteredTx.filter(t => t.date >= startDate && t.date <= endDate);
-  const totalBook = (holdings || []).filter(h => filteredAccountIds.has(h.accountId)).reduce((s, h) => s + h.bookValue, 0);
-  const totalMkt = (holdings || []).filter(h => filteredAccountIds.has(h.accountId)).reduce((s, h) => {
-    const sec = secMap.get(h.securityId);
-    const price = sec ? priceMap.get(sec.symbol) : null;
-    return s + (price ? h.shares * price.price : h.bookValue);
-  }, 0);
-  const cashTotal = filteredAccounts.reduce((s, a) => s + ((a.balances?.['CAD'] || 0) + (a.balances?.['USD'] || 0)), 0);
+  const totalBook = holdingDetails.reduce((s, h) => s + h.baseBook, 0);
+  const totalMkt = holdingDetails.reduce((s, h) => s + h.baseMarket, 0);
+  
+  let cashTotal = 0;
+  filteredAccounts.forEach(a => {
+    if (a.balances) {
+      let baseCash = (a.balances['CAD'] || 0) + (a.balances['USD'] || 0) * (usdCadRate || 1);
+      if (homeCurrency === 'USD') {
+        baseCash = (a.balances['USD'] || 0) + (a.balances['CAD'] || 0) / (usdCadRate || 1);
+      }
+      cashTotal += baseCash;
+    }
+  });
+
   const totalPortfolioValue = totalMkt + cashTotal;
 
   const mdietz = calculateModifiedDietz(portTx, 0, totalMkt, startDate, endDate);
@@ -144,6 +224,18 @@ export default function Reports() {
   const totalRealizedGain = filteredGains.reduce((s, r) => s + r.gain, 0);
   const totalRealizedProceeds = filteredGains.reduce((s, r) => s + r.proceeds, 0);
 
+  // Group realized gains by security
+  const gainsBySecurity = useMemo(() => {
+    const map = new Map<string, typeof filteredGains>();
+    const sorted = [...filteredGains].sort((a, b) => a.symbol.localeCompare(b.symbol) || b.date.localeCompare(a.date));
+    for (const row of sorted) {
+      const arr = map.get(row.symbol) ?? [];
+      arr.push(row);
+      map.set(row.symbol, arr);
+    }
+    return map;
+  }, [filteredGains]);
+
   // ── FIFO Tax Lots ─────────────────────────────────────────────────────────
   const { openLots, disposals } = useMemo(() =>
     computeAllLots(transactions as any, securities || [], typeMap as any),
@@ -156,6 +248,18 @@ export default function Reports() {
     filteredAccountIds.has(d.accountId) &&
     (lotYear === 'all' || d.year === Number(lotYear))
   );
+
+  // Group disposals by security
+  const disposalsBySymbol = useMemo(() => {
+    const map = new Map<string, typeof filteredDisposals>();
+    const sorted = [...filteredDisposals].sort((a, b) => a.symbol.localeCompare(b.symbol) || b.saleDate.localeCompare(a.saleDate));
+    for (const d of sorted) {
+      const arr = map.get(d.symbol) ?? [];
+      arr.push(d);
+      map.set(d.symbol, arr);
+    }
+    return map;
+  }, [filteredDisposals]);
 
   // Enrich open lots with current price
   const enrichedLots = filteredOpenLots.map(lot => {
@@ -412,24 +516,46 @@ export default function Reports() {
                   <th className="text-left px-3 py-2.5 text-xs font-medium text-muted-foreground">Date</th>
                   <th className="text-left px-3 py-2.5 text-xs font-medium text-muted-foreground">Symbol</th>
                   <th className="text-right px-3 py-2.5 text-xs font-medium text-muted-foreground">Proceeds</th>
-                  <th className="text-right px-3 py-2.5 text-xs font-medium text-muted-foreground">ACB Removed</th>
+                  <th className="text-right px-3 py-2.5 text-xs font-medium text-muted-foreground">ACB</th>
                   <th className="text-right px-3 py-2.5 text-xs font-medium text-muted-foreground">Gain/Loss</th>
                 </tr></thead>
                 <tbody>
                   {filteredGains.length === 0 && (
                     <tr><td colSpan={5} className="text-center py-8 text-muted-foreground text-xs">No realized gains for this period</td></tr>
                   )}
-                  {filteredGains.map((row, i) => (
-                    <tr key={i} className="border-b border-border last:border-0">
-                      <td className="px-3 py-2 text-xs num">{row.date}</td>
-                      <td className="px-3 py-2 text-xs font-semibold num">{row.symbol}</td>
-                      <td className="px-3 py-2 text-right text-xs num">{formatCurrency(row.proceeds)}</td>
-                      <td className="px-3 py-2 text-right text-xs num text-muted-foreground">{formatCurrency(row.acbRemoved)}</td>
-                      <td className={cn('px-3 py-2 text-right text-xs num font-semibold', row.gain >= 0 ? 'text-emerald-600' : 'text-rose-600')}>
-                        {row.gain >= 0 ? '+' : ''}{formatCurrency(row.gain)}
-                      </td>
-                    </tr>
-                  ))}
+                  {Array.from(gainsBySecurity.entries()).map(([symbol, rows]) => {
+                    const subProceeds = rows.reduce((s, r) => s + r.proceeds, 0);
+                    const subAcb = rows.reduce((s, r) => s + r.acbRemoved, 0);
+                    const subGain = rows.reduce((s, r) => s + r.gain, 0);
+                    return (
+                      <Fragment key={symbol}>
+                        <tr className="bg-muted/10 font-semibold border-b border-border">
+                          <td className="px-3 py-1.5 text-xs text-blue-600 dark:text-blue-400 pl-3" colSpan={5}>
+                            {symbol}
+                          </td>
+                        </tr>
+                        {rows.map((row, i) => (
+                          <tr key={i} className="border-b border-border last:border-0 hover:bg-muted/5">
+                            <td className="px-3 py-2 text-xs num pl-6">{row.date}</td>
+                            <td className="px-3 py-2 text-xs font-semibold num">{row.symbol}</td>
+                            <td className="px-3 py-2 text-right text-xs num">{formatCurrency(row.proceeds)}</td>
+                            <td className="px-3 py-2 text-right text-xs num text-muted-foreground">{formatCurrency(row.acbRemoved)}</td>
+                            <td className={cn('px-3 py-2 text-right text-xs num font-semibold', row.gain >= 0 ? 'text-emerald-600' : 'text-rose-600')}>
+                              {row.gain >= 0 ? '+' : ''}{formatCurrency(row.gain)}
+                            </td>
+                          </tr>
+                        ))}
+                        <tr className="bg-muted/5 font-semibold border-b border-border">
+                          <td className="px-3 py-2 text-xs pl-6" colSpan={2}>Sub-total {symbol}</td>
+                          <td className="px-3 py-2 text-right text-xs num">{formatCurrency(subProceeds)}</td>
+                          <td className="px-3 py-2 text-right text-xs num text-muted-foreground">{formatCurrency(subAcb)}</td>
+                          <td className={cn('px-3 py-2 text-right text-xs num', subGain >= 0 ? 'text-emerald-600' : 'text-rose-600')}>
+                            {subGain >= 0 ? '+' : ''}{formatCurrency(subGain)}
+                          </td>
+                        </tr>
+                      </Fragment>
+                    );
+                  })}
                   {filteredGains.length > 0 && (
                     <tr className="bg-muted/30 font-semibold border-t border-border">
                       <td className="px-3 py-2 text-xs" colSpan={2}>Total</td>
@@ -654,29 +780,54 @@ export default function Reports() {
                       </tr>
                     </thead>
                     <tbody>
-                      {filteredDisposals.sort((a, b) => b.saleDate.localeCompare(a.saleDate)).map((d, i) => (
-                        <tr key={i} className="border-b border-border last:border-0 hover:bg-muted/10">
-                          <td className="px-3 py-1.5 font-semibold num">{d.symbol}</td>
-                          <td className="px-3 py-1.5 num">{d.purchaseDate}</td>
-                          <td className="px-3 py-1.5 num">{d.saleDate}</td>
-                          <td className="px-3 py-1.5">
-                            <Badge className={cn(
-                              'text-[10px] px-1.5 py-0 border-0',
-                              d.isLongTerm ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700',
-                            )}>
-                              {formatHoldingPeriod(d.holdingDays)}
-                            </Badge>
-                          </td>
-                          <td className="px-3 py-1.5 text-right num">{d.sharesSold.toFixed(4)}</td>
-                          <td className="px-3 py-1.5 text-right num text-muted-foreground">{formatCurrency(d.costPerShare)}</td>
-                          <td className="px-3 py-1.5 text-right num text-muted-foreground">{formatCurrency(d.salePricePerShare)}</td>
-                          <td className="px-3 py-1.5 text-right num">{formatCurrency(d.proceeds)}</td>
-                          <td className="px-3 py-1.5 text-right num text-muted-foreground">{formatCurrency(d.acbRemoved)}</td>
-                          <td className={cn('px-3 py-1.5 text-right num font-semibold', d.gainLoss >= 0 ? 'text-emerald-600' : 'text-rose-600')}>
-                            {d.gainLoss >= 0 ? '+' : ''}{formatCurrency(d.gainLoss)}
-                          </td>
-                        </tr>
-                      ))}
+                      {Array.from(disposalsBySymbol.entries()).map(([symbol, list]) => {
+                        const subProceeds = list.reduce((s, d) => s + d.proceeds, 0);
+                        const subAcb = list.reduce((s, d) => s + d.acbRemoved, 0);
+                        const subGain = list.reduce((s, d) => s + d.gainLoss, 0);
+                        const subShares = list.reduce((s, d) => s + d.sharesSold, 0);
+                        return (
+                          <Fragment key={symbol}>
+                            <tr className="bg-muted/10 font-semibold border-b border-border">
+                              <td className="px-3 py-1.5 text-blue-600 dark:text-blue-400 pl-3" colSpan={10}>
+                                {symbol}
+                              </td>
+                            </tr>
+                            {list.map((d, i) => (
+                              <tr key={i} className="border-b border-border last:border-0 hover:bg-muted/10">
+                                <td className="px-3 py-1.5 font-semibold num pl-6">{d.symbol}</td>
+                                <td className="px-3 py-1.5 num">{d.purchaseDate}</td>
+                                <td className="px-3 py-1.5 num">{d.saleDate}</td>
+                                <td className="px-3 py-1.5">
+                                  <Badge className={cn(
+                                    'text-[10px] px-1.5 py-0 border-0',
+                                    d.isLongTerm ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700',
+                                  )}>
+                                    {formatHoldingPeriod(d.holdingDays)}
+                                  </Badge>
+                                </td>
+                                <td className="px-3 py-1.5 text-right num">{d.sharesSold.toFixed(4)}</td>
+                                <td className="px-3 py-1.5 text-right num text-muted-foreground">{formatCurrency(d.costPerShare)}</td>
+                                <td className="px-3 py-1.5 text-right num text-muted-foreground">{formatCurrency(d.salePricePerShare)}</td>
+                                <td className="px-3 py-1.5 text-right num">{formatCurrency(d.proceeds)}</td>
+                                <td className="px-3 py-1.5 text-right num text-muted-foreground">{formatCurrency(d.acbRemoved)}</td>
+                                <td className={cn('px-3 py-1.5 text-right num font-semibold', d.gainLoss >= 0 ? 'text-emerald-600' : 'text-rose-600')}>
+                                  {d.gainLoss >= 0 ? '+' : ''}{formatCurrency(d.gainLoss)}
+                                </td>
+                              </tr>
+                            ))}
+                            <tr className="bg-muted/5 font-semibold border-b border-border">
+                              <td className="px-3 py-2 pl-6" colSpan={4}>Sub-total {symbol}</td>
+                              <td className="px-3 py-2 text-right num">{subShares.toFixed(4)}</td>
+                              <td className="px-3 py-2" colSpan={2}></td>
+                              <td className="px-3 py-2 text-right num">{formatCurrency(subProceeds)}</td>
+                              <td className="px-3 py-2 text-right num text-muted-foreground">{formatCurrency(subAcb)}</td>
+                              <td className={cn('px-3 py-2 text-right num', subGain >= 0 ? 'text-emerald-600' : 'text-rose-600')}>
+                                {subGain >= 0 ? '+' : ''}{formatCurrency(subGain)}
+                              </td>
+                            </tr>
+                          </Fragment>
+                        );
+                      })}
                       <tr className="bg-muted/30 font-semibold border-t-2 border-border">
                         <td className="px-3 py-2" colSpan={7}>Total</td>
                         <td className="px-3 py-2 text-right num">{formatCurrency(totalFifoProceeds)}</td>

@@ -34,7 +34,7 @@ const PERIOD_DAYS: Record<PeriodKey, number> = {
 export default function Dashboard() {
   const { timeAgo, updateRefreshTime } = useRefreshTimer();
   const [refreshing, setRefreshing] = useState(false);
-  const [selectedPortfolioId, setSelectedPortfolioId] = useState<string | null>(null);
+  const [selectedPortfolioId, setSelectedPortfolioId] = useState<string | null>('all');
 
   // FX state
   const [usdCadRate, setUsdCadRate] = useState<number | null>(null);
@@ -77,12 +77,6 @@ export default function Dashboard() {
 
   // Pre-compute basic totals and balances
 
-  useEffect(() => {
-    if (portfolios && portfolios.length > 0 && !selectedPortfolioId) {
-      setSelectedPortfolioId(portfolios[0].id);
-    }
-  }, [portfolios, selectedPortfolioId]);
-
   // Fetch USD/CAD rate once on mount
   useEffect(() => {
     fetchQuotes(['USDCAD=X']).then(qs => {
@@ -96,7 +90,7 @@ export default function Dashboard() {
   const accountMap = new Map((accounts || []).map(a => [a.id, a]));
 
   const filteredAccounts = (accounts || []).filter(a =>
-    !selectedPortfolioId || a.portfolioId === selectedPortfolioId
+    selectedPortfolioId === 'all' || a.portfolioId === selectedPortfolioId
   );
   const filteredAccountIds = new Set(filteredAccounts.map(a => a.id));
   const filteredHoldings = (holdings || []).filter(h => filteredAccountIds.has(h.accountId));
@@ -369,10 +363,10 @@ export default function Dashboard() {
               </button>
             ))}
             <button
-              onClick={() => setSelectedPortfolioId(null)}
+              onClick={() => setSelectedPortfolioId('all')}
               className={cn(
                 'px-3 py-1.5 rounded-md text-sm font-medium transition-colors',
-                !selectedPortfolioId
+                selectedPortfolioId === 'all'
                   ? 'bg-primary text-primary-foreground'
                   : 'bg-muted text-muted-foreground hover:bg-muted/80'
               )}

@@ -529,9 +529,14 @@ export default function Reports() {
                     const subGain = rows.reduce((s, r) => s + r.gain, 0);
                     return (
                       <Fragment key={symbol}>
-                        <tr className="bg-muted/10 font-semibold border-b border-border">
-                          <td className="px-3 py-1.5 text-xs text-blue-600 dark:text-blue-400 pl-3" colSpan={5}>
-                            {symbol}
+                        <tr className="bg-muted/10 font-bold border-b border-border">
+                          <td className="px-3 py-1.5 text-xs text-blue-600 dark:text-blue-400 pl-3" colSpan={2}>
+                            {symbol} (Sub-total)
+                          </td>
+                          <td className="px-3 py-1.5 text-right text-xs num">{formatCurrency(subProceeds)}</td>
+                          <td className="px-3 py-1.5 text-right text-xs num text-muted-foreground">{formatCurrency(subAcb)}</td>
+                          <td className={cn('px-3 py-1.5 text-right text-xs num font-bold', subGain >= 0 ? 'text-emerald-600' : 'text-rose-600')}>
+                            {subGain >= 0 ? '+' : ''}{formatCurrency(subGain)}
                           </td>
                         </tr>
                         {rows.map((row, i) => (
@@ -545,14 +550,6 @@ export default function Reports() {
                             </td>
                           </tr>
                         ))}
-                        <tr className="bg-muted/5 font-semibold border-b border-border">
-                          <td className="px-3 py-2 text-xs pl-6" colSpan={2}>Sub-total {symbol}</td>
-                          <td className="px-3 py-2 text-right text-xs num">{formatCurrency(subProceeds)}</td>
-                          <td className="px-3 py-2 text-right text-xs num text-muted-foreground">{formatCurrency(subAcb)}</td>
-                          <td className={cn('px-3 py-2 text-right text-xs num', subGain >= 0 ? 'text-emerald-600' : 'text-rose-600')}>
-                            {subGain >= 0 ? '+' : ''}{formatCurrency(subGain)}
-                          </td>
-                        </tr>
                       </Fragment>
                     );
                   })}

@@ -54,6 +54,8 @@ export const securities = sqliteTable("securities", {
   currency: text("currency").notNull(),
   exchange: text("exchange"), // e.g. NYQ, NMS, TSE
   assetAllocations: text("asset_allocations"), // JSON array of { categoryId: string, weight: number }
+  portfolioInfoUrl: text("portfolio_info_url"),
+  homepageUrl: text("homepage_url"),
 });
 
 export const transactions = sqliteTable("transactions", {

@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { db, portfolios, accounts, transactions, holdings, accountPermissions, transactionTypes } from "@workspace/db";
+import { db, portfolios, accounts, transactions, holdings, accountPermissions, transactionTypes, securities, assetCategories } from "@workspace/db";
 import { eq, inArray, and } from "drizzle-orm";
 import { requireAuth, AuthRequest } from "../middlewares/auth";
 import { calculateHoldings } from "@workspace/finance-logic";
@@ -268,6 +268,109 @@ router.post("/transaction-types/:id/reassign-and-delete", async (req: AuthReques
     // Now delete the type
     await db.delete(transactionTypes).where(eq(transactionTypes.id, typeId));
     res.json({ success: true });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// POST /securities/:id/update-allocation
+router.post("/securities/:id/update-allocation", async (req: AuthRequest, res) => {
+  const { id } = req.params;
+  try {
+    const sec = await db.select().from(securities).where(eq(securities.id, id)).get();
+    if (!sec) {
+      res.status(404).json({ error: "Security not found" });
+      return;
+    }
+    const url = sec.portfolioInfoUrl;
+    if (!url) {
+      res.status(400).json({ error: "No portfolio info URL defined for this security" });
+      return;
+    }
+
+    // Perform the scrape
+    const response = await fetch(url, {
+      headers: { "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36" }
+    });
+    if (!response.ok) {
+      res.status(502).json({ error: `Failed to fetch source page (HTTP ${response.status})` });
+      return;
+    }
+    const html = await response.text();
+
+    // Fetch all asset categories from DB so we can try to match them
+    const allCats = await db.select().from(assetCategories);
+    const catMap = new Map(allCats.map(c => [c.name.toLowerCase(), c.id]));
+
+    // We can run regex matches to find percentages.
+    const foundAllocations: { categoryId: string, weight: number }[] = [];
+    let totalWeight = 0;
+
+    // Loop over categories and look for matches in the page
+    for (const cat of allCats) {
+      // Look for: category name followed by whitespace/colon/dashes, then a percentage number
+      const regexPatterns = [
+        new RegExp(`${cat.name}\\s*[:\\-]?\\s*(\\d+(?:\\.\\d+)?)%`, "i"),
+        new RegExp(`(\\d+(?:\\.\\d+)?)%\\s*(?:in|of)?\\s*${cat.name}`, "i"),
+        new RegExp(`"${cat.name}"\\s*:\\s*(\\d+(?:\\.\\d+)?)`, "i"), // JSON style
+        new RegExp(`'${cat.name}'\\s*:\\s*(\\d+(?:\\.\\d+)?)`, "i")
+      ];
+      for (const pattern of regexPatterns) {
+        const match = html.match(pattern);
+        if (match && match[1]) {
+          const val = parseFloat(match[1]);
+          if (val > 0 && val <= 100) {
+            const weight = val / 100.0;
+            foundAllocations.push({ categoryId: cat.id, weight });
+            totalWeight += weight;
+            break; // category matched
+          }
+        }
+      }
+    }
+
+    // Fallback: If we couldn't match anything, look for common asset class keywords
+    if (foundAllocations.length === 0) {
+      const fallbackMappings = [
+        { keywords: ["equity", "stock", "shares"], catId: catMap.get("equity") || catMap.get("stocks") },
+        { keywords: ["fixed income", "bond", "debt"], catId: catMap.get("fixed income") || catMap.get("bonds") },
+        { keywords: ["cash", "money market"], catId: catMap.get("cash") },
+        { keywords: ["real estate", "reit"], catId: catMap.get("real estate") }
+      ];
+
+      for (const fallback of fallbackMappings) {
+        if (!fallback.catId) continue;
+        for (const kw of fallback.keywords) {
+          const pattern = new RegExp(`${kw}\\s*[:\\-]?\\s*(\\d+(?:\\.\\d+)?)%`, "i");
+          const match = html.match(pattern);
+          if (match && match[1]) {
+            const val = parseFloat(match[1]);
+            if (val > 0 && val <= 100) {
+              const weight = val / 100.0;
+              foundAllocations.push({ categoryId: fallback.catId, weight });
+              totalWeight += weight;
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    // Normalize weights to sum to 100% if they are close
+    if (foundAllocations.length > 0) {
+      if (Math.abs(totalWeight - 1.0) < 0.15) {
+        foundAllocations.forEach(a => {
+          a.weight = Number((a.weight / totalWeight).toFixed(4));
+        });
+      }
+      
+      const jsonAlloc = JSON.stringify(foundAllocations);
+      await db.update(securities).set({ assetAllocations: jsonAlloc }).where(eq(securities.id, id));
+      res.json({ success: true, assetAllocations: foundAllocations });
+      return;
+    }
+
+    res.status(422).json({ error: "Could not extract asset allocations from URL content automatically. Please enter weights manually." });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }

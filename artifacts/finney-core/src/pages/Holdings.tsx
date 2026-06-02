@@ -1,11 +1,11 @@
-import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useAppSettings } from '../hooks/useFinanceData';
+import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useAppSettings, useAssetCategories } from '../hooks/useFinanceData';
 import { useState, useEffect } from 'react';
 import { useRefreshTimer } from '../hooks/useRefreshTimer';
 import { useQueryClient } from '@tanstack/react-query';
 import { db } from '@/lib/db';
 import { formatCurrency, formatPercent, formatNumber } from '@/lib/csvUtils';
 import { refreshAllPrices } from '@/lib/marketData';
-import { RefreshCw, TrendingUp, TrendingDown } from 'lucide-react';
+import { RefreshCw, TrendingUp, TrendingDown, Link2, Info, Globe } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Badge } from '@/components/ui/badge';
@@ -14,6 +14,7 @@ import { ExternalLink, Newspaper, LineChart, Edit } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { format, formatDistanceToNow } from 'date-fns';
 import { EditSecurityDialog } from '@/components/EditSecurityDialog';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 
 function mapExchangeToGoogle(yahooExch: string | undefined): string {
   if (!yahooExch || yahooExch === 'Unknown' || yahooExch === 'None') return '';
@@ -49,6 +50,7 @@ const [refreshing, setRefreshing] = useState(false);
   const securitiesQuery = useSecurities();
   const pricesQuery = usePrices();
   const appSettingsQuery = useAppSettings();
+  const assetCategoriesQuery = useAssetCategories();
 
   const portfolios = portfoliosQuery.data || [];
   const accounts = accountsQuery.data || [];
@@ -56,9 +58,10 @@ const [refreshing, setRefreshing] = useState(false);
   const securities = securitiesQuery.data || [];
   const prices = pricesQuery.data || [];
   const appSettings = appSettingsQuery.data || {} as any;
+  const assetCategories = assetCategoriesQuery.data || [];
   const homeCurrency = appSettings.homeCurrency || 'CAD';
 
-  const isLoading = portfoliosQuery.isLoading || accountsQuery.isLoading || holdingsQuery.isLoading || securitiesQuery.isLoading || pricesQuery.isLoading || appSettingsQuery.isLoading;
+  const isLoading = portfoliosQuery.isLoading || accountsQuery.isLoading || holdingsQuery.isLoading || securitiesQuery.isLoading || pricesQuery.isLoading || appSettingsQuery.isLoading || assetCategoriesQuery.isLoading;
 
   const priceMap = new Map((prices || []).map(p => [p.symbol, p]));
   const securityMap = new Map((securities || []).map(s => [s.id, s]));
@@ -356,7 +359,20 @@ const [refreshing, setRefreshing] = useState(false);
                     const sec = securityMap.get(h.securityId);
                     openSecurityPanel(h.sec?.symbol || '', h.sec?.name || '', sec ? mapExchangeToGoogle(sec.exchange) : undefined);
                   }}>
-                    <span className="font-mono text-xs font-semibold bg-muted px-1.5 py-0.5 rounded hover:bg-primary hover:text-primary-foreground transition-colors">{h.sec?.symbol}</span>
+                    {h.sec?.homepageUrl ? (
+                      <a 
+                        href={h.sec.homepageUrl} 
+                        target="_blank" 
+                        rel="noopener noreferrer" 
+                        onClick={(e) => e.stopPropagation()}
+                        className="inline-flex items-center gap-1 font-mono text-xs font-semibold bg-muted px-1.5 py-0.5 rounded hover:bg-primary hover:text-primary-foreground transition-colors"
+                      >
+                        {h.sec?.symbol}
+                        <Link2 className="h-3 w-3" />
+                      </a>
+                    ) : (
+                      <span className="font-mono text-xs font-semibold bg-muted px-1.5 py-0.5 rounded hover:bg-primary hover:text-primary-foreground transition-colors">{h.sec?.symbol}</span>
+                    )}
                   </td>
                   <td className="px-3 py-2 text-right font-mono text-xs">{formatNumber(h.shares, 4)}</td>
                   <td className="px-3 py-2 text-right font-mono text-xs">{formatCurrency(h.averageCost, h.acct?.currency as 'CAD' | 'USD')}</td>
@@ -418,52 +434,220 @@ const [refreshing, setRefreshing] = useState(false);
           </div>
           
           <div className="flex-1 overflow-y-auto p-6 space-y-8 bg-muted/20">
-            {/* Iframe section */}
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-semibold flex items-center gap-2">
-                  <LineChart className="h-4 w-4 text-primary" /> Charting
-                </h3>
-                <div className="flex items-center gap-2">
-                    <a 
-                      href={`${appSettings.tradingViewChartUrl || 'https://www.tradingview.com/chart/'}?symbol=${selectedSecurity?.symbol?.split('.')[0]}`} 
-                      target="_blank" 
-                      rel="noreferrer"
-                      title="Right-click and select 'Open in split screen' if your browser supports it"
-                      className="text-[11px] bg-muted hover:bg-muted/80 text-muted-foreground px-2 py-1 rounded-md transition-colors"
-                    >
-                      TradingView <ExternalLink className="inline h-2.5 w-2.5 ml-0.5" />
-                    </a>
-                    <a 
-                      href={`${appSettings.yahooFinanceUrl?.replace('/chart/', '/quote/') || 'https://finance.yahoo.com/quote/'}${selectedSecurity?.symbol}`} 
-                      target="_blank" 
-                      rel="noreferrer"
-                      title="Right-click and select 'Open in split screen' if your browser supports it"
-                      className="text-[11px] bg-muted hover:bg-muted/80 text-muted-foreground px-2 py-1 rounded-md transition-colors"
-                    >
-                      Yahoo <ExternalLink className="inline h-2.5 w-2.5 ml-0.5" />
-                    </a>
-                    <a 
-                      href={`${appSettings.googleFinanceUrl || 'https://www.google.com/finance/quote/'}${selectedSecurity?.symbol?.split('.')[0]}:NASDAQ`} 
-                      target="_blank" 
-                      rel="noreferrer"
-                      title="Right-click and select 'Open in split screen' if your browser supports it"
-                      className="text-[11px] bg-muted hover:bg-muted/80 text-muted-foreground px-2 py-1 rounded-md transition-colors"
-                    >
-                      Google <ExternalLink className="inline h-2.5 w-2.5 ml-0.5" />
-                    </a>
+            <Tabs defaultValue="chart" className="w-full space-y-6">
+              <TabsList className="grid grid-cols-2 w-full max-w-[280px] mx-auto">
+                <TabsTrigger value="chart" className="text-xs">Chart View</TabsTrigger>
+                <TabsTrigger value="info" className="text-xs">Security Info</TabsTrigger>
+              </TabsList>
+
+              <TabsContent value="chart" className="space-y-4 mt-0">
+                {/* Iframe section */}
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-semibold flex items-center gap-2">
+                      <LineChart className="h-4 w-4 text-primary" /> Charting
+                    </h3>
+                    <div className="flex items-center gap-2">
+                        <a 
+                          href={`${appSettings.tradingViewChartUrl || 'https://www.tradingview.com/chart/'}?symbol=${selectedSecurity?.symbol?.split('.')[0]}`} 
+                          target="_blank" 
+                          rel="noreferrer"
+                          title="Right-click and select 'Open in split screen' if your browser supports it"
+                          className="text-[11px] bg-muted hover:bg-muted/80 text-muted-foreground px-2 py-1 rounded-md transition-colors"
+                        >
+                          TradingView <ExternalLink className="inline h-2.5 w-2.5 ml-0.5" />
+                        </a>
+                        <a 
+                          href={`${appSettings.yahooFinanceUrl?.replace('/chart/', '/quote/') || 'https://finance.yahoo.com/quote/'}${selectedSecurity?.symbol}`} 
+                          target="_blank" 
+                          rel="noreferrer"
+                          title="Right-click and select 'Open in split screen' if your browser supports it"
+                          className="text-[11px] bg-muted hover:bg-muted/80 text-muted-foreground px-2 py-1 rounded-md transition-colors"
+                        >
+                          Yahoo <ExternalLink className="inline h-2.5 w-2.5 ml-0.5" />
+                        </a>
+                        <a 
+                          href={`${appSettings.googleFinanceUrl || 'https://www.google.com/finance/quote/'}${selectedSecurity?.symbol?.split('.')[0]}:NASDAQ`} 
+                          target="_blank" 
+                          rel="noreferrer"
+                          title="Right-click and select 'Open in split screen' if your browser supports it"
+                          className="text-[11px] bg-muted hover:bg-muted/80 text-muted-foreground px-2 py-1 rounded-md transition-colors"
+                        >
+                          Google <ExternalLink className="inline h-2.5 w-2.5 ml-0.5" />
+                        </a>
+                    </div>
+                  </div>
+                  <div className="h-[450px] w-full rounded-xl border shadow-sm bg-card overflow-hidden">
+                    {selectedSecurity?.symbol && (
+                      <iframe 
+                        src={`${appSettings.tradingViewWidgetUrl || 'https://s.tradingview.com/widgetembed/'}?symbol=${selectedSecurity.symbol.split('.')[0]}&interval=D&hidesidetoolbar=1&symboledit=1&saveimage=1&toolbarbg=f1f3f6&studies=%5B%5D&theme=light&style=1&timezone=Etc%2FUTC`}
+                        className="w-full h-full border-0"
+                        title={`${selectedSecurity.symbol} Chart`}
+                      />
+                    )}
+                  </div>
                 </div>
-              </div>
-              <div className="h-[450px] w-full rounded-xl border shadow-sm bg-card overflow-hidden">
-                {selectedSecurity?.symbol && (
-                  <iframe 
-                    src={`${appSettings.tradingViewWidgetUrl || 'https://s.tradingview.com/widgetembed/'}?symbol=${selectedSecurity.symbol.split('.')[0]}&interval=D&hidesidetoolbar=1&symboledit=1&saveimage=1&toolbarbg=f1f3f6&studies=%5B%5D&theme=light&style=1&timezone=Etc%2FUTC`}
-                    className="w-full h-full border-0"
-                    title={`${selectedSecurity.symbol} Chart`}
-                  />
-                )}
-              </div>
-            </div>
+              </TabsContent>
+
+              <TabsContent value="info" className="space-y-5 mt-0">
+                {(() => {
+                  const selectedSec = securities.find(s => s.symbol === selectedSecurity?.symbol);
+                  if (!selectedSec) return <div className="text-xs text-muted-foreground">Security not found.</div>;
+                  return (
+                    <>
+                      {/* Metadata Card */}
+                      <div className="bg-card rounded-xl border p-5 shadow-sm space-y-4">
+                        <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Security Metadata</h4>
+                        <div className="grid grid-cols-2 gap-4 text-xs">
+                          <div>
+                            <p className="text-xs text-muted-foreground">Ticker Symbol</p>
+                            <p className="font-semibold font-mono">{selectedSec.symbol}</p>
+                          </div>
+                          <div>
+                            <p className="text-xs text-muted-foreground">Security Name</p>
+                            <p className="font-semibold">{selectedSec.name}</p>
+                          </div>
+                          <div>
+                            <p className="text-xs text-muted-foreground">Exchange</p>
+                            <p className="font-semibold">{selectedSec.exchange || 'Unknown'}</p>
+                          </div>
+                          <div>
+                            <p className="text-xs text-muted-foreground">Currency</p>
+                            <p className="font-semibold">{selectedSec.currency || 'USD'}</p>
+                          </div>
+                          <div>
+                            <p className="text-xs text-muted-foreground">Asset Class / Type</p>
+                            <p className="font-semibold">{selectedSec.type || 'Stock/ETF'}</p>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Links Card */}
+                      <div className="bg-card rounded-xl border p-5 shadow-sm space-y-4">
+                        <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Resources & External Links</h4>
+                        <div className="space-y-3">
+                          {selectedSec.homepageUrl ? (
+                            <div className="flex items-center justify-between p-2.5 rounded-lg border bg-muted/20">
+                              <span className="text-xs font-medium flex items-center gap-1.5">
+                                <Globe className="h-3.5 w-3.5 text-primary" /> Homepage
+                              </span>
+                              <a
+                                href={selectedSec.homepageUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-xs font-semibold text-primary hover:underline flex items-center gap-1"
+                              >
+                                Visit Site <ExternalLink className="h-3 w-3" />
+                              </a>
+                            </div>
+                          ) : (
+                            <div className="flex items-center justify-between p-2.5 rounded-lg border bg-muted/10 text-muted-foreground text-xs">
+                              <span className="flex items-center gap-1.5"><Globe className="h-3.5 w-3.5" /> Homepage URL</span>
+                              <span className="italic text-muted-foreground/60">Not Set</span>
+                            </div>
+                          )}
+
+                          {selectedSec.portfolioInfoUrl ? (
+                            <div className="flex items-center justify-between p-2.5 rounded-lg border bg-muted/20">
+                              <span className="text-xs font-medium flex items-center gap-1.5">
+                                <Info className="h-3.5 w-3.5 text-primary" /> Portfolio / Fund Info
+                              </span>
+                              <a
+                                href={selectedSec.portfolioInfoUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-xs font-semibold text-primary hover:underline flex items-center gap-1"
+                              >
+                                View Portfolio <ExternalLink className="h-3 w-3" />
+                              </a>
+                            </div>
+                          ) : (
+                            <div className="flex items-center justify-between p-2.5 rounded-lg border bg-muted/10 text-muted-foreground text-xs">
+                              <span className="flex items-center gap-1.5"><Info className="h-3.5 w-3.5" /> Portfolio Info URL</span>
+                              <span className="italic text-muted-foreground/60">Not Set</span>
+                            </div>
+                          )}
+                          
+                          {(!selectedSec.homepageUrl && !selectedSec.portfolioInfoUrl) && (
+                            <p className="text-[11px] text-muted-foreground italic text-center pt-1">
+                              Configure URLs in Settings &gt; Holdings &amp; Assets to enable direct links.
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Asset Allocation Card */}
+                      <div className="bg-card rounded-xl border p-5 shadow-sm space-y-4">
+                        <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Asset Allocation Breakdown</h4>
+                        {(() => {
+                          if (!selectedSec.assetAllocations) {
+                            return (
+                              <div className="text-center py-6 text-muted-foreground text-xs space-y-1">
+                                <p className="font-medium">Unallocated</p>
+                                <p className="text-[11px] text-muted-foreground/80">Configure asset type allocations for this security in Settings.</p>
+                              </div>
+                            );
+                          }
+                          try {
+                            const parsed = JSON.parse(selectedSec.assetAllocations) as { categoryId: string, weight: number }[];
+                            if (parsed.length === 0) {
+                              return (
+                                <div className="text-center py-6 text-muted-foreground text-xs space-y-1">
+                                  <p className="font-medium">Unallocated</p>
+                                  <p className="text-[11px] text-muted-foreground/80">Configure asset type allocations for this security in Settings.</p>
+                                </div>
+                              );
+                            }
+                            const catColorMap = new Map(assetCategories.map(c => [c.id, c.color]));
+                            const catNameMap = new Map(assetCategories.map(c => [c.id, c.name]));
+                            
+                            const mappedAllocations = parsed.map(p => ({
+                              categoryId: p.categoryId,
+                              name: catNameMap.get(p.categoryId) || p.categoryId,
+                              color: catColorMap.get(p.categoryId) || '#6b7280',
+                              weight: p.weight
+                            })).sort((a, b) => b.weight - a.weight);
+
+                            return (
+                              <div className="space-y-4">
+                                {/* Horizontal Stacked Bar */}
+                                <div className="h-4 w-full bg-muted rounded-full overflow-hidden flex shadow-inner">
+                                  {mappedAllocations.map((alloc) => (
+                                    <div
+                                      key={alloc.categoryId}
+                                      style={{
+                                        width: `${alloc.weight * 100}%`,
+                                        backgroundColor: alloc.color,
+                                      }}
+                                      title={`${alloc.name}: ${(alloc.weight * 100).toFixed(0)}%`}
+                                    />
+                                  ))}
+                                </div>
+
+                                {/* Badges and Percentages list */}
+                                <div className="grid grid-cols-2 gap-2">
+                                  {mappedAllocations.map((alloc) => (
+                                    <div key={alloc.categoryId} className="flex items-center justify-between p-2 rounded-lg border bg-muted/10 hover:bg-muted/20 transition-colors">
+                                      <div className="flex items-center gap-2 truncate">
+                                        <span className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: alloc.color }} />
+                                        <span className="text-xs font-medium truncate">{alloc.name}</span>
+                                      </div>
+                                      <span className="text-xs font-bold font-mono pl-1">{(alloc.weight * 100).toFixed(0)}%</span>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            );
+                          } catch {
+                            return <div className="text-xs text-destructive text-center py-4">Error parsing allocations</div>;
+                          }
+                        })()}
+                      </div>
+                    </>
+                  );
+                })()}
+              </TabsContent>
+            </Tabs>
 
             {/* News section */}
             <div className="space-y-4">

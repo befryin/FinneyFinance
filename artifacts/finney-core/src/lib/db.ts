@@ -31,6 +31,8 @@ export interface Security {
   sector?: string;
   assetClass?: string; // e.g. Canadian Equity, US Equity, Fixed Income, Real Estate
   assetAllocations?: string; // JSON array of { categoryId: string, weight: number }
+  portfolioInfoUrl?: string;
+  homepageUrl?: string;
 }
 
 export interface Transaction {

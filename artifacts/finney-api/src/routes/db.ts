@@ -307,9 +307,48 @@ router.delete("/:table", async (req: AuthRequest, res) => {
     const tableParam = req.params.table as string;
     const table = getTable(tableParam);
     // Rough check: if they try to clear the table, require admin unless they filter by accountId
-    if (req.user?.role !== 'admin' && !req.query.accountId && !req.query.portfolioId && !req.query.accountId_in && !req.query.portfolioId_in) {
+    if (req.user?.role !== 'admin' && 
+        !req.query.accountId && 
+        !req.query.portfolioId && 
+        !req.query.accountId_in && 
+        !req.query.portfolioId_in &&
+        !(tableParam === 'ledgerSplits' && (req.query.transactionId || req.query.transactionId_in))
+    ) {
       res.status(403).json({ error: "Forbidden" });
       return;
+    }
+    
+    // Check access if transactionId_in is passed for ledgerSplits
+    if (tableParam === 'ledgerSplits' && req.query.transactionId_in) {
+      const txIds = (req.query.transactionId_in as string).split(',');
+      if (txIds.length > 0) {
+        const txs = await db.select({ accountId: schema.ledgerTransactions.accountId })
+          .from(schema.ledgerTransactions)
+          .where(inArray(schema.ledgerTransactions.id, txIds));
+        
+        const accountIds = Array.from(new Set(txs.map(t => t.accountId)));
+        for (const accountId of accountIds) {
+          if (!(await checkEditAccess(req, table, { accountId }))) {
+            res.status(403).json({ error: "Forbidden" });
+            return;
+          }
+        }
+      }
+    }
+    
+    // Check access if transactionId is passed for ledgerSplits
+    if (tableParam === 'ledgerSplits' && req.query.transactionId) {
+      const txId = req.query.transactionId as string;
+      const txs = await db.select({ accountId: schema.ledgerTransactions.accountId })
+        .from(schema.ledgerTransactions)
+        .where(eq(schema.ledgerTransactions.id, txId));
+      if (txs.length > 0) {
+        const accountId = txs[0].accountId;
+        if (!(await checkEditAccess(req, table, { accountId }))) {
+          res.status(403).json({ error: "Forbidden" });
+          return;
+        }
+      }
     }
     
     // Check access if accountId is passed

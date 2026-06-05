@@ -696,6 +696,13 @@ export default function SettingsPage() {
       }
       await queryClient.invalidateQueries();
       setClearDialog(false);
+    } catch (e: any) {
+      console.error("Failed to clear data:", e);
+      toast({
+        title: 'Error clearing data',
+        description: e.message || 'An unexpected error occurred.',
+        variant: 'destructive'
+      });
     } finally {
       setClearing(false);
     }

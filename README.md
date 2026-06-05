@@ -1,14 +1,17 @@
-# FinHub
+# Finney
 
-A comprehensive, local-first desktop application for tracking your entire financial life—from everyday expense tracking and multi-account ledger management to advanced investment portfolio tracking, distribution analysis, and adjusted cost base (ACB) calculations. Data is stored locally in your browser (IndexedDB) — nothing leaves your machine.
+A comprehensive, local-first application for tracking your entire financial life—from everyday expense tracking and multi-account ledger management to advanced investment portfolio tracking, distribution analysis, and adjusted cost base (ACB) calculations. 
+
+Data is stored locally in your browser (IndexedDB) and persisted in a local server-side database (SQLite), ensuring nothing leaves your machine.
 
 ## Architecture
 
 This is a full-stack application organized as a monorepo:
 
-- **Frontend (`artifacts/finance-tracker`)**: The unified FinHub React application built with Vite, TailwindCSS, and shadcn/ui. Handles both everyday finances and investment tracking.
-- **Backend (`artifacts/api-server`)**: An Express-based API server that handles proxying file downloads, fetching stock quotes, and managing external data for the tracker.
-- **Database (`artifacts/db`)**: Shared types and database schemas.
+- **Frontend (`artifacts/finney-core`)**: The unified Finney React application built with Vite, TailwindCSS, and Radix/shadcn. Utilizes **IndexedDB** (via Dexie) for local-first storage of transactions, accounts, and portfolios.
+- **Backend (`artifacts/finney-api`)**: An Express-based API server that handles proxying file downloads, fetching stock quotes, and managing external data. Persists server-side data in a **SQLite** database using Drizzle ORM.
+- **Database Library (`lib/db`)**: Shared Drizzle schemas, migrations, and database connector settings for SQLite.
+- **Finance Logic Library (`lib/finance-logic`)**: Shared financial calculations (XIRR, returns, Dietz, and sorting).
 - **Sandbox (`artifacts/mockup-sandbox`)**: A development sandbox for UI testing.
 
 ## Prerequisites
@@ -23,17 +26,17 @@ This is a full-stack application organized as a monorepo:
 Clone the repository and install all dependencies from the root directory:
 
 ```bash
-git clone https://github.com/befryin/Investment-Insight-Hub.git
-cd Investment-Insight-Hub
+git clone https://github.com/befryin/Finney.git
+cd Finney
 pnpm install
 ```
 
 ### 2. Environment Configuration
 
-If the application requires environment variables, create a `.env` file in `artifacts/api-server/`. By default, the API server will run on a local port (`3001`), and the frontends will proxy API requests to it.
+If the application requires environment variables, create a `.env` file in `artifacts/finney-api/`. By default, the API server will run on a local port (`3001`), and the frontend will proxy API requests to it.
 
 ```bash
-# Example: artifacts/api-server/.env
+# Example: artifacts/finney-api/.env
 PORT=3001
 ```
 
@@ -50,25 +53,25 @@ If you need to run the services individually, you can start them in separate ter
 **Terminal 1 — Start the API Server:**
 ```bash
 # On Linux/macOS
-PORT=3001 pnpm --filter @workspace/api-server run dev
+PORT=3001 pnpm --filter @workspace/finney-api run dev
 
 # On Windows (PowerShell)
-$env:PORT=3001; pnpm --filter @workspace/api-server run dev
+$env:PORT=3001; pnpm --filter @workspace/finney-api run dev
 ```
 
-**Terminal 2 — Start FinHub (Finance & Investment Tracker):**
+**Terminal 2 — Start Finney (Finance & Investment Tracker):**
 ```bash
 # On Linux/macOS
-PORT=5174 pnpm --filter @workspace/finance-tracker run dev
+PORT=5174 pnpm --filter @workspace/finney-core run dev
 
 # On Windows (PowerShell)
-$env:PORT=5174; pnpm --filter @workspace/finance-tracker run dev
+$env:PORT=5174; pnpm --filter @workspace/finney-core run dev
 ```
 Accessible at `http://localhost:5174/`
 
 ## Docker Deployment (Production)
 
-FinHub supports containerized deployment using Docker and Docker Compose. This packages both the frontend (built and served via Nginx) and the backend (Express API server running on Node.js) into isolated, ready-to-run containers.
+Finney supports containerized deployment using Docker and Docker Compose. This packages both the frontend (built and served via Nginx) and the backend (Express API server running on Node.js) into isolated, ready-to-run containers.
 
 ### Prerequisites
 
@@ -95,8 +98,8 @@ The deployment consists of two primary services defined in `docker-compose.yml`:
 
 #### 1. Clone the Repository
 ```bash
-git clone https://github.com/befryin/Investment-Insight-Hub.git
-cd Investment-Insight-Hub
+git clone https://github.com/befryin/Finney.git
+cd Finney
 ```
 
 #### 2. Run the Stack
@@ -162,25 +165,21 @@ You can customize the ports or database locations by modifying the `docker-compo
 | **Clean volumes / rebuild** | `docker compose down -v` then `docker compose up --build -d` |
 
 
-## First Run & Demo Data
+## First Run & Resetting Data
 
-On first load, the applications may seed demo data automatically (e.g., portfolios, ETF/stock holdings, sample transactions, or financial accounts). This only happens once. To reset your data:
+On first startup, the application may seed demo data automatically (e.g., sample portfolios, stock holdings, and everyday banking accounts). 
 
-1. Open Browser DevTools (F12) → Application → Storage → IndexedDB
-2. Right-click the corresponding database (e.g., `FinanceHubDB`) → Delete database
-3. Refresh the page
+To reset your data and start fresh:
+1. **Via the Web UI**: Go to **Settings** in the app, scroll to the **Danger Zone**, and click **Clear All Data**.
+2. **Via the Filesystem**: Stop the backend server/containers, delete the local `finney.db` SQLite database file (located in the `./data/` folder on your host machine or Docker volume path), and restart the server.
 
 ## Data Backup & Restore
 
-All your data lives locally in IndexedDB. To back it up:
-
-1. Go to **Settings** in the app.
-2. Click **Export Backup (JSON)** (or equivalent).
-3. Save the `.json` file somewhere safe.
-
-To restore on a new machine:
-1. Go to **Settings → Import Backup**
-2. Select your `.json` file.
+Since all data is persisted on the backend in a SQLite database:
+- **Option 1: Filesystem Backup (Recommended)**: Create a copy of the `./data/finney.db` file while the application is not writing to it. To restore, simply place the backed-up `finney.db` file back into the `./data/` folder before starting the application.
+- **Option 2: Web UI Export/Import**:
+  - **Backup**: Navigate to the **Settings** page in the application, and click **Export Backup (JSON)** to download a JSON file containing all tables.
+  - **Restore**: Navigate to **Settings > Import Backup** and select your saved `.json` file to restore your database.
 
 ## TypeScript Type Checking
 
@@ -198,7 +197,7 @@ To build all packages for production:
 pnpm run build
 ```
 
-This will build the frontend and the API server. You can then serve the frontend build (`dist/` directory) with any static file server (nginx, Caddy, `serve`, etc.), and run the backend via `node artifacts/api-server/dist/index.js`.
+This will build the frontend and the API server. You can then serve the frontend build (`dist/` directory) with any static file server (nginx, Caddy, `serve`, etc.), and run the backend via `node artifacts/finney-api/dist/index.mjs`.
 
 ## Investment Ticker Format
 

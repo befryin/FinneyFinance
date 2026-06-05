@@ -36,9 +36,9 @@ export default function Dashboard() {
   const [refreshing, setRefreshing] = useState(false);
   const [selectedPortfolioId, setSelectedPortfolioId] = useState<string | null>('all');
   const [isBlurred, setIsBlurred] = useState(() => {
-    const remember = localStorage.getItem('finhub_remember_blur_state') === 'true';
+    const remember = localStorage.getItem('finney_remember_blur_state') === 'true';
     if (remember) {
-      const saved = localStorage.getItem('finhub_hide_portfolio_values');
+      const saved = localStorage.getItem('finney_hide_portfolio_values');
       return saved !== 'false';
     }
     return true;
@@ -47,11 +47,11 @@ export default function Dashboard() {
   const toggleBlur = () => {
     setIsBlurred(prev => {
       const nextVal = !prev;
-      const remember = localStorage.getItem('finhub_remember_blur_state') === 'true';
+      const remember = localStorage.getItem('finney_remember_blur_state') === 'true';
       if (remember) {
-        localStorage.setItem('finhub_hide_portfolio_values', String(nextVal));
+        localStorage.setItem('finney_hide_portfolio_values', String(nextVal));
       } else {
-        localStorage.removeItem('finhub_hide_portfolio_values');
+        localStorage.removeItem('finney_hide_portfolio_values');
       }
       return nextVal;
     });

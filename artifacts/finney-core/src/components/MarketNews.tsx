@@ -24,7 +24,7 @@ export function MarketNews({ refreshTrigger = 0 }: { refreshTrigger?: number }) 
   useEffect(() => {
     async function fetchNews() {
       try {
-        const appSettingsString = localStorage.getItem('finhub_app_settings');
+        const appSettingsString = localStorage.getItem('finney_app_settings');
         const appSettings = appSettingsString ? JSON.parse(appSettingsString) : {};
         const customFeeds = appSettings.rssFeeds;
 

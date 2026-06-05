@@ -37,7 +37,7 @@ const [period, setPeriod] = useState<string>('ytd');
   }, [groupingMode]);
 
   const [isNetWorthBlurred, setIsNetWorthBlurred] = useState(() => {
-    const remember = localStorage.getItem('finhub_remember_blur_state') === 'true';
+    const remember = localStorage.getItem('finney_remember_blur_state') === 'true';
     if (remember) {
       const saved = localStorage.getItem('finney_hide_net_worth');
       return saved !== 'false';
@@ -48,7 +48,7 @@ const [period, setPeriod] = useState<string>('ytd');
   const toggleNetWorthBlur = () => {
     setIsNetWorthBlurred(prev => {
       const nextVal = !prev;
-      const remember = localStorage.getItem('finhub_remember_blur_state') === 'true';
+      const remember = localStorage.getItem('finney_remember_blur_state') === 'true';
       if (remember) {
         localStorage.setItem('finney_hide_net_worth', String(nextVal));
       } else {
@@ -135,7 +135,7 @@ const [period, setPeriod] = useState<string>('ytd');
     
     let netWorthAccountIds: string[] | null = null;
     try {
-      const stored = localStorage.getItem('finhub_net_worth_accounts');
+      const stored = localStorage.getItem('finney_net_worth_accounts');
       if (stored) netWorthAccountIds = JSON.parse(stored);
     } catch {}
 
@@ -200,7 +200,7 @@ const [period, setPeriod] = useState<string>('ytd');
   const bankingData = useMemo(() => {
     let netWorthAccountIds: string[] | null = null;
     try {
-      const stored = localStorage.getItem('finhub_net_worth_accounts');
+      const stored = localStorage.getItem('finney_net_worth_accounts');
       if (stored) netWorthAccountIds = JSON.parse(stored);
     } catch {}
 
@@ -228,7 +228,7 @@ const [period, setPeriod] = useState<string>('ytd');
     
     let storedIncomeAccounts: string[] = [];
     try {
-      const stored = localStorage.getItem('finhub_income_accounts');
+      const stored = localStorage.getItem('finney_income_accounts');
       if (stored) {
         storedIncomeAccounts = JSON.parse(stored);
       } else {

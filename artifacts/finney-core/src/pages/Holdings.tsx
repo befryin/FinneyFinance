@@ -220,9 +220,9 @@ export default function Holdings() {
   const [accountFilter, setAccountFilter] = useState<string>('all');
   const [consolidated, setConsolidated] = useState(false);
   const [isBlurred, setIsBlurred] = useState(() => {
-    const remember = localStorage.getItem('finhub_remember_blur_state') === 'true';
+    const remember = localStorage.getItem('finney_remember_blur_state') === 'true';
     if (remember) {
-      const saved = localStorage.getItem('finhub_hide_holdings_values');
+      const saved = localStorage.getItem('finney_hide_holdings_values');
       return saved !== 'false';
     }
     return true;
@@ -231,11 +231,11 @@ export default function Holdings() {
   const toggleBlur = () => {
     setIsBlurred(prev => {
       const nextVal = !prev;
-      const remember = localStorage.getItem('finhub_remember_blur_state') === 'true';
+      const remember = localStorage.getItem('finney_remember_blur_state') === 'true';
       if (remember) {
-        localStorage.setItem('finhub_hide_holdings_values', String(nextVal));
+        localStorage.setItem('finney_hide_holdings_values', String(nextVal));
       } else {
-        localStorage.removeItem('finhub_hide_holdings_values');
+        localStorage.removeItem('finney_hide_holdings_values');
       }
       return nextVal;
     });

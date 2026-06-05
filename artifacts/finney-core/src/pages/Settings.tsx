@@ -533,7 +533,7 @@ export default function SettingsPage() {
         method: 'PATCH',
         body: JSON.stringify(newSettings)
       });
-      localStorage.setItem('finhub_app_settings', JSON.stringify(newSettings));
+      localStorage.setItem('finney_app_settings', JSON.stringify(newSettings));
       queryClient.invalidateQueries({ queryKey: ['appSettings'] });
       toast({ title: 'Settings saved' });
     } catch (e: any) {
@@ -543,14 +543,14 @@ export default function SettingsPage() {
   
   const [incomeAccounts, setIncomeAccounts] = useState<string[]>(() => {
     try {
-      const stored = localStorage.getItem('finhub_income_accounts');
+      const stored = localStorage.getItem('finney_income_accounts');
       if (stored) return JSON.parse(stored);
     } catch {}
     return [];
   });
 
   useEffect(() => {
-    if (accounts && !localStorage.getItem('finhub_income_accounts')) {
+    if (accounts && !localStorage.getItem('finney_income_accounts')) {
       const nonReg = accounts.filter(a => a.type === 'Non-Registered').map(a => a.id);
       setIncomeAccounts(nonReg);
     }
@@ -561,25 +561,25 @@ export default function SettingsPage() {
       ? incomeAccounts.filter(a => a !== id)
       : [...incomeAccounts, id];
     setIncomeAccounts(newAccounts);
-    localStorage.setItem('finhub_income_accounts', JSON.stringify(newAccounts));
+    localStorage.setItem('finney_income_accounts', JSON.stringify(newAccounts));
   };
 
   const [netWorthAccounts, setNetWorthAccounts] = useState<string[]>(() => {
     try {
-      const stored = localStorage.getItem('finhub_net_worth_accounts');
+      const stored = localStorage.getItem('finney_net_worth_accounts');
       if (stored) return JSON.parse(stored);
     } catch {}
     return [];
   });
 
   const isNetWorthChecked = (accId: string) => {
-    const stored = localStorage.getItem('finhub_net_worth_accounts');
+    const stored = localStorage.getItem('finney_net_worth_accounts');
     if (stored === null) return true;
     return netWorthAccounts.includes(accId);
   };
 
   const toggleNetWorthAccount = (id: string) => {
-    const stored = localStorage.getItem('finhub_net_worth_accounts');
+    const stored = localStorage.getItem('finney_net_worth_accounts');
     let currentList: string[];
     if (stored === null) {
       currentList = (accounts || []).map(a => a.id);
@@ -592,21 +592,21 @@ export default function SettingsPage() {
       : [...currentList, id];
     
     setNetWorthAccounts(newAccounts);
-    localStorage.setItem('finhub_net_worth_accounts', JSON.stringify(newAccounts));
+    localStorage.setItem('finney_net_worth_accounts', JSON.stringify(newAccounts));
   };
 
   const [rememberBlurState, setRememberBlurState] = useState(() => {
-    return localStorage.getItem('finhub_remember_blur_state') === 'true';
+    return localStorage.getItem('finney_remember_blur_state') === 'true';
   });
 
   const toggleRememberBlurState = () => {
     const nextVal = !rememberBlurState;
     setRememberBlurState(nextVal);
-    localStorage.setItem('finhub_remember_blur_state', String(nextVal));
+    localStorage.setItem('finney_remember_blur_state', String(nextVal));
     if (!nextVal) {
       localStorage.removeItem('finney_hide_net_worth');
-      localStorage.removeItem('finhub_hide_portfolio_values');
-      localStorage.removeItem('finhub_hide_holdings_values');
+      localStorage.removeItem('finney_hide_portfolio_values');
+      localStorage.removeItem('finney_hide_holdings_values');
     }
   };
 

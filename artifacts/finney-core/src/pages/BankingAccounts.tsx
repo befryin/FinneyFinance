@@ -5,6 +5,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { db, type Account } from '@/lib/db';
 import { formatCurrency } from '@/lib/csvUtils';
 import { Plus, Pencil, Trash2, Landmark } from 'lucide-react';
+import { Link } from 'wouter';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -14,7 +15,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
 
-const FINANCE_ACCOUNT_TYPES = ['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit'] as const;
+const FINANCE_ACCOUNT_TYPES = ['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit', 'Expenses'] as const;
 
 type AccountForm = {
   name: string; type: typeof FINANCE_ACCOUNT_TYPES[number]; currency: 'CAD' | 'USD';
@@ -122,7 +123,9 @@ export default function BankingAccounts() {
                     <Badge variant="outline" className="mb-2 text-xs font-normal">
                       {acct.type}
                     </Badge>
-                    <h3 className="font-semibold text-lg">{acct.name}</h3>
+                    <h3 className="font-semibold text-lg hover:text-primary transition-colors">
+                      <Link href={`/ledger?account=${acct.id}`}>{acct.name}</Link>
+                    </h3>
                     {acct.institution && <p className="text-xs text-muted-foreground">{acct.institution}</p>}
                   </div>
                   <div className="flex gap-1">
@@ -136,7 +139,14 @@ export default function BankingAccounts() {
                 </div>
                 <div className="mt-4 pt-4 border-t flex justify-between items-end">
                   <span className="text-xs text-muted-foreground">Balance</span>
-                  <span className="font-bold text-lg">{formatCurrency((acct.balances?.['CAD'] || 0) + (acct.balances?.['USD'] || 0), acct.currency)}</span>
+                  <span className="font-bold text-lg">
+                    {formatCurrency(
+                      acct.type === 'Expenses'
+                        ? Math.abs((acct.balances?.['CAD'] || 0) + (acct.balances?.['USD'] || 0))
+                        : (acct.balances?.['CAD'] || 0) + (acct.balances?.['USD'] || 0),
+                      acct.currency
+                    )}
+                  </span>
                 </div>
               </CardContent>
             </Card>

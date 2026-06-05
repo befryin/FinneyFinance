@@ -1,11 +1,20 @@
 import { Router } from "express";
-import { db, portfolios, accounts, transactions, holdings, accountPermissions, transactionTypes, securities, assetCategories } from "@workspace/db";
-import { eq, inArray, and } from "drizzle-orm";
+import { db, portfolios, accounts, transactions, holdings, accountPermissions, transactionTypes, securities, assetCategories, appSettings, cdsTaxBreakdowns, ledgerTransactions } from "@workspace/db";
+import { eq, inArray, and, gt, ne, or } from "drizzle-orm";
 import { requireAuth, AuthRequest } from "../middlewares/auth";
 import { calculateHoldings } from "@workspace/finance-logic";
+import fs from "fs";
+import path from "path";
+import { logger } from "../lib/logger";
 
 const router = Router();
 router.use(requireAuth);
+
+const YahooFinance = require("yahoo-finance2").default;
+const yahooFinance = new YahooFinance({ suppressNotices: ["yahooSurvey"] });
+
+const CACHE_DIR = path.join(process.cwd(), "data", "cached_profiles");
+fs.mkdirSync(CACHE_DIR, { recursive: true });
 
 // Helper to check if a user has access to an account
 async function checkAccountAccess(req: AuthRequest, accountId: string, level: "view" | "edit" = "view") {
@@ -65,6 +74,12 @@ router.get("/accounts", async (req: AuthRequest, res) => {
 
   // Calculate balances based on transactions
   const allTxs = await db.select().from(transactions).where(inArray(transactions.accountId, accountIds));
+  const allLedgerTxs = await db.select().from(ledgerTransactions).where(
+    or(
+      inArray(ledgerTransactions.accountId, accountIds),
+      inArray(ledgerTransactions.transferAccountId, accountIds)
+    )
+  );
   const allTxTypes = await db.select().from(transactionTypes);
   const txTypeMap = new Map<string, typeof allTxTypes[0]>();
   for (const t of allTxTypes) {
@@ -74,6 +89,11 @@ router.get("/accounts", async (req: AuthRequest, res) => {
   const balancesByAccount = new Map<string, Record<string, number>>();
   for (const id of accountIds) {
     balancesByAccount.set(id, {});
+  }
+
+  const accountCurrencyMap = new Map<string, string>();
+  for (const acct of filtered) {
+    accountCurrencyMap.set(acct.id, acct.currency);
   }
 
   for (const tx of allTxs) {
@@ -105,6 +125,21 @@ router.get("/accounts", async (req: AuthRequest, res) => {
       } else {
         bals[tx.currency] -= c;
       }
+    }
+  }
+
+  for (const tx of allLedgerTxs) {
+    if (balancesByAccount.has(tx.accountId)) {
+      const currency = accountCurrencyMap.get(tx.accountId) || 'CAD';
+      const bals = balancesByAccount.get(tx.accountId)!;
+      if (bals[currency] === undefined) bals[currency] = 0;
+      bals[currency] += tx.amount;
+    }
+    if (tx.transferAccountId && balancesByAccount.has(tx.transferAccountId)) {
+      const currency = accountCurrencyMap.get(tx.transferAccountId) || 'CAD';
+      const bals = balancesByAccount.get(tx.transferAccountId)!;
+      if (bals[currency] === undefined) bals[currency] = 0;
+      bals[currency] -= tx.amount;
     }
   }
 
@@ -273,105 +308,1048 @@ router.post("/transaction-types/:id/reassign-and-delete", async (req: AuthReques
   }
 });
 
+export async function fetchAndSaveFmpData(id: string): Promise<any> {
+  const sec = await db.select().from(securities).where(eq(securities.id, id)).get();
+  if (!sec) {
+    throw new Error("Security not found");
+  }
+
+  const settings = await db.select().from(appSettings).where(eq(appSettings.id, "default")).get();
+  const baseUrl = (settings?.fmpBaseUrl || "https://financialmodelingprep.com").trim().replace(/\/$/, "");
+  const apiKey = settings?.fmpApiKey?.trim();
+
+  if (!apiKey) {
+    throw new Error("FMP API Key not configured in Settings");
+  }
+
+  const symbol = sec.symbol;
+  const cleanSymbol = encodeURIComponent(symbol.trim().toUpperCase());
+
+  // 1. Fetch Profile Data
+  const profileUrl = `${baseUrl}/stable/profile?symbol=${cleanSymbol}&apikey=${apiKey}`;
+  const profileRes = await fetch(profileUrl);
+  if (!profileRes.ok) {
+    let errorDetails = "";
+    try {
+      const errJson = await profileRes.json() as any;
+      errorDetails = errJson["Error Message"] || errJson.error || JSON.stringify(errJson);
+    } catch (_) {
+      try {
+        errorDetails = await profileRes.text();
+      } catch (__) {}
+    }
+    throw new Error(`Failed to fetch FMP profile (HTTP ${profileRes.status}${errorDetails ? ': ' + errorDetails : ''})`);
+  }
+  const profileData = await profileRes.json() as any;
+  
+  if (profileData && profileData["Error Message"]) {
+    throw new Error(`FMP API Error: ${profileData["Error Message"]}`);
+  }
+
+  const profile = Array.isArray(profileData) ? profileData[0] : null;
+
+  if (!profile) {
+    throw new Error(`No FMP profile found for symbol ${symbol}`);
+  }
+
+  // 2. Fetch ETF details if applicable
+  const isEtf = profile.isEtf || profile.isFund || sec.type.toUpperCase() === "ETF";
+  
+  let sectorWeights: any[] = [];
+  let countryWeights: any[] = [];
+  let holdingsList: any[] = [];
+  let etfMer: number | null = null;
+
+  if (isEtf) {
+    // Fetch Sector Weightings
+    try {
+      const sectorUrl = `${baseUrl}/stable/etf/sector-weightings?symbol=${cleanSymbol}&apikey=${apiKey}`;
+      const res = await fetch(sectorUrl);
+      if (res.ok) {
+        const data = await res.json() as any;
+        if (data && data["Error Message"]) {
+          logger.error(`FMP Sector Weightings API error for ${symbol}: ${data["Error Message"]}`);
+        } else {
+          sectorWeights = data as any[];
+        }
+      } else {
+        logger.error(`FMP Sector Weightings fetch failed for ${symbol} with HTTP ${res.status}`);
+      }
+    } catch (e) {
+      logger.error(`FMP Sector Weightings fetch failed for ${symbol}: ${e}`);
+    }
+
+    // Fetch Country Weightings
+    try {
+      const countryUrl = `${baseUrl}/stable/etf/country-weightings?symbol=${cleanSymbol}&apikey=${apiKey}`;
+      const res = await fetch(countryUrl);
+      if (res.ok) {
+        const data = await res.json() as any;
+        if (data && data["Error Message"]) {
+          logger.error(`FMP Country Weightings API error for ${symbol}: ${data["Error Message"]}`);
+        } else {
+          countryWeights = data as any[];
+        }
+      } else {
+        logger.error(`FMP Country Weightings fetch failed for ${symbol} with HTTP ${res.status}`);
+      }
+    } catch (e) {
+      logger.error(`FMP Country Weightings fetch failed for ${symbol}: ${e}`);
+    }
+
+    // Fetch Holdings
+    try {
+      const holdingsUrl = `${baseUrl}/stable/etf/holdings?symbol=${cleanSymbol}&apikey=${apiKey}`;
+      const res = await fetch(holdingsUrl);
+      if (res.ok) {
+        const data = await res.json() as any;
+        if (data && data["Error Message"]) {
+          logger.error(`FMP Holdings API error for ${symbol}: ${data["Error Message"]}`);
+        } else {
+          holdingsList = data as any[];
+        }
+      } else {
+        logger.error(`FMP Holdings fetch failed for ${symbol} with HTTP ${res.status}`);
+      }
+    } catch (e) {
+      logger.error(`FMP Holdings fetch failed for ${symbol}: ${e}`);
+    }
+
+    // Fetch ETF Info (for Expense Ratio / MER)
+    try {
+      const infoUrl1 = `${baseUrl}/stable/etf/info?symbol=${cleanSymbol}&apikey=${apiKey}`;
+      let infoRes = await fetch(infoUrl1);
+      if (!infoRes.ok) {
+        const infoUrl2 = `${baseUrl}/api/v4/etf-info?symbol=${cleanSymbol}&apikey=${apiKey}`;
+        infoRes = await fetch(infoUrl2);
+      }
+      if (infoRes.ok) {
+        const infoData = await infoRes.json() as any;
+        if (infoData && infoData["Error Message"]) {
+          logger.error(`FMP ETF Info API error for ${symbol}: ${infoData["Error Message"]}`);
+        } else {
+          const info = Array.isArray(infoData) ? infoData[0] : infoData;
+          if (info && info.expenseRatio != null) {
+            const ratio = parseFloat(info.expenseRatio);
+            if (ratio < 0.05) {
+              etfMer = ratio * 100;
+            } else {
+              etfMer = ratio;
+            }
+          }
+        }
+      }
+    } catch (e) {
+      logger.error(`FMP ETF Info fetch failed for ${symbol}: ${e}`);
+    }
+  }
+
+  // 3. Map Allocations to assetCategories
+  const allCats = await db.select().from(assetCategories);
+  const catMap = new Map(allCats.map(c => [c.name.toLowerCase(), c.id]));
+  const getCatId = (name: string) => catMap.get(name.toLowerCase()) || null;
+
+  const canEqId = getCatId("Canadian Equity");
+  const usEqId = getCatId("US Equity");
+  const intEqId = getCatId("International Equity");
+  const fiId = getCatId("Fixed Income");
+  const cashId = getCatId("Cash");
+  const reId = getCatId("Real Estate");
+  const cryptoId = getCatId("Crypto");
+  const otherId = getCatId("Other");
+
+  function parseWeight(val: any): number {
+    if (val == null) return 0;
+    let num = 0;
+    if (typeof val === 'number') {
+      num = val;
+    } else if (typeof val === 'string') {
+      num = parseFloat(val.replace('%', '').trim());
+    }
+    if (isNaN(num)) return 0;
+    return num / 100.0;
+  }
+
+  const computedAllocations: { categoryId: string, weight: number }[] = [];
+
+  if (!isEtf) {
+    let allocatedCatId = usEqId;
+    const industry = (profile.industry || "").toLowerCase();
+    const sector = (profile.sector || "").toLowerCase();
+    const country = (profile.country || "").toLowerCase();
+
+    if (industry.includes("reit") || sector.includes("real estate")) {
+      allocatedCatId = reId || otherId;
+    } else if (industry.includes("cryptocurrency") || symbol.includes("BTC") || symbol.includes("ETH")) {
+      allocatedCatId = cryptoId || otherId;
+    } else {
+      if (symbol.endsWith(".TO") || symbol.endsWith(".V") || country === "ca" || country === "canada") {
+        allocatedCatId = canEqId;
+      } else if (country === "us" || country === "united states" || profile.exchangeShortName === "NYSE" || profile.exchangeShortName === "NASDAQ") {
+        allocatedCatId = usEqId;
+      } else {
+        allocatedCatId = intEqId;
+      }
+    }
+
+    if (allocatedCatId) {
+      computedAllocations.push({ categoryId: allocatedCatId, weight: 1.0 });
+    }
+  } else {
+    const fundName = (profile.companyName || "").toLowerCase();
+    const fundDesc = (profile.description || "").toLowerCase();
+    const fundIndustry = (profile.industry || "").toLowerCase();
+
+    const isBondEtf = 
+      (fundName.includes("bond") || fundName.includes("fixed income") || fundName.includes("treasury") || fundName.includes("aggregate") || fundDesc.includes("aggregate bond") || fundIndustry.includes("government bonds") || fundIndustry.includes("fixed income")) &&
+      !(fundName.includes("equity") || fundName.includes("stock") || fundName.includes("all-in-one") || fundName.includes("growth") || fundName.includes("balanced") || symbol === "VGRO.TO" || symbol === "XEQT.TO");
+
+    if (isBondEtf && fiId) {
+      computedAllocations.push({ categoryId: fiId, weight: 1.0 });
+    } else {
+      let fixedIncomeWeight = 0;
+      let cashWeight = 0;
+
+      const bondKeywords = ["bond", "treasury", "deb", "note", "debt", "corp", "govt", "government", "fixed income", "vab.to", "zag.to", "xbb.to", "vbg.to", "vbu.to"];
+      const cashKeywords = ["cash", "money market", "savings", "cad", "usd", "eur", "cash equivalents", "cash & equivalents"];
+
+      for (const hold of holdingsList) {
+        const holdName = (hold.name || "").toLowerCase();
+        const holdSym = (hold.asset || "").toLowerCase();
+        const w = parseWeight(hold.weightPercentage);
+
+        const isBondHolding = bondKeywords.some(kw => holdName.includes(kw) || holdSym.includes(kw));
+        const isCashHolding = cashKeywords.some(kw => holdName.includes(kw) || holdSym.includes(kw));
+
+        if (isBondHolding) {
+          fixedIncomeWeight += w;
+        } else if (isCashHolding) {
+          cashWeight += w;
+        }
+      }
+
+      const totalNonEquity = fixedIncomeWeight + cashWeight;
+      const equityWeight = Math.max(0, 1.0 - totalNonEquity);
+
+      let canadaWeight = 0;
+      let usWeight = 0;
+      let intlWeight = 0;
+
+      for (const cw of countryWeights) {
+        const country = (cw.country || "").toLowerCase();
+        const w = parseWeight(cw.weightPercentage);
+
+        if (country === "canada") {
+          canadaWeight += w;
+        } else if (country === "united states" || country === "us") {
+          usWeight += w;
+        } else {
+          intlWeight += w;
+        }
+      }
+
+      const totalCountry = canadaWeight + usWeight + intlWeight;
+
+      if (totalCountry > 0) {
+        const canRatio = canadaWeight / totalCountry;
+        const usRatio = usWeight / totalCountry;
+        const intlRatio = intlWeight / totalCountry;
+
+        if (canEqId && canRatio > 0) computedAllocations.push({ categoryId: canEqId, weight: Number((equityWeight * canRatio).toFixed(4)) });
+        if (usEqId && usRatio > 0) computedAllocations.push({ categoryId: usEqId, weight: Number((equityWeight * usRatio).toFixed(4)) });
+        if (intEqId && intlRatio > 0) computedAllocations.push({ categoryId: intEqId, weight: Number((equityWeight * intlRatio).toFixed(4)) });
+      } else {
+        let fallbackEqId = usEqId;
+        if (symbol.endsWith(".TO") || symbol.endsWith(".V")) {
+          fallbackEqId = canEqId;
+        }
+        if (fallbackEqId) {
+          computedAllocations.push({ categoryId: fallbackEqId, weight: Number(equityWeight.toFixed(4)) });
+        }
+      }
+
+      if (fiId && fixedIncomeWeight > 0) computedAllocations.push({ categoryId: fiId, weight: Number(fixedIncomeWeight.toFixed(4)) });
+      if (cashId && cashWeight > 0) computedAllocations.push({ categoryId: cashId, weight: Number(cashWeight.toFixed(4)) });
+    }
+  }
+
+  // 4. Update Database
+  const updateObj: any = {};
+  
+  if (computedAllocations.length > 0) {
+    updateObj.assetAllocations = JSON.stringify(computedAllocations);
+  }
+  if (sectorWeights.length > 0) {
+    updateObj.sectorWeightings = JSON.stringify(
+      sectorWeights.map(sw => ({
+        sector: sw.sector,
+        weight: parseWeight(sw.weightPercentage)
+      }))
+    );
+  }
+  if (countryWeights.length > 0) {
+    updateObj.geographicWeightings = JSON.stringify(
+      countryWeights.map(cw => ({
+        country: cw.country,
+        weight: parseWeight(cw.weightPercentage)
+      }))
+    );
+  }
+  const expenseRatio = profile.expenseRatio !== undefined ? profile.expenseRatio : profile.expense_ratio;
+  if (etfMer !== null) {
+    updateObj.mer = etfMer;
+  } else if (expenseRatio != null) {
+    const ratio = parseFloat(expenseRatio);
+    updateObj.mer = ratio < 0.05 ? ratio * 100 : ratio;
+  }
+  const lastDiv = profile.lastDividend !== undefined ? profile.lastDividend : profile.lastDiv;
+  if (lastDiv != null && profile.price != null && profile.price > 0) {
+    updateObj.yield = Number(((lastDiv / profile.price) * 100).toFixed(4));
+  }
+  if (profile.description) {
+    updateObj.summary = profile.description;
+  }
+  if (profile.companyName) {
+    updateObj.name = profile.companyName;
+  }
+  if (profile.website) {
+    updateObj.homepageUrl = profile.website;
+  }
+
+  if (Object.keys(updateObj).length > 0) {
+    await db.update(securities).set(updateObj).where(eq(securities.id, id));
+  }
+
+  return updateObj;
+}
+
 // POST /securities/:id/update-allocation
 router.post("/securities/:id/update-allocation", async (req: AuthRequest, res) => {
-  const { id } = req.params;
+  const id = req.params.id as string;
   try {
     const sec = await db.select().from(securities).where(eq(securities.id, id)).get();
     if (!sec) {
       res.status(404).json({ error: "Security not found" });
       return;
     }
-    const url = sec.portfolioInfoUrl;
-    if (!url) {
-      res.status(400).json({ error: "No portfolio info URL defined for this security" });
-      return;
-    }
-
-    // Perform the scrape
-    const response = await fetch(url, {
-      headers: { "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36" }
+    
+    await fetchAndSaveFmpData(id);
+    
+    const updatedSec = await db.select().from(securities).where(eq(securities.id, id)).get();
+    res.json({
+      success: true,
+      name: updatedSec?.name,
+      assetAllocations: updatedSec?.assetAllocations ? JSON.parse(updatedSec.assetAllocations) : null,
+      mer: updatedSec?.mer,
+      yield: updatedSec?.yield,
+      summary: updatedSec?.summary,
+      sectorWeightings: updatedSec?.sectorWeightings ? JSON.parse(updatedSec.sectorWeightings) : null,
+      geographicWeightings: updatedSec?.geographicWeightings ? JSON.parse(updatedSec.geographicWeightings) : null
     });
-    if (!response.ok) {
-      res.status(502).json({ error: `Failed to fetch source page (HTTP ${response.status})` });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// POST /securities/:id/update-security-info
+router.post("/securities/:id/update-security-info", async (req: AuthRequest, res) => {
+  const id = req.params.id as string;
+  const { symbol, name, mer, yield: yld, summary, assetAllocations } = req.body;
+
+  if (!symbol || !symbol.trim()) {
+    res.status(400).json({ error: "Symbol is required" });
+    return;
+  }
+
+  try {
+    // 1. Get the current security
+    const currentSec = await db.select().from(securities).where(eq(securities.id, id)).get();
+    if (!currentSec) {
+      res.status(404).json({ error: "Security not found" });
       return;
     }
-    const html = await response.text();
 
-    // Fetch all asset categories from DB so we can try to match them
-    const allCats = await db.select().from(assetCategories);
-    const catMap = new Map(allCats.map(c => [c.name.toLowerCase(), c.id]));
+    const newSymbol = symbol.trim().toUpperCase();
+    const newName = name?.trim() || currentSec.name;
 
-    // We can run regex matches to find percentages.
-    const foundAllocations: { categoryId: string, weight: number }[] = [];
-    let totalWeight = 0;
+    // 2. Check if another security already has the new symbol
+    const existingSec = await db
+      .select()
+      .from(securities)
+      .where(and(eq(securities.symbol, newSymbol), ne(securities.id, id)))
+      .get();
 
-    // Loop over categories and look for matches in the page
-    for (const cat of allCats) {
-      // Look for: category name followed by whitespace/colon/dashes, then a percentage number
-      const regexPatterns = [
-        new RegExp(`${cat.name}\\s*[:\\-]?\\s*(\\d+(?:\\.\\d+)?)%`, "i"),
-        new RegExp(`(\\d+(?:\\.\\d+)?)%\\s*(?:in|of)?\\s*${cat.name}`, "i"),
-        new RegExp(`"${cat.name}"\\s*:\\s*(\\d+(?:\\.\\d+)?)`, "i"), // JSON style
-        new RegExp(`'${cat.name}'\\s*:\\s*(\\d+(?:\\.\\d+)?)`, "i")
-      ];
-      for (const pattern of regexPatterns) {
-        const match = html.match(pattern);
-        if (match && match[1]) {
-          const val = parseFloat(match[1]);
-          if (val > 0 && val <= 100) {
-            const weight = val / 100.0;
-            foundAllocations.push({ categoryId: cat.id, weight });
-            totalWeight += weight;
-            break; // category matched
-          }
-        }
+    let merged = false;
+    let finalSecurityId = id;
+
+    if (existingSec) {
+      // MERGE CASE
+      merged = true;
+      finalSecurityId = existingSec.id;
+
+      // Find all accounts affected by transactions referencing the old security
+      const oldTxs = await db.select({ accountId: transactions.accountId }).from(transactions).where(eq(transactions.securityId, id));
+      const affectedAccountIds = [...new Set(oldTxs.map(t => t.accountId))];
+
+      // Update all transactions referencing the old security to point to the existing security
+      await db.update(transactions)
+        .set({ securityId: existingSec.id })
+        .where(eq(transactions.securityId, id));
+
+      // Delete the holdings that refer to the old security
+      await db.delete(holdings).where(eq(holdings.securityId, id));
+
+      // Delete the old security record
+      await db.delete(securities).where(eq(securities.id, id));
+
+      // Update the existing security record with the new name, mer, yield, summary, allocations if provided
+      const updateObj: any = {};
+      if (newName) updateObj.name = newName;
+      if (mer !== undefined) updateObj.mer = mer;
+      if (yld !== undefined) updateObj.yield = yld;
+      if (summary !== undefined) updateObj.summary = summary;
+      if (assetAllocations !== undefined) updateObj.assetAllocations = assetAllocations;
+
+      if (Object.keys(updateObj).length > 0) {
+        await db.update(securities).set(updateObj).where(eq(securities.id, existingSec.id));
+      }
+
+      // Recalculate holdings for all affected accounts to ensure averages, shares etc. are updated
+      for (const accId of affectedAccountIds) {
+        await recalculateAccountHoldings(accId);
+      }
+    } else {
+      // STANDARD RENAME / UPDATE CASE
+      const updateObj: any = {
+        symbol: newSymbol,
+        name: newName,
+        mer: mer !== undefined ? mer : null,
+        yield: yld !== undefined ? yld : null,
+        summary: summary !== undefined ? summary : null,
+        assetAllocations: assetAllocations !== undefined ? assetAllocations : null
+      };
+
+      await db.update(securities).set(updateObj).where(eq(securities.id, id));
+
+      // Recalculate holdings for any accounts that hold this security to make sure names, symbols and totals sync up properly.
+      const affectedTxs = await db.select({ accountId: transactions.accountId }).from(transactions).where(eq(transactions.securityId, id));
+      const affectedAccountIds = [...new Set(affectedTxs.map(t => t.accountId))];
+      for (const accId of affectedAccountIds) {
+        await recalculateAccountHoldings(accId);
       }
     }
 
-    // Fallback: If we couldn't match anything, look for common asset class keywords
-    if (foundAllocations.length === 0) {
-      const fallbackMappings = [
-        { keywords: ["equity", "stock", "shares"], catId: catMap.get("equity") || catMap.get("stocks") },
-        { keywords: ["fixed income", "bond", "debt"], catId: catMap.get("fixed income") || catMap.get("bonds") },
-        { keywords: ["cash", "money market"], catId: catMap.get("cash") },
-        { keywords: ["real estate", "reit"], catId: catMap.get("real estate") }
-      ];
+    const finalSec = await db.select().from(securities).where(eq(securities.id, finalSecurityId)).get();
+    res.json({
+      success: true,
+      merged,
+      security: finalSec
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
 
-      for (const fallback of fallbackMappings) {
-        if (!fallback.catId) continue;
-        for (const kw of fallback.keywords) {
-          const pattern = new RegExp(`${kw}\\s*[:\\-]?\\s*(\\d+(?:\\.\\d+)?)%`, "i");
-          const match = html.match(pattern);
-          if (match && match[1]) {
-            const val = parseFloat(match[1]);
-            if (val > 0 && val <= 100) {
-              const weight = val / 100.0;
-              foundAllocations.push({ categoryId: fallback.catId, weight });
-              totalWeight += weight;
-              break;
-            }
-          }
-        }
-      }
+// GET /securities/:id/fmp-raw-data
+router.get("/securities/:id/fmp-raw-data", async (req: AuthRequest, res) => {
+  const id = req.params.id as string;
+  const endpoint = req.query.endpoint as string;
+  
+  try {
+    const sec = await db.select().from(securities).where(eq(securities.id, id)).get();
+    if (!sec) {
+      res.status(404).json({ error: "Security not found" });
+      return;
     }
 
-    // Normalize weights to sum to 100% if they are close
-    if (foundAllocations.length > 0) {
-      if (Math.abs(totalWeight - 1.0) < 0.15) {
-        foundAllocations.forEach(a => {
-          a.weight = Number((a.weight / totalWeight).toFixed(4));
-        });
+    const settings = await db.select().from(appSettings).where(eq(appSettings.id, "default")).get();
+    const baseUrl = (settings?.fmpBaseUrl || "https://financialmodelingprep.com").trim().replace(/\/$/, "");
+    const apiKey = settings?.fmpApiKey?.trim();
+
+    if (!apiKey) {
+      res.status(400).json({ error: "FMP API Key not configured in Settings" });
+      return;
+    }
+
+    const cleanSymbol = encodeURIComponent(sec.symbol.trim().toUpperCase());
+    let url = "";
+
+    if (endpoint === "profile") {
+      url = `${baseUrl}/stable/profile?symbol=${cleanSymbol}&apikey=${apiKey}`;
+    } else if (endpoint === "sector-weightings") {
+      url = `${baseUrl}/stable/etf/sector-weightings?symbol=${cleanSymbol}&apikey=${apiKey}`;
+    } else if (endpoint === "country-weightings") {
+      url = `${baseUrl}/stable/etf/country-weightings?symbol=${cleanSymbol}&apikey=${apiKey}`;
+    } else if (endpoint === "holdings") {
+      url = `${baseUrl}/stable/etf/holdings?symbol=${cleanSymbol}&apikey=${apiKey}`;
+    } else if (endpoint === "info") {
+      url = `${baseUrl}/stable/etf/info?symbol=${cleanSymbol}&apikey=${apiKey}`;
+    } else {
+      res.status(400).json({ error: "Invalid FMP endpoint specified" });
+      return;
+    }
+
+    const fmpRes = await fetch(url);
+    if (!fmpRes.ok) {
+      if (endpoint === "info") {
+        const fallbackUrl = `${baseUrl}/api/v4/etf-info?symbol=${cleanSymbol}&apikey=${apiKey}`;
+        const fallbackRes = await fetch(fallbackUrl);
+        if (fallbackRes.ok) {
+          const data = await fallbackRes.json() as any;
+          if (data && data["Error Message"]) {
+            res.status(400).json({ error: data["Error Message"] });
+            return;
+          }
+          res.json(data);
+          return;
+        }
       }
       
-      const jsonAlloc = JSON.stringify(foundAllocations);
-      await db.update(securities).set({ assetAllocations: jsonAlloc }).where(eq(securities.id, id));
-      res.json({ success: true, assetAllocations: foundAllocations });
+      let errorDetails = "";
+      try {
+        const errJson = await fmpRes.json() as any;
+        errorDetails = errJson["Error Message"] || errJson.error || JSON.stringify(errJson);
+      } catch (_) {
+        try {
+          errorDetails = await fmpRes.text();
+        } catch (__) {}
+      }
+      res.status(fmpRes.status).json({ error: `FMP API returned HTTP ${fmpRes.status}${errorDetails ? ': ' + errorDetails : ''}` });
       return;
     }
 
-    res.status(422).json({ error: "Could not extract asset allocations from URL content automatically. Please enter weights manually." });
+    const data = await fmpRes.json() as any;
+    if (data && data["Error Message"]) {
+      res.status(400).json({ error: data["Error Message"] });
+      return;
+    }
+    res.json(data);
   } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// GET /securities/:id/cached-profile (deprecated, return empty page with explanation)
+router.get("/securities/:id/cached-profile", async (req: AuthRequest, res) => {
+  res.setHeader("Content-Type", "text/html");
+  res.send("<html><body><h3>FMP API mode is active</h3><p>Flat-file HTML caching has been disabled in favor of dynamic FMP components.</p></body></html>");
+});
+
+// POST /securities/:id/refresh-profile-cache (legacy endpoint redirect)
+router.post("/securities/:id/refresh-profile-cache", async (req: AuthRequest, res) => {
+  const id = req.params.id as string;
+  try {
+    await fetchAndSaveFmpData(id);
+    res.json({ success: true });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// POST /securities/:id/refresh-fmp-data
+router.post("/securities/:id/refresh-fmp-data", async (req: AuthRequest, res) => {
+  const id = req.params.id as string;
+  try {
+    await fetchAndSaveFmpData(id);
+    res.json({ success: true });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// GET /securities/:id/yahoo-raw-data
+router.get("/securities/:id/yahoo-raw-data", async (req: AuthRequest, res) => {
+  const id = req.params.id as string;
+  try {
+    const sec = await db.select().from(securities).where(eq(securities.id, id)).get();
+    if (!sec) {
+      res.status(404).json({ error: "Security not found" });
+      return;
+    }
+    const symbol = sec.symbol;
+    const cleanSymbol = symbol.trim().toUpperCase();
+
+    const data = await yahooFinance.quoteSummary(cleanSymbol, {
+      modules: [
+        'summaryDetail',
+        'assetProfile',
+        'defaultKeyStatistics',
+        'topHoldings',
+        'fundProfile',
+        'fundPerformance',
+        'price'
+      ]
+    });
+    res.json(data);
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// POST /securities/:id/refresh-yahoo-data
+router.post("/securities/:id/refresh-yahoo-data", async (req: AuthRequest, res) => {
+  const id = req.params.id as string;
+  try {
+    await fetchAndSaveYahooData(id);
+    res.json({ success: true });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+export async function fetchAndSaveYahooData(id: string): Promise<any> {
+  const sec = await db.select().from(securities).where(eq(securities.id, id)).get();
+  if (!sec) {
+    throw new Error("Security not found");
+  }
+
+  const symbol = sec.symbol;
+  const cleanSymbol = symbol.trim().toUpperCase();
+
+  const data = await yahooFinance.quoteSummary(cleanSymbol, {
+    modules: [
+      'summaryDetail',
+      'assetProfile',
+      'defaultKeyStatistics',
+      'topHoldings',
+      'fundProfile',
+      'price'
+    ]
+  });
+
+  const isEtf = data.fundProfile?.legalType === "Exchange Traded Fund" || sec.type.toUpperCase() === "ETF";
+
+  let mer: number | null = null;
+  const rawMer = data.defaultKeyStatistics?.expenseRatio ?? data.fundProfile?.feesExpensesInvestment?.annualReportExpenseRatio;
+  if (rawMer != null) {
+    mer = Number((rawMer * 100).toFixed(4));
+  }
+
+  let yld: number | null = null;
+  const rawYield = data.summaryDetail?.yield ?? data.summaryDetail?.dividendYield ?? data.defaultKeyStatistics?.yield;
+  if (rawYield != null) {
+    yld = Number((rawYield * 100).toFixed(4));
+  }
+
+  const name = data.price?.longName || data.price?.shortName || sec.name;
+  const summary = data.assetProfile?.longBusinessSummary || data.assetProfile?.description || sec.summary;
+  const homepageUrl = data.assetProfile?.website || sec.homepageUrl;
+
+  const computedAllocations: any[] = [];
+  const allCats = await db.select().from(assetCategories);
+  const catMap = new Map(allCats.map(c => [c.name.toLowerCase(), c.id]));
+
+  const canEqId = catMap.get("canadian equity");
+  const usEqId = catMap.get("us equity");
+  const intEqId = catMap.get("international equity");
+  const fiId = catMap.get("fixed income");
+  const cashId = catMap.get("cash");
+
+  const cashPos = data.topHoldings?.cashPosition ?? 0;
+  const bondPos = data.topHoldings?.bondPosition ?? 0;
+  const stockPos = data.topHoldings?.stockPosition ?? 0;
+
+  if (isEtf) {
+    const cashWeight = cashPos;
+    const fixedIncomeWeight = bondPos;
+    const equityWeight = Math.max(0, 1.0 - cashWeight - fixedIncomeWeight);
+
+    let canadaWeight = 0;
+    let usWeight = 0;
+    let intlWeight = 0;
+
+    const holdingsList = data.topHoldings?.holdings || [];
+    for (const h of holdingsList) {
+      const nameStr = (h.holdingName || "").toLowerCase();
+      const symStr = (h.symbol || "").toLowerCase();
+      const weight = h.holdingPercent || 0;
+
+      if (nameStr.includes("canada") || nameStr.includes("canadian") || symStr.endsWith(".to") || symStr.endsWith(".v") || symStr === "vcn" || symStr === "xiu") {
+        canadaWeight += weight;
+      } else if (nameStr.includes("us") || nameStr.includes("u.s.") || nameStr.includes("s&p 500") || symStr.endsWith(".us") || symStr === "vti" || symStr === "voo" || symStr === "ivv" || symStr === "vun") {
+        usWeight += weight;
+      } else if (nameStr.includes("dev") || nameStr.includes("international") || nameStr.includes("europe") || nameStr.includes("asia") || nameStr.includes("emerging") || symStr === "viu" || symStr === "vee" || symStr === "vxus") {
+        intlWeight += weight;
+      } else {
+        if (symStr.endsWith(".to") || symStr.endsWith(".v")) {
+          canadaWeight += weight;
+        } else {
+          usWeight += weight;
+        }
+      }
+    }
+
+    const totalCountry = canadaWeight + usWeight + intlWeight;
+    if (totalCountry > 0) {
+      const canRatio = canadaWeight / totalCountry;
+      const usRatio = usWeight / totalCountry;
+      const intlRatio = intlWeight / totalCountry;
+
+      if (canEqId && canRatio > 0) computedAllocations.push({ categoryId: canEqId, weight: Number((equityWeight * canRatio).toFixed(4)) });
+      if (usEqId && usRatio > 0) computedAllocations.push({ categoryId: usEqId, weight: Number((equityWeight * usRatio).toFixed(4)) });
+      if (intEqId && intlRatio > 0) computedAllocations.push({ categoryId: intEqId, weight: Number((equityWeight * intlRatio).toFixed(4)) });
+    } else {
+      let fallbackEqId = usEqId;
+      if (cleanSymbol.endsWith(".TO") || cleanSymbol.endsWith(".V")) {
+        fallbackEqId = canEqId;
+      }
+      if (fallbackEqId) {
+        computedAllocations.push({ categoryId: fallbackEqId, weight: Number(equityWeight.toFixed(4)) });
+      }
+    }
+
+    if (fiId && fixedIncomeWeight > 0) computedAllocations.push({ categoryId: fiId, weight: Number(fixedIncomeWeight.toFixed(4)) });
+    if (cashId && cashWeight > 0) computedAllocations.push({ categoryId: cashId, weight: Number(cashWeight.toFixed(4)) });
+  } else {
+    let categoryId = usEqId;
+    if (cleanSymbol.endsWith(".TO") || cleanSymbol.endsWith(".V")) {
+      categoryId = canEqId;
+    } else if (data.price?.exchange === "PNK" || data.price?.exchange === "LSE") {
+      categoryId = intEqId;
+    }
+    if (categoryId) {
+      computedAllocations.push({ categoryId, weight: 1.0 });
+    }
+  }
+
+  let sectorWeightings: any[] = [];
+  const rawSectors = data.topHoldings?.sectorWeightings || [];
+  for (const item of rawSectors) {
+    const entry = Object.entries(item)[0];
+    if (entry) {
+      const [key, val] = entry;
+      const readableName = key
+        .replace(/_/g, ' ')
+        .replace(/\b\w/g, c => c.toUpperCase());
+      sectorWeightings.push({
+        sector: readableName,
+        weight: Number((Number(val) * 100).toFixed(4))
+      });
+    }
+  }
+
+  const updateObj: any = {};
+  if (computedAllocations.length > 0) updateObj.assetAllocations = JSON.stringify(computedAllocations);
+  if (sectorWeightings.length > 0) updateObj.sectorWeightings = JSON.stringify(sectorWeightings);
+  updateObj.geographicWeightings = null;
+  if (mer !== null) updateObj.mer = mer;
+  if (yld !== null) updateObj.yield = yld;
+  if (name) updateObj.name = name;
+  if (summary) updateObj.summary = summary;
+  if (homepageUrl) updateObj.homepageUrl = homepageUrl;
+
+  if (Object.keys(updateObj).length > 0) {
+    await db.update(securities).set(updateObj).where(eq(securities.id, id));
+  }
+
+  return updateObj;
+}
+
+export async function runStartupProfileCaching() {
+  try {
+    const settings = await db.select().from(appSettings).where(eq(appSettings.id, "default")).get();
+    const apiKey = settings?.fmpApiKey?.trim();
+    if (!apiKey) {
+      logger.info("FMP API Key not configured. Skipping background FMP data refresh on startup.");
+      return;
+    }
+
+    const activeSecuritiesList = await db
+      .select({ id: securities.id })
+      .from(securities)
+      .innerJoin(holdings, eq(securities.id, holdings.securityId))
+      .where(gt(holdings.shares, 0));
+
+    logger.info(`Starting background FMP data refresh check for ${activeSecuritiesList.length} active holdings...`);
+    
+    // We only refresh if needed, i.e. if the security details are missing FMP data
+    for (const sec of activeSecuritiesList) {
+      try {
+        const fullSec = await db.select().from(securities).where(eq(securities.id, sec.id)).get();
+        // If allocations are missing, fetch
+        if (fullSec && (!fullSec.assetAllocations || !fullSec.summary)) {
+          await fetchAndSaveFmpData(sec.id);
+        }
+      } catch (err: any) {
+        logger.error(`Failed background FMP fetch for security ID ${sec.id}: ${err.message}`);
+      }
+    }
+    logger.info("Background FMP data refresh check completed.");
+  } catch (err: any) {
+    logger.error(`Error in background startup FMP refresh: ${err.message}`);
+  }
+}
+
+async function ensureReinvestedCapitalGainType() {
+  const existing = await db.select().from(transactionTypes).where(eq(transactionTypes.name, "Reinvested Capital Gain"));
+  if (existing.length === 0) {
+    logger.info("Seeding transaction type: Reinvested Capital Gain");
+    await db.insert(transactionTypes).values({
+      id: crypto.randomUUID(),
+      name: "Reinvested Capital Gain",
+      cashImpact: "none",
+      costBasisImpact: "increase",
+      sharesImpact: "none",
+      isSystem: true
+    });
+  }
+}
+
+router.post("/accounts/:accountId/process-cds", async (req: AuthRequest, res) => {
+  const accountId = req.params.accountId as string;
+  const canEdit = await checkAccountAccess(req, accountId, "edit");
+  if (!canEdit) {
+    res.status(403).json({ error: "Forbidden" });
+    return;
+  }
+
+  const { pdfDirectory } = req.body;
+  const directory = pdfDirectory || "";
+
+  if (!fs.existsSync(directory)) {
+    res.status(400).json({ error: `Directory not found: ${directory}` });
+    return;
+  }
+
+  // Set up chunked streaming
+  res.setHeader("Content-Type", "application/json-stream");
+  res.setHeader("Cache-Control", "no-cache");
+  res.setHeader("Connection", "keep-alive");
+
+  // Fetch Canadian holdings in this account to check against
+  const accHoldings = await db.select().from(holdings).where(eq(holdings.accountId, accountId));
+  const accSecurities = await db.select().from(securities);
+  const secMap = new Map(accSecurities.map(s => [s.id, s]));
+
+  // Clean symbols of holdings to match CDS (e.g. VGRO.TO -> VGRO)
+  const canadianHoldingTickers = new Set<string>();
+  for (const h of accHoldings) {
+    const sec = secMap.get(h.securityId);
+    if (sec && sec.currency === 'CAD') {
+      const cleanSymbol = sec.symbol.split('.')[0].toUpperCase();
+      canadianHoldingTickers.add(cleanSymbol);
+    }
+  }
+
+  logger.info(`Starting CDS PDF parse process for account ${accountId} in dir ${directory}`);
+
+  // Spawn the python process
+  const { spawn } = require("child_process");
+  const readline = require("readline");
+  const scriptPath = path.join(process.cwd(), "scripts", "extract_cds.py");
+
+  const pyProcess = spawn("python", [scriptPath, directory]);
+
+  const rl = readline.createInterface({
+    input: pyProcess.stdout,
+    terminal: false
+  });
+
+  rl.on("line", async (line: string) => {
+    try {
+      const data = JSON.parse(line);
+      res.write(JSON.stringify(data) + "\n");
+
+      // Save parsed data to DB on "completed" status
+      if (data.status === "completed") {
+        const { ticker, year, method, totalDistribution, filename, pdfPath, boxes } = data;
+        const cleanTicker = ticker.trim().toUpperCase();
+
+        // Map box values
+        const boxColumns = [21, 23, 24, 25, 26, 29, 30, 31, 33, 34, 37, 38, 39, 42, 49, 50, 51];
+        const boxData: any = {};
+        for (const num of boxColumns) {
+          boxData[`box${num}`] = boxes[num.toString()] || 0.0;
+        }
+
+        // Check if already exists in DB
+        const existing = await db.select().from(cdsTaxBreakdowns).where(
+          and(
+            eq(cdsTaxBreakdowns.ticker, cleanTicker),
+            eq(cdsTaxBreakdowns.year, parseInt(year)),
+            eq(cdsTaxBreakdowns.filename, filename)
+          )
+        );
+
+        if (existing.length > 0) {
+          await db.update(cdsTaxBreakdowns)
+            .set({
+              method,
+              totalDistribution: parseFloat(totalDistribution) || 0.0,
+              ...boxData,
+              pdfPath,
+              fetchedAt: new Date().toISOString()
+            })
+            .where(eq(cdsTaxBreakdowns.id, existing[0].id));
+        } else {
+          await db.insert(cdsTaxBreakdowns)
+            .values({
+              id: crypto.randomUUID(),
+              ticker: cleanTicker,
+              year: parseInt(year),
+              method,
+              totalDistribution: parseFloat(totalDistribution) || 0.0,
+              ...boxData,
+              filename,
+              pdfPath,
+              fetchedAt: new Date().toISOString()
+            });
+        }
+      }
+    } catch (err: any) {
+      logger.error(`Error processing streamed CDS log line: ${err.message}`);
+    }
+  });
+
+  pyProcess.stderr.on("data", (data: any) => {
+    logger.error(`CDS Python Stderr: ${data.toString()}`);
+  });
+
+  pyProcess.on("close", (code: number) => {
+    logger.info(`CDS Python process exited with code ${code}`);
+    res.end();
+  });
+});
+
+router.post("/accounts/:accountId/apply-cds-ledger", async (req: AuthRequest, res) => {
+  const accountId = req.params.accountId as string;
+  const canEdit = await checkAccountAccess(req, accountId, "edit");
+  if (!canEdit) {
+    res.status(403).json({ error: "Forbidden" });
+    return;
+  }
+
+  const { ticker, year } = req.body;
+  if (!ticker || !year) {
+    res.status(400).json({ error: "Missing ticker or year" });
+    return;
+  }
+
+  try {
+    // Ensure "Reinvested Capital Gain" transaction type exists in DB
+    await ensureReinvestedCapitalGainType();
+
+    // 1. Get the security ID
+    const cleanTicker = ticker.trim().toUpperCase();
+    const sec = await db.select().from(securities).where(eq(securities.symbol, cleanTicker)).get();
+    
+    // Fallback: search for clean symbol if ticker has suffix (e.g. cleanTicker === VGRO but DB has VGRO.TO)
+    let matchedSec = sec;
+    if (!matchedSec) {
+      const allSecs = await db.select().from(securities);
+      matchedSec = allSecs.find(s => s.symbol.split('.')[0].toUpperCase() === cleanTicker);
+    }
+
+    if (!matchedSec) {
+      res.status(404).json({ error: `Security ${ticker} not found in database.` });
+      return;
+    }
+
+    // 2. Fetch CDS Tax Breakdown for this ticker and year
+    const breakdowns = await db.select().from(cdsTaxBreakdowns).where(
+      and(
+        eq(cdsTaxBreakdowns.ticker, cleanTicker),
+        eq(cdsTaxBreakdowns.year, parseInt(year))
+      )
+    );
+
+    if (breakdowns.length === 0) {
+      res.status(404).json({ error: `No parsed CDS T3/T5 data found for ${ticker} in ${year}.` });
+      return;
+    }
+
+    const breakdown = breakdowns[0];
+
+    // 3. Calculate shares held on Dec 31 of that year
+    const targetDate = `${year}-12-31`;
+    const txs = await db.select().from(transactions).where(
+      and(
+        eq(transactions.accountId, accountId),
+        eq(transactions.securityId, matchedSec.id)
+      )
+    );
+
+    // Filter transactions up to Dec 31
+    const txsBeforeYearEnd = txs.filter(t => t.date.split('T')[0] <= targetDate);
+
+    const allTxTypes = await db.select().from(transactionTypes);
+    const txTypeMap = new Map<string, typeof allTxTypes[0]>();
+    for (const t of allTxTypes) {
+      txTypeMap.set(t.name.toLowerCase(), t);
+    }
+
+    const calculatedHoldings = calculateHoldings(txsBeforeYearEnd as any, accountId, txTypeMap as any);
+    const matchedHolding = calculatedHoldings.find(h => h.securityId === matchedSec!.id);
+    const sharesHeld = matchedHolding ? matchedHolding.shares : 0;
+
+    if (sharesHeld <= 0) {
+      res.status(400).json({ error: `No shares of ${ticker} were held in this account on ${targetDate}.` });
+      return;
+    }
+
+    // 4. Calculate box values
+    const rocPerUnit = breakdown.box42 || 0.0;
+    const cgPerUnit = breakdown.box21 || 0.0;
+
+    const rocAmount = sharesHeld * rocPerUnit;
+    const cgAmount = sharesHeld * cgPerUnit;
+
+    const createdTxs = [];
+
+    // Helper to delete previous adjustment transactions to prevent duplicates
+    await db.delete(transactions).where(
+      and(
+        eq(transactions.accountId, accountId),
+        eq(transactions.securityId, matchedSec.id),
+        eq(transactions.date, targetDate),
+        inArray(transactions.type, ["Return of Capital", "Reinvested Capital Gain"])
+      )
+    );
+
+    // Create Return of Capital transaction if amount > 0
+    if (rocAmount > 0) {
+      const rocTxId = crypto.randomUUID();
+      await db.insert(transactions).values({
+        id: rocTxId,
+        accountId,
+        securityId: matchedSec.id,
+        date: targetDate,
+        type: "Return of Capital",
+        amount: parseFloat(rocAmount.toFixed(4)),
+        currency: "CAD",
+        isManual: true,
+        description: `[CDS T3/T5 Adjustment] Return of Capital (Box 42) for ${cleanTicker} (${sharesHeld.toFixed(4)} shares @ $${rocPerUnit.toFixed(6)}/unit)`
+      });
+      createdTxs.push({ type: "Return of Capital", amount: rocAmount });
+    }
+
+    // Create Reinvested Capital Gain transaction if amount > 0
+    if (cgAmount > 0) {
+      const cgTxId = crypto.randomUUID();
+      await db.insert(transactions).values({
+        id: cgTxId,
+        accountId,
+        securityId: matchedSec.id,
+        date: targetDate,
+        type: "Reinvested Capital Gain",
+        amount: parseFloat(cgAmount.toFixed(4)),
+        currency: "CAD",
+        isManual: true,
+        description: `[CDS T3/T5 Adjustment] Reinvested Capital Gain (Box 21) for ${cleanTicker} (${sharesHeld.toFixed(4)} shares @ $${cgPerUnit.toFixed(6)}/unit)`
+      });
+      createdTxs.push({ type: "Reinvested Capital Gain", amount: cgAmount });
+    }
+
+    // 5. Recalculate account holdings to make sure ACB updates
+    await recalculateAccountHoldings(accountId);
+
+    res.json({
+      success: true,
+      sharesHeld,
+      transactionsCreated: createdTxs
+    });
+  } catch (err: any) {
+    logger.error(`Error applying CDS tax adjustments to ledger: ${err.message}`);
     res.status(500).json({ error: err.message });
   }
 });

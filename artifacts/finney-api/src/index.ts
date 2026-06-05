@@ -1,6 +1,7 @@
 import app from "./app";
 import { logger } from "./lib/logger";
-import { seedTransactionTypes } from "./lib/seed";
+import { seedTransactionTypes, seedSecuritiesAndSettings } from "./lib/seed";
+import { runStartupProfileCaching } from "./routes/finance";
 
 const rawPort = process.env["PORT"];
 
@@ -16,7 +17,7 @@ if (Number.isNaN(port) || port <= 0) {
   throw new Error(`Invalid PORT value: "${rawPort}"`);
 }
 
-seedTransactionTypes().then(() => {
+Promise.all([seedTransactionTypes(), seedSecuritiesAndSettings()]).then(() => {
   app.listen(port, (err) => {
     if (err) {
       logger.error({ err }, "Error listening on port");
@@ -24,6 +25,9 @@ seedTransactionTypes().then(() => {
     }
 
     logger.info({ port }, "Server listening");
+    
+    // Trigger background startup profile caching check
+    runStartupProfileCaching();
   });
 }).catch(err => {
   logger.error({ err }, "Error seeding database");

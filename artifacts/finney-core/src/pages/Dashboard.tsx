@@ -5,7 +5,7 @@ import { db } from '@/lib/db';
 import { formatCurrency, formatPercent } from '@/lib/csvUtils';
 import { calculateDollarGainLoss, buildXirrFlows, buildXirrFlowsForPeriod, xirr } from '@workspace/finance-logic';
 import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer, Legend } from 'recharts';
-import { TrendingUp, TrendingDown, RefreshCw, Calendar, ArrowRightLeft } from 'lucide-react';
+import { TrendingUp, TrendingDown, RefreshCw, Calendar, ArrowRightLeft, Eye, EyeOff } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -35,6 +35,27 @@ export default function Dashboard() {
   const { timeAgo, updateRefreshTime } = useRefreshTimer();
   const [refreshing, setRefreshing] = useState(false);
   const [selectedPortfolioId, setSelectedPortfolioId] = useState<string | null>('all');
+  const [isBlurred, setIsBlurred] = useState(() => {
+    const remember = localStorage.getItem('finhub_remember_blur_state') === 'true';
+    if (remember) {
+      const saved = localStorage.getItem('finhub_hide_portfolio_values');
+      return saved !== 'false';
+    }
+    return true;
+  });
+
+  const toggleBlur = () => {
+    setIsBlurred(prev => {
+      const nextVal = !prev;
+      const remember = localStorage.getItem('finhub_remember_blur_state') === 'true';
+      if (remember) {
+        localStorage.setItem('finhub_hide_portfolio_values', String(nextVal));
+      } else {
+        localStorage.removeItem('finhub_hide_portfolio_values');
+      }
+      return nextVal;
+    });
+  };
 
   // FX state
   const [usdCadRate, setUsdCadRate] = useState<number | null>(null);
@@ -342,9 +363,18 @@ export default function Dashboard() {
     <div className="p-6 space-y-6">
       {/* Header */}
       <div className="flex items-center justify-between flex-wrap gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-foreground">Dashboard</h1>
-          <p className="text-muted-foreground text-sm mt-0.5">Portfolio overview as of today</p>
+        <div className="flex items-center gap-3">
+          <div>
+            <h1 className="text-2xl font-bold text-foreground">Dashboard</h1>
+            <p className="text-muted-foreground text-sm mt-0.5">Portfolio overview as of today</p>
+          </div>
+          <button
+            onClick={toggleBlur}
+            className="p-1.5 hover:bg-muted rounded transition-colors text-muted-foreground hover:text-foreground focus:outline-none cursor-pointer flex items-center justify-center border border-border bg-background shadow-sm mt-1"
+            title={isBlurred ? "Show Info" : "Hide Info"}
+          >
+            {isBlurred ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+          </button>
         </div>
         <div className="flex items-center gap-3">
           <div className="flex gap-1 flex-wrap">
@@ -386,7 +416,10 @@ export default function Dashboard() {
         <Card className="glass-card hover:scale-[1.02] hover:-translate-y-1 transition-all duration-300">
           <CardContent className="p-5">
             <p className="text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1">Market Value <span className="normal-case font-normal opacity-60">({homeCurrency})</span></p>
-            <p className="text-2xl font-extrabold tracking-tight num">{formatCurrency(totalPortfolioValue, homeCurrency as "CAD" | "USD")}</p>
+            <p className={cn(
+              "text-2xl font-extrabold tracking-tight num transition-all duration-300",
+              isBlurred && "filter blur-md select-none pointer-events-none"
+            )}>{formatCurrency(totalPortfolioValue, homeCurrency as "CAD" | "USD")}</p>
             <p className="text-xs text-muted-foreground mt-2 font-medium">incl. {formatCurrency(cashTotal, homeCurrency as "CAD" | "USD")} cash</p>
             {(cashTotalCAD !== 0 || cashTotalUSD !== 0) && (
               <div className="flex gap-2 mt-1 text-[10px] text-muted-foreground">
@@ -400,18 +433,29 @@ export default function Dashboard() {
         <Card className="glass-card hover:scale-[1.02] hover:-translate-y-1 transition-all duration-300">
           <CardContent className="p-5">
             <p className="text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1">Book Value</p>
-            <p className="text-2xl font-extrabold tracking-tight num">{formatCurrency(totalBookValue, homeCurrency as "CAD" | "USD")}</p>
+            <p className={cn(
+              "text-2xl font-extrabold tracking-tight num transition-all duration-300",
+              isBlurred && "filter blur-md select-none pointer-events-none"
+            )}>{formatCurrency(totalBookValue, homeCurrency as "CAD" | "USD")}</p>
             <p className="text-xs text-muted-foreground mt-2 font-medium">Adjusted cost base</p>
           </CardContent>
         </Card>
         <Card className={cn("glass-card hover:scale-[1.02] hover:-translate-y-1 transition-all duration-300", totalGain >= 0 ? "bg-gradient-to-br from-emerald-500/5 to-emerald-600/5 border-emerald-500/20" : "bg-gradient-to-br from-rose-500/5 to-rose-600/5 border-rose-500/20")}>
           <CardContent className="p-5">
             <p className="text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1">Unrealized Gain</p>
-            <p className={cn('text-2xl font-extrabold tracking-tight num', totalGain >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400')}>
+            <p className={cn(
+              'text-2xl font-extrabold tracking-tight num transition-all duration-300',
+              isBlurred && 'filter blur-md select-none pointer-events-none',
+              totalGain >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
+            )}>
               {totalGain >= 0 ? '+' : ''}{formatCurrency(totalGain, homeCurrency as "CAD" | "USD")}
             </p>
             <div className="flex items-center gap-1 mt-2">
-              <div className={cn("px-1.5 py-0.5 rounded text-[10px] font-bold num", totalGain >= 0 ? "bg-emerald-500/20 text-emerald-700 dark:text-emerald-400" : "bg-rose-500/20 text-rose-700 dark:text-rose-400")}>
+              <div className={cn(
+                "px-1.5 py-0.5 rounded text-[10px] font-bold num transition-all duration-300",
+                isBlurred && "filter blur-md select-none pointer-events-none",
+                totalGain >= 0 ? "bg-emerald-500/20 text-emerald-700 dark:text-emerald-400" : "bg-rose-500/20 text-rose-700 dark:text-rose-400"
+              )}>
                 {formatPercent(totalGainPct)}
               </div>
             </div>

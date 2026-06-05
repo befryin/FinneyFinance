@@ -2,7 +2,7 @@ import { Link, useLocation } from 'wouter';
 import {
   LayoutDashboard, Briefcase, TrendingUp, List, Upload, Download,
   PieChart, BarChart3, Wallet, Settings, ChevronRight, ChevronLeft, Calculator,
-  Landmark, ReceiptText, Tags, LogOut
+  Landmark, ReceiptText, Tags, LogOut, LayoutGrid, DollarSign, ClipboardList
 } from 'lucide-react';
 // Version is injected via Vite define
 import { useState, useEffect } from 'react';
@@ -15,11 +15,11 @@ const OVERVIEW_NAV_ITEMS = [
 ];
 
 const INVESTMENT_NAV_ITEMS = [
-  { path: '/investments', label: 'Dashboard', icon: TrendingUp },
+  { path: '/investments', label: 'Dashboard', icon: DollarSign },
   { path: '/portfolios', label: 'Portfolios', icon: Briefcase },
-  { path: '/holdings', label: 'Holdings', icon: TrendingUp },
+  { path: '/holdings', label: 'Holdings', icon: ClipboardList },
   { path: '/transactions', label: 'Transactions', icon: List },
-  { path: '/distributions', label: 'Distributions', icon: PieChart },
+  { path: '/tax-breakdown', label: 'Tax Breakdown', icon: PieChart },
   { path: '/reports', label: 'Reports', icon: BarChart3 },
   { path: '/contributions', label: 'Contributions', icon: Wallet },
   { path: '/sell-calculator', label: 'Sell Calculator', icon: Calculator },

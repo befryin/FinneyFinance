@@ -1,10 +1,10 @@
 import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports } from '../hooks/useFinanceData';
 import { useFormDraft } from '../hooks/useFormDraft';
 import { useQueryClient } from '@tanstack/react-query';
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect, useCallback } from 'react';
 import { db, type LedgerTransaction, type LedgerSplit } from '@/lib/db';
 import { formatCurrency } from '@/lib/csvUtils';
-import { Plus, Pencil, Trash2, ReceiptText, ArrowRightLeft, Search, Filter } from 'lucide-react';
+import { Plus, Pencil, Trash2, ReceiptText, ArrowRightLeft, Search, Filter, ChevronDown, ChevronUp, ArrowUpDown, SlidersHorizontal, X, Check, ChevronsUpDown } from 'lucide-react';
 import { Link } from 'wouter';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -15,6 +15,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useToast } from '@/hooks/use-toast';
 import { Badge } from '@/components/ui/badge';
 import { MathInput } from '@/components/MathInput';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Command, CommandInput, CommandList, CommandEmpty, CommandGroup, CommandItem } from '@/components/ui/command';
+import { cn } from '@/lib/utils';
 
 type SplitForm = { categoryId: string; amount: number; memo: string; accountId?: string };
 type TransactionForm = {
@@ -41,38 +44,207 @@ export default function Ledger() {
   const [form, setForm, clearDraft] = useFormDraft<TransactionForm>('finney_ledger_draft', defaultTxForm);
   const [searchTerm, setSearchTerm] = useState('');
   const [accountFilter, setAccountFilter] = useState<string>('all');
+  const [categoryFilter, setCategoryFilter] = useState<string>('all');
+  const [payeeFilter, setPayeeFilter] = useState<string>('all');
+  const [categoryOpen, setCategoryOpen] = useState(false);
+  const [payeeOpen, setPayeeOpen] = useState(false);
+  
+  // Advanced filters
+  const [advancedSearchOpen, setAdvancedSearchOpen] = useState(false);
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+  const [minAmount, setMinAmount] = useState('');
+  const [maxAmount, setMaxAmount] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [memoSearch, setMemoSearch] = useState('');
+
+  // Sorting
+  const [sortCol, setSortCol] = useState<'date' | 'account' | 'payee' | 'category' | 'amount'>('date');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
 
   const accounts = useAccounts().data || [];
   const categories = useCategories().data || [];
   const transactions = useLedgerTransactions().data || [];
   const splits = useLedgerSplits().data || [];
 
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const accId = params.get('account');
+    if (accId) {
+      setAccountFilter(accId);
+    }
+  }, []);
+
   const [page, setPage] = useState(0);
   const PAGE_SIZE = 100;
 
   const bankingAccounts = useMemo(() => {
-    return (accounts || []).filter(a => ['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit'].includes(a.type as string));
+    return (accounts || []).filter(a => ['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit', 'Expenses'].includes(a.type as string));
   }, [accounts]);
 
   const catMap = new Map((categories || []).map(c => [c.id, c]));
   const accMap = new Map((accounts || []).map(a => [a.id, a]));
 
+  const uniquePayees = useMemo(() => {
+    const payees = new Set<string>();
+    transactions.forEach(t => {
+      if (t.payee) payees.add(t.payee.trim());
+    });
+    return Array.from(payees).sort((a, b) => a.localeCompare(b));
+  }, [transactions]);
+
+  const sortedCategoriesForDropdown = useMemo(() => {
+    return [...categories].sort((a, b) => {
+      const labelA = a.group === a.name ? a.name : `${a.group}:${a.name}`;
+      const labelB = b.group === b.name ? b.name : `${b.group}:${b.name}`;
+      return labelA.localeCompare(labelB);
+    });
+  }, [categories]);
+
   const filteredTx = useMemo(() => {
-    let res = (transactions || []).sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+    let res = [...(transactions || [])];
+    
+    // Apply filters
     if (accountFilter !== 'all') {
       res = res.filter(t => t.accountId === accountFilter || t.transferAccountId === accountFilter);
+    }
+    if (categoryFilter !== 'all') {
+      if (categoryFilter === 'uncategorized') {
+        res = res.filter(t => !t.categoryId && !t.isSplit && !t.transferAccountId);
+      } else if (categoryFilter === 'split') {
+        res = res.filter(t => t.isSplit);
+      } else if (categoryFilter === 'transfer') {
+        res = res.filter(t => !!t.transferAccountId);
+      } else {
+        res = res.filter(t => t.categoryId === categoryFilter);
+      }
+    }
+    if (payeeFilter !== 'all') {
+      res = res.filter(t => t.payee?.trim() === payeeFilter);
     }
     if (searchTerm) {
       const term = searchTerm.toLowerCase();
       res = res.filter(t => t.payee.toLowerCase().includes(term) || (t.memo && t.memo.toLowerCase().includes(term)));
     }
+    
+    // Advanced filters
+    if (startDate) {
+      res = res.filter(t => t.date >= startDate);
+    }
+    if (endDate) {
+      res = res.filter(t => t.date <= endDate);
+    }
+    if (minAmount) {
+      res = res.filter(t => Math.abs(t.amount) >= Number(minAmount));
+    }
+    if (maxAmount) {
+      res = res.filter(t => Math.abs(t.amount) <= Number(maxAmount));
+    }
+    if (statusFilter !== 'all') {
+      res = res.filter(t => t.status === statusFilter);
+    }
+    if (memoSearch) {
+      res = res.filter(t => t.memo?.toLowerCase().includes(memoSearch.toLowerCase()));
+    }
+    
+    // Sort
+    res.sort((a, b) => {
+      let valA: any;
+      let valB: any;
+      
+      switch (sortCol) {
+        case 'date':
+          valA = a.date;
+          valB = b.date;
+          break;
+        case 'account':
+          valA = accMap.get(a.accountId)?.name || '';
+          valB = accMap.get(b.accountId)?.name || '';
+          break;
+        case 'payee':
+          valA = a.payee.toLowerCase();
+          valB = b.payee.toLowerCase();
+          break;
+        case 'category':
+          valA = a.isSplit ? 'split' : a.transferAccountId ? 'transfer' : (catMap.get(a.categoryId || '')?.name || 'uncategorized');
+          valB = b.isSplit ? 'split' : b.transferAccountId ? 'transfer' : (catMap.get(b.categoryId || '')?.name || 'uncategorized');
+          valA = valA.toLowerCase();
+          valB = valB.toLowerCase();
+          break;
+        case 'amount':
+          valA = a.amount;
+          valB = b.amount;
+          break;
+        default:
+          valA = a.date;
+          valB = b.date;
+      }
+      
+      if (valA < valB) return sortDir === 'asc' ? -1 : 1;
+      if (valA > valB) return sortDir === 'asc' ? 1 : -1;
+      
+      // Secondary sort by date desc if sorted by something else
+      if (sortCol !== 'date') {
+        return new Date(b.date).getTime() - new Date(a.date).getTime();
+      }
+      return 0;
+    });
+    
     return res;
-  }, [transactions, accountFilter, searchTerm]);
+  }, [transactions, accountFilter, categoryFilter, payeeFilter, searchTerm, startDate, endDate, minAmount, maxAmount, statusFilter, memoSearch, sortCol, sortDir, accMap, catMap]);
 
   const totalPages = Math.ceil(filteredTx.length / PAGE_SIZE);
   const paginatedTx = useMemo(() => {
     return filteredTx.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
   }, [filteredTx, page]);
+
+  const subTotals = useMemo(() => {
+    const totals: Record<string, number> = {};
+    filteredTx.forEach(t => {
+      const acc = accMap.get(t.accountId);
+      const currency = acc?.currency || 'CAD';
+      totals[currency] = (totals[currency] || 0) + t.amount;
+    });
+    return totals;
+  }, [filteredTx, accMap]);
+
+  const filteredInflow = useMemo(() => {
+    const totals: Record<string, number> = {};
+    filteredTx.filter(t => t.amount > 0).forEach(t => {
+      const acc = accMap.get(t.accountId);
+      const currency = acc?.currency || 'CAD';
+      totals[currency] = (totals[currency] || 0) + t.amount;
+    });
+    return totals;
+  }, [filteredTx, accMap]);
+
+  const filteredOutflow = useMemo(() => {
+    const totals: Record<string, number> = {};
+    filteredTx.filter(t => t.amount < 0).forEach(t => {
+      const acc = accMap.get(t.accountId);
+      const currency = acc?.currency || 'CAD';
+      totals[currency] = (totals[currency] || 0) + t.amount;
+    });
+    return totals;
+  }, [filteredTx, accMap]);
+
+  const isFiltered = useMemo(() => {
+    return !!(searchTerm || accountFilter !== 'all' || categoryFilter !== 'all' || payeeFilter !== 'all' || startDate || endDate || minAmount || maxAmount || statusFilter !== 'all' || memoSearch);
+  }, [searchTerm, accountFilter, categoryFilter, payeeFilter, startDate, endDate, minAmount, maxAmount, statusFilter, memoSearch]);
+
+  const selectedAccount = useMemo(() => {
+    return accountFilter !== 'all' ? accounts.find(a => a.id === accountFilter) : null;
+  }, [accounts, accountFilter]);
+
+  const handleSort = useCallback((col: typeof sortCol) => {
+    if (sortCol === col) {
+      setSortDir(d => d === 'asc' ? 'desc' : 'asc');
+    } else {
+      setSortCol(col);
+      setSortDir(col === 'date' || col === 'amount' ? 'desc' : 'asc');
+    }
+    setPage(0);
+  }, [sortCol]);
 
   function openNew() {
     if (dialog.editing) {
@@ -226,20 +398,34 @@ export default function Ledger() {
         </div>
       </div>
 
-      <div className="flex gap-3 items-center bg-card p-3 rounded-lg border shadow-sm">
-        <div className="relative flex-1 ">
-          <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-          <Input 
-            placeholder="Search payee or memo..." 
-            className="pl-8" 
-            value={searchTerm} 
-            onChange={(e) => { setSearchTerm(e.target.value); setPage(0); }} 
-          />
+      {selectedAccount && selectedAccount.type !== 'Expenses' && (
+        <div className="bg-muted/40 border p-4 rounded-lg flex justify-between items-center shadow-sm">
+          <div>
+            <p className="text-xs text-muted-foreground uppercase font-bold tracking-wider mb-0.5">Total Account Value</p>
+            <h2 className="text-xl font-bold">
+              {formatCurrency(
+                (selectedAccount.balances?.['CAD'] || 0) + (selectedAccount.balances?.['USD'] || 0),
+                selectedAccount.currency
+              )}
+            </h2>
+          </div>
         </div>
-        <div className="flex items-center gap-2">
-          <Filter className="h-4 w-4 text-muted-foreground" />
+      )}
+
+      <div className="space-y-3 bg-card p-3 rounded-lg border shadow-sm">
+        <div className="flex flex-wrap gap-3 items-center">
+          <div className="relative flex-1 min-w-[200px]">
+            <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+            <Input 
+              placeholder="Search payee or memo..." 
+              className="pl-8 h-9 text-sm" 
+              value={searchTerm} 
+              onChange={(e) => { setSearchTerm(e.target.value); setPage(0); }} 
+            />
+          </div>
+          
           <Select value={accountFilter} onValueChange={v => { setAccountFilter(v); setPage(0); }}>
-            <SelectTrigger className="w-[200px]">
+            <SelectTrigger className="w-[180px] h-9 text-sm">
               <SelectValue placeholder="All Accounts" />
             </SelectTrigger>
             <SelectContent>
@@ -249,8 +435,298 @@ export default function Ledger() {
               ))}
             </SelectContent>
           </Select>
+
+          <Popover open={categoryOpen} onOpenChange={setCategoryOpen}>
+            <PopoverTrigger asChild>
+              <Button
+                variant="outline"
+                role="combobox"
+                aria-expanded={categoryOpen}
+                className="w-[180px] h-9 justify-between text-left font-normal text-sm"
+              >
+                <span className="truncate">
+                  {categoryFilter === 'all'
+                    ? 'All Categories'
+                    : categoryFilter === 'uncategorized'
+                      ? 'Uncategorized'
+                      : categoryFilter === 'split'
+                        ? 'Split'
+                        : categoryFilter === 'transfer'
+                          ? 'Transfer'
+                          : categories.find(c => c.id === categoryFilter)
+                            ? (() => {
+                                const c = categories.find(c => c.id === categoryFilter)!;
+                                return c.group === c.name ? c.name : `${c.group}:${c.name}`;
+                              })()
+                            : 'All Categories'}
+                </span>
+                <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent className="w-[200px] p-0" align="start">
+              <Command>
+                <CommandInput placeholder="Search categories..." />
+                <CommandList>
+                  <CommandEmpty>No category found.</CommandEmpty>
+                  <CommandGroup className="max-h-[300px] overflow-y-auto">
+                    <CommandItem
+                      value="all"
+                      onSelect={() => {
+                        setCategoryFilter('all');
+                        setPage(0);
+                        setCategoryOpen(false);
+                      }}
+                    >
+                      <Check
+                        className={cn(
+                          "mr-2 h-4 w-4",
+                          categoryFilter === 'all' ? "opacity-100" : "opacity-0"
+                        )}
+                      />
+                      All Categories
+                    </CommandItem>
+                    <CommandItem
+                      value="uncategorized"
+                      onSelect={() => {
+                        setCategoryFilter('uncategorized');
+                        setPage(0);
+                        setCategoryOpen(false);
+                      }}
+                    >
+                      <Check
+                        className={cn(
+                          "mr-2 h-4 w-4",
+                          categoryFilter === 'uncategorized' ? "opacity-100" : "opacity-0"
+                        )}
+                      />
+                      Uncategorized
+                    </CommandItem>
+                    <CommandItem
+                      value="split"
+                      onSelect={() => {
+                        setCategoryFilter('split');
+                        setPage(0);
+                        setCategoryOpen(false);
+                      }}
+                    >
+                      <Check
+                        className={cn(
+                          "mr-2 h-4 w-4",
+                          categoryFilter === 'split' ? "opacity-100" : "opacity-0"
+                        )}
+                      />
+                      Split
+                    </CommandItem>
+                    <CommandItem
+                      value="transfer"
+                      onSelect={() => {
+                        setCategoryFilter('transfer');
+                        setPage(0);
+                        setCategoryOpen(false);
+                      }}
+                    >
+                      <Check
+                        className={cn(
+                          "mr-2 h-4 w-4",
+                          categoryFilter === 'transfer' ? "opacity-100" : "opacity-0"
+                        )}
+                      />
+                      Transfer
+                    </CommandItem>
+                    {sortedCategoriesForDropdown.map((c) => (
+                      <CommandItem
+                        key={c.id}
+                        value={`${c.group}:${c.name}`}
+                        onSelect={() => {
+                          setCategoryFilter(c.id);
+                          setPage(0);
+                          setCategoryOpen(false);
+                        }}
+                      >
+                        <Check
+                          className={cn(
+                            "mr-2 h-4 w-4",
+                            categoryFilter === c.id ? "opacity-100" : "opacity-0"
+                          )}
+                        />
+                        <span className="truncate">
+                          {c.group === c.name ? c.name : `${c.group}:${c.name}`}
+                        </span>
+                      </CommandItem>
+                    ))}
+                  </CommandGroup>
+                </CommandList>
+              </Command>
+            </PopoverContent>
+          </Popover>
+
+          <Popover open={payeeOpen} onOpenChange={setPayeeOpen}>
+            <PopoverTrigger asChild>
+              <Button
+                variant="outline"
+                role="combobox"
+                aria-expanded={payeeOpen}
+                className="w-[180px] h-9 justify-between text-left font-normal text-sm"
+              >
+                <span className="truncate">
+                  {payeeFilter === 'all' ? 'All Payees' : payeeFilter}
+                </span>
+                <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent className="w-[200px] p-0" align="start">
+              <Command>
+                <CommandInput placeholder="Search payees..." />
+                <CommandList>
+                  <CommandEmpty>No payee found.</CommandEmpty>
+                  <CommandGroup className="max-h-[300px] overflow-y-auto">
+                    <CommandItem
+                      value="all"
+                      onSelect={() => {
+                        setPayeeFilter('all');
+                        setPage(0);
+                        setPayeeOpen(false);
+                      }}
+                    >
+                      <Check
+                        className={cn(
+                          "mr-2 h-4 w-4",
+                          payeeFilter === 'all' ? "opacity-100" : "opacity-0"
+                        )}
+                      />
+                      All Payees
+                    </CommandItem>
+                    {uniquePayees.map((p) => (
+                      <CommandItem
+                        key={p}
+                        value={p}
+                        onSelect={() => {
+                          setPayeeFilter(p);
+                          setPage(0);
+                          setPayeeOpen(false);
+                        }}
+                      >
+                        <Check
+                          className={cn(
+                            "mr-2 h-4 w-4",
+                            payeeFilter === p ? "opacity-100" : "opacity-0"
+                          )}
+                        />
+                        <span className="truncate">{p}</span>
+                      </CommandItem>
+                    ))}
+                  </CommandGroup>
+                </CommandList>
+              </Command>
+            </PopoverContent>
+          </Popover>
+
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-9 text-xs"
+            onClick={() => setAdvancedSearchOpen(!advancedSearchOpen)}
+          >
+            <SlidersHorizontal className="h-4 w-4 mr-2" />
+            Advanced
+            {(startDate || endDate || minAmount || maxAmount || statusFilter !== 'all' || memoSearch) && (
+              <Badge className="ml-2 px-1 text-[10px] h-4 leading-none bg-primary text-primary-foreground">Active</Badge>
+            )}
+          </Button>
+
+          {isFiltered && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-9 text-xs text-muted-foreground"
+              onClick={() => {
+                setSearchTerm('');
+                setAccountFilter('all');
+                setCategoryFilter('all');
+                setPayeeFilter('all');
+                setStartDate('');
+                setEndDate('');
+                setMinAmount('');
+                setMaxAmount('');
+                setStatusFilter('all');
+                setMemoSearch('');
+                setPage(0);
+              }}
+            >
+              <X className="h-4 w-4 mr-1.5" /> Clear Filters
+            </Button>
+          )}
         </div>
+
+        {advancedSearchOpen && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 pt-3 border-t border-dashed animate-in fade-in slide-in-from-top-1 duration-200">
+            <div className="space-y-1">
+              <Label className="text-[10px] font-semibold text-muted-foreground uppercase">Start Date</Label>
+              <Input type="date" className="h-8 text-xs" value={startDate} onChange={e => { setStartDate(e.target.value); setPage(0); }} />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-[10px] font-semibold text-muted-foreground uppercase">End Date</Label>
+              <Input type="date" className="h-8 text-xs" value={endDate} onChange={e => { setEndDate(e.target.value); setPage(0); }} />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-[10px] font-semibold text-muted-foreground uppercase">Min Amount</Label>
+              <Input type="number" step="0.01" placeholder="0.00" className="h-8 text-xs" value={minAmount} onChange={e => { setMinAmount(e.target.value); setPage(0); }} />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-[10px] font-semibold text-muted-foreground uppercase">Max Amount</Label>
+              <Input type="number" step="0.01" placeholder="0.00" className="h-8 text-xs" value={maxAmount} onChange={e => { setMaxAmount(e.target.value); setPage(0); }} />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-[10px] font-semibold text-muted-foreground uppercase">Memo Content</Label>
+              <Input placeholder="Search memo text..." className="h-8 text-xs" value={memoSearch} onChange={e => { setMemoSearch(e.target.value); setPage(0); }} />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-[10px] font-semibold text-muted-foreground uppercase">Status</Label>
+              <Select value={statusFilter} onValueChange={v => { setStatusFilter(v); setPage(0); }}>
+                <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All Statuses</SelectItem>
+                  <SelectItem value="cleared">Cleared</SelectItem>
+                  <SelectItem value="reconciled">Reconciled</SelectItem>
+                  <SelectItem value="pending">Pending</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+        )}
       </div>
+
+      {isFiltered && (
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="bg-emerald-50/50 dark:bg-emerald-950/10 border border-emerald-100 dark:border-emerald-900/50 p-3 rounded-lg shadow-sm">
+            <p className="text-[10px] text-emerald-800 dark:text-emerald-400 font-bold uppercase tracking-wider">Filtered Inflow</p>
+            <div className="text-sm font-bold text-emerald-600 dark:text-emerald-400 font-mono mt-1">
+              {Object.entries(filteredInflow).map(([ccy, val]) => (
+                <div key={ccy}>{formatCurrency(val, ccy as any)}</div>
+              ))}
+              {Object.keys(filteredInflow).length === 0 && <div>{formatCurrency(0, 'CAD')}</div>}
+            </div>
+          </div>
+          <div className="bg-rose-50/50 dark:bg-rose-950/10 border border-rose-100 dark:border-rose-900/50 p-3 rounded-lg shadow-sm">
+            <p className="text-[10px] text-rose-800 dark:text-rose-400 font-bold uppercase tracking-wider">Filtered Outflow</p>
+            <div className="text-sm font-bold text-rose-600 dark:text-rose-400 font-mono mt-1">
+              {Object.entries(filteredOutflow).map(([ccy, val]) => (
+                <div key={ccy}>{formatCurrency(val, ccy as any)}</div>
+              ))}
+              {Object.keys(filteredOutflow).length === 0 && <div>{formatCurrency(0, 'CAD')}</div>}
+            </div>
+          </div>
+          <div className="bg-blue-50/50 dark:bg-blue-950/10 border border-blue-100 dark:border-blue-900/50 p-3 rounded-lg shadow-sm">
+            <p className="text-[10px] text-blue-800 dark:text-blue-400 font-bold uppercase tracking-wider">Filtered Net Change</p>
+            <div className="text-sm font-bold text-blue-600 dark:text-blue-400 font-mono mt-1">
+              {Object.entries(subTotals).map(([ccy, val]) => (
+                <div key={ccy}>{formatCurrency(val, ccy as any)}</div>
+              ))}
+              {Object.keys(subTotals).length === 0 && <div>{formatCurrency(0, 'CAD')}</div>}
+            </div>
+          </div>
+        </div>
+      )}
 
       {totalPages > 1 && (
         <div className="flex items-center justify-between">
@@ -266,11 +742,56 @@ export default function Ledger() {
         <table className="w-full text-sm text-left relative">
           <thead className="bg-muted/95 backdrop-blur supports-[backdrop-filter]:bg-muted/50 sticky top-0 z-20 shadow-sm text-muted-foreground font-medium">
             <tr>
-              <th className="px-4 py-3">Date</th>
-              <th className="px-4 py-3">Account</th>
-              <th className="px-4 py-3">Payee</th>
-              <th className="px-4 py-3">Category</th>
-              <th className="px-4 py-3 text-right">Amount</th>
+              <th className="px-4 py-3 cursor-pointer hover:bg-muted select-none group" onClick={() => handleSort('date')}>
+                <div className="flex items-center gap-1">
+                  Date
+                  {sortCol === 'date' ? (
+                    sortDir === 'asc' ? <ChevronUp className="h-3.5 w-3.5 text-primary" /> : <ChevronDown className="h-3.5 w-3.5 text-primary" />
+                  ) : (
+                    <ArrowUpDown className="h-3.5 w-3.5 opacity-0 group-hover:opacity-50" />
+                  )}
+                </div>
+              </th>
+              <th className="px-4 py-3 cursor-pointer hover:bg-muted select-none group" onClick={() => handleSort('account')}>
+                <div className="flex items-center gap-1">
+                  Account
+                  {sortCol === 'account' ? (
+                    sortDir === 'asc' ? <ChevronUp className="h-3.5 w-3.5 text-primary" /> : <ChevronDown className="h-3.5 w-3.5 text-primary" />
+                  ) : (
+                    <ArrowUpDown className="h-3.5 w-3.5 opacity-0 group-hover:opacity-50" />
+                  )}
+                </div>
+              </th>
+              <th className="px-4 py-3 cursor-pointer hover:bg-muted select-none group" onClick={() => handleSort('payee')}>
+                <div className="flex items-center gap-1">
+                  Payee
+                  {sortCol === 'payee' ? (
+                    sortDir === 'asc' ? <ChevronUp className="h-3.5 w-3.5 text-primary" /> : <ChevronDown className="h-3.5 w-3.5 text-primary" />
+                  ) : (
+                    <ArrowUpDown className="h-3.5 w-3.5 opacity-0 group-hover:opacity-50" />
+                  )}
+                </div>
+              </th>
+              <th className="px-4 py-3 cursor-pointer hover:bg-muted select-none group" onClick={() => handleSort('category')}>
+                <div className="flex items-center gap-1">
+                  Category
+                  {sortCol === 'category' ? (
+                    sortDir === 'asc' ? <ChevronUp className="h-3.5 w-3.5 text-primary" /> : <ChevronDown className="h-3.5 w-3.5 text-primary" />
+                  ) : (
+                    <ArrowUpDown className="h-3.5 w-3.5 opacity-0 group-hover:opacity-50" />
+                  )}
+                </div>
+              </th>
+              <th className="px-4 py-3 text-right cursor-pointer hover:bg-muted select-none group" onClick={() => handleSort('amount')}>
+                <div className="flex items-center justify-end gap-1">
+                  Amount
+                  {sortCol === 'amount' ? (
+                    sortDir === 'asc' ? <ChevronUp className="h-3.5 w-3.5 text-primary" /> : <ChevronDown className="h-3.5 w-3.5 text-primary" />
+                  ) : (
+                    <ArrowUpDown className="h-3.5 w-3.5 opacity-0 group-hover:opacity-50" />
+                  )}
+                </div>
+              </th>
               <th className="px-4 py-3 text-right w-16"></th>
             </tr>
           </thead>
@@ -292,7 +813,8 @@ export default function Ledger() {
                 const trAcc = accMap.get(t.transferAccountId);
                 catDisplay = `Transfer ${isExpense ? 'to' : 'from'} ${trAcc?.name || 'Unknown'}`;
               } else if (t.categoryId) {
-                catDisplay = catMap.get(t.categoryId)?.name || 'Uncategorized';
+                const c = catMap.get(t.categoryId);
+                catDisplay = c ? (c.group === c.name ? c.name : `${c.group}:${c.name}`) : 'Uncategorized';
               } else {
                 catDisplay = 'Uncategorized';
               }
@@ -375,7 +897,7 @@ export default function Ledger() {
                   <SelectItem value="split">➗ Split Transaction...</SelectItem>
                   <SelectItem value="transfer">🔄 Transfer to/from...</SelectItem>
                   <div className="my-2 border-t" />
-                  {(categories || []).map(c => <SelectItem key={c.id} value={c.id}>{c.group} - {c.name}</SelectItem>)}
+                  {(categories || []).map(c => <SelectItem key={c.id} value={c.id}>{c.group === c.name ? c.name : `${c.group}:${c.name}`}</SelectItem>)}
                 </SelectContent>
               </Select>
             </div>
@@ -416,7 +938,7 @@ export default function Ledger() {
                       <Select value={split.categoryId} onValueChange={v => updateSplit(i, 'categoryId', v)}>
                         <SelectTrigger className="h-8 text-xs"><SelectValue placeholder="Category" /></SelectTrigger>
                         <SelectContent>
-                          {(categories || []).map(c => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}
+                          {(categories || []).map(c => <SelectItem key={c.id} value={c.id}>{c.group === c.name ? c.name : `${c.group}:${c.name}`}</SelectItem>)}
                         </SelectContent>
                       </Select>
                     </div>

@@ -7,7 +7,8 @@ import path from "path";
 // For now, we store it in a data directory relative to the project root
 const dbPath = process.env.DATABASE_URL || path.resolve(process.cwd(), "../../data/finney.db");
 
-const sqlite = new Database(dbPath);
+const sqlite = new Database(dbPath, { timeout: 10000 });
+sqlite.pragma('journal_mode = WAL');
 export const db = drizzle(sqlite, { schema });
 
 export * from "./schema";

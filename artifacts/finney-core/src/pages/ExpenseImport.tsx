@@ -2,17 +2,21 @@ import { useState, useCallback, useMemo, useEffect } from 'react';
 import { db, type ExpenseCategory, type LedgerTransaction } from '@/lib/db';
 import { parseFile, type ParsedTransaction } from '@/lib/importUtils';
 import { parseDate } from '@/lib/csvUtils';
-import { Upload, ChevronRight, Check, AlertCircle, Wand2 } from 'lucide-react';
+import { Upload, ChevronRight, ChevronLeft, ChevronsLeft, ChevronsRight, Check, AlertCircle, Wand2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Progress } from '@/components/ui/progress';
+import { Checkbox } from '@/components/ui/checkbox';
 import { useToast } from '@/hooks/use-toast';
 import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports } from '../hooks/useFinanceData';
+import { useQueryClient } from '@tanstack/react-query';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { useLocation } from 'wouter';
 
 type Step = 'upload' | 'map' | 'preview' | 'done';
 
@@ -25,14 +29,20 @@ const EXPENSE_FIELDS = [
 ];
 
 type ProcessedRow = ParsedTransaction & {
+  originalIndex: number;
   valid: boolean;
   error?: string;
   assignedCategoryId?: string;
   isNewCategory?: boolean;
+  autoCategorizedFromDb?: boolean;
+  isDuplicate?: boolean;
+  duplicateOf?: string;
 };
 
 export default function ExpenseImport() {
   const { toast } = useToast();
+  const [_, setLocation] = useLocation();
+  const queryClient = useQueryClient();
   const [step, setStep] = useState<Step>('upload');
   const [dragging, setDragging] = useState(false);
   const [headers, setHeaders] = useState<string[]>([]);
@@ -42,9 +52,35 @@ export default function ExpenseImport() {
   });
   useEffect(() => { localStorage.setItem('finney_expense_col_mapping', JSON.stringify(mapping)); }, [mapping]);
   const [parsed, setParsed] = useState<ProcessedRow[]>([]);
+  const [importSessionCount, setImportSessionCount] = useState(0);
   const [selectedAccountId, setSelectedAccountId] = useState('');
   const [importing, setImporting] = useState(false);
   const [importProgress, setImportProgress] = useState<number | null>(null);
+
+  // New state variables
+  const [filterTab, setFilterTab] = useState<'all' | 'errors' | 'duplicates'>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [sortConfig, setSortConfig] = useState<{ key: string; direction: 'asc' | 'desc' } | null>(null);
+  
+  const handleSort = (key: string) => {
+    setSortConfig(current => {
+      if (current?.key === key) {
+        return current.direction === 'asc' ? { key, direction: 'desc' } : null;
+      }
+      return { key, direction: 'asc' };
+    });
+  };
+
+  const SortIcon = ({ column }: { column: string }) => {
+    if (sortConfig?.key !== column) return null;
+    return <span className="ml-1 inline-block text-[10px]">{sortConfig.direction === 'asc' ? '▲' : '▼'}</span>;
+  };
+
+  const [resolveRowIdx, setResolveRowIdx] = useState<number | null>(null);
+  const [resolveData, setResolveData] = useState<Partial<ProcessedRow>>({});
+  const [createdCategories, setCreatedCategories] = useState<ExpenseCategory[]>([]);
+  const [processing, setProcessing] = useState(false);
+  const [processingProgress, setProcessingProgress] = useState(0);
 
   const [expenseTemplates, setExpenseTemplates] = useState<Record<string, Record<string, string>>>(() => {
     try { const saved = localStorage.getItem('finney_expense_templates'); return saved ? JSON.parse(saved) : {}; } catch { return {}; }
@@ -56,6 +92,7 @@ export default function ExpenseImport() {
   const accounts = useAccounts().data || [];
   const categories = useCategories().data || [];
   const rules = useRules().data || [];
+  const ledgerTransactions = useLedgerTransactions().data || [];
 
   const [categoryResolutions, setCategoryResolutions] = useState<Record<string, string>>(() => {
     try {
@@ -70,13 +107,282 @@ export default function ExpenseImport() {
     localStorage.setItem('finney_expense_category_resolutions', JSON.stringify(categoryResolutions));
   }, [categoryResolutions]);
 
+  const allCategories = useMemo(() => {
+    const map = new Map<string, ExpenseCategory>();
+    (categories || []).forEach(c => map.set(c.id, c));
+    createdCategories.forEach(c => map.set(c.id, c));
+    return Array.from(map.values());
+  }, [categories, createdCategories]);
+
   const bankingAccounts = useMemo(() => {
-    return (accounts || []).filter(a => ['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit'].includes(a.type as string));
+    return (accounts || []).filter(a => ['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit', 'Expenses'].includes(a.type as string));
   }, [accounts]);
+
+  // Auto-select first account if none selected
+  useEffect(() => {
+    if (!selectedAccountId && bankingAccounts.length > 0) {
+      setSelectedAccountId(bankingAccounts[0].id);
+    }
+  }, [bankingAccounts, selectedAccountId]);
+
+  // Selection state
+  const [selectedRowIndices, setSelectedRowIndices] = useState<Set<number>>(new Set());
+  const [lastInitializedKey, setLastInitializedKey] = useState('');
+
+  // Days difference helper
+  const getDaysDiff = useCallback((d1Str: string, d2Str: string): number => {
+    const d1 = new Date(d1Str);
+    const d2 = new Date(d2Str);
+    if (isNaN(d1.getTime()) || isNaN(d2.getTime())) return 999;
+    const diffTime = Math.abs(d1.getTime() - d2.getTime());
+    return diffTime / (1000 * 60 * 60 * 24);
+  }, []);
+
+  // Payee match helper
+  const isPayeeMatch = useCallback((p1: string, p2: string): boolean => {
+    const s1 = p1.toLowerCase().trim();
+    const s2 = p2.toLowerCase().trim();
+    if (!s1 || !s2) return false;
+
+    // 1. Case-insensitive substring inclusion
+    if (s1 === s2 || s1.includes(s2) || s2.includes(s1)) {
+      return true;
+    }
+
+    // 2. Word token intersection ratio (>= 50% matching tokens with length > 2 chars)
+    const tokens1 = s1.split(/\s+/).filter(t => t.length > 2);
+    const tokens2 = s2.split(/\s+/).filter(t => t.length > 2);
+    if (tokens1.length > 0 && tokens2.length > 0) {
+      const set1 = new Set(tokens1);
+      const set2 = new Set(tokens2);
+      const intersection = [...set1].filter(t => set2.has(t));
+      const minLen = Math.min(set1.size, set2.size);
+      if (minLen > 0 && (intersection.length / minLen) >= 0.5) {
+        return true;
+      }
+    }
+
+    // 3. Levenshtein distance similarity (>= 80% similarity for strings > 4 chars)
+    if (s1.length > 4 && s2.length > 4) {
+      const track = Array(s2.length + 1).fill(null).map(() => Array(s1.length + 1).fill(null));
+      for (let i = 0; i <= s1.length; i += 1) {
+        track[0][i] = i;
+      }
+      for (let j = 0; j <= s2.length; j += 1) {
+        track[j][0] = j;
+      }
+      for (let j = 1; j <= s2.length; j += 1) {
+        for (let i = 1; i <= s1.length; i += 1) {
+          const indicator = s1[i - 1] === s2[j - 1] ? 0 : 1;
+          track[j][i] = Math.min(
+            track[j][i - 1] + 1, // deletion
+            track[j - 1][i] + 1, // insertion
+            track[j - 1][i - 1] + indicator // substitution
+          );
+        }
+      }
+      const distance = track[s2.length][s1.length];
+      const maxLen = Math.max(s1.length, s2.length);
+      const similarity = 1 - distance / maxLen;
+      if (similarity >= 0.8) {
+        return true;
+      }
+    }
+
+    return false;
+  }, []);
+
+  // Compute duplicate status dynamically
+  const processedRows = useMemo(() => {
+    if (!selectedAccountId || !ledgerTransactions.length) {
+      return parsed.map(r => ({ ...r, isDuplicate: false }));
+    }
+
+    const existingTxs = ledgerTransactions.filter(t => t.accountId === selectedAccountId);
+
+    // Build index by absolute amount to optimize search performance from O(N*M) to O(N + M)
+    const amountMap = new Map<number, LedgerTransaction[]>();
+    for (const t of existingTxs) {
+      const key = Math.abs(t.amount);
+      let list = amountMap.get(key);
+      if (!list) {
+        list = [];
+        amountMap.set(key, list);
+      }
+      list.push(t);
+    }
+
+    return parsed.map(r => {
+      if (!r.valid) return { ...r, isDuplicate: false };
+
+      const candidates = amountMap.get(Math.abs(r.amount)) || [];
+      const dup = candidates.find(t => {
+        // Date within 1 day
+        const days = getDaysDiff(t.date, r.date || '');
+        if (days > 1.05) return false;
+
+        // Payee match (case-insensitive substring or exact match or fuzzy match)
+        return isPayeeMatch(t.payee, r.payee);
+      });
+
+      return {
+        ...r,
+        isDuplicate: !!dup,
+        duplicateOf: dup ? `${dup.date} - ${dup.payee} (${dup.amount})` : undefined
+      };
+    });
+  }, [parsed, selectedAccountId, ledgerTransactions, getDaysDiff, isPayeeMatch]);
+
+  const displayedRows = useMemo(() => {
+    let sorted = [...processedRows];
+    if (filterTab === 'errors') {
+      sorted = sorted.filter(r => !r.valid);
+    } else if (filterTab === 'duplicates') {
+      sorted = sorted.filter(r => r.isDuplicate);
+    }
+    
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase().trim();
+      sorted = sorted.filter(r => {
+        const payeeMatch = r.payee.toLowerCase().includes(q);
+        const memoMatch = r.memo?.toLowerCase().includes(q) || false;
+        const dateMatch = r.date?.toLowerCase().includes(q) || false;
+        const amountMatch = r.amount.toString().includes(q);
+        
+        let categoryMatch = false;
+        if (r.assignedCategoryId) {
+          const cat = allCategories.find(c => c.id === r.assignedCategoryId);
+          if (cat) {
+            const label = cat.group === cat.name ? cat.name : `${cat.group}:${cat.name}`;
+            categoryMatch = label.toLowerCase().includes(q);
+          }
+        }
+        
+        return payeeMatch || memoMatch || dateMatch || amountMatch || categoryMatch;
+      });
+    }
+    
+    if (sortConfig) {
+      const { key, direction } = sortConfig;
+      sorted.sort((a, b) => {
+        let valA = a[key as keyof ProcessedRow] as any;
+        let valB = b[key as keyof ProcessedRow] as any;
+        
+        if (key === 'category') {
+          const catA = allCategories.find(c => c.id === a.assignedCategoryId);
+          const catB = allCategories.find(c => c.id === b.assignedCategoryId);
+          valA = catA ? (catA.group === catA.name ? catA.name : `${catA.group}:${catA.name}`) : '';
+          valB = catB ? (catB.group === catB.name ? catB.name : `${catB.group}:${catB.name}`) : '';
+        }
+
+        if (typeof valA === 'string' && typeof valB === 'string') {
+          return direction === 'asc' ? valA.localeCompare(valB) : valB.localeCompare(valA);
+        }
+        if (typeof valA === 'number' && typeof valB === 'number') {
+          return direction === 'asc' ? valA - valB : valB - valA;
+        }
+        if (key === 'valid') {
+          const aVal = a.valid ? 1 : 0;
+          const bVal = b.valid ? 1 : 0;
+          return direction === 'asc' ? aVal - bVal : bVal - aVal;
+        }
+        return 0;
+      });
+    }
+    
+    return sorted;
+  }, [processedRows, filterTab, searchQuery, sortConfig, allCategories]);
+
+  // Master toggle helper
+  const selectableDisplayedRows = useMemo(() => {
+    if (filterTab === 'errors') {
+      return displayedRows;
+    }
+    if (filterTab === 'duplicates') {
+      return displayedRows;
+    }
+    return displayedRows.filter(r => r.valid);
+  }, [displayedRows, filterTab]);
+
+  const allDisplayedSelected = useMemo(() => {
+    if (selectableDisplayedRows.length === 0) return false;
+    return selectableDisplayedRows.every(r => selectedRowIndices.has(r.originalIndex));
+  }, [selectableDisplayedRows, selectedRowIndices]);
+
+  const selectedErrorsCount = useMemo(() => {
+    return parsed.filter(r => !r.valid && selectedRowIndices.has(r.originalIndex)).length;
+  }, [parsed, selectedRowIndices]);
+
+  const selectedDuplicatesCount = useMemo(() => {
+    return processedRows.filter(r => r.isDuplicate && selectedRowIndices.has(r.originalIndex)).length;
+  }, [processedRows, selectedRowIndices]);
+
+  const duplicateCount = useMemo(() => {
+    return processedRows.filter(r => r.isDuplicate).length;
+  }, [processedRows]);
+
+  const sortedCategoriesForDropdown = useMemo(() => {
+    return [...allCategories].sort((a, b) => {
+      const labelA = a.group === a.name ? a.name : `${a.group}:${a.name}`;
+      const labelB = b.group === b.name ? b.name : `${b.group}:${b.name}`;
+      return labelA.localeCompare(labelB);
+    });
+  }, [allCategories]);
+
+  const [previewPage, setPreviewPage] = useState(0);
+  const PREVIEW_PAGE_SIZE = 50;
+
+  const paginatedPreviewRows = useMemo(() => {
+    const start = previewPage * PREVIEW_PAGE_SIZE;
+    return displayedRows.slice(start, start + PREVIEW_PAGE_SIZE);
+  }, [displayedRows, previewPage]);
+
+  const totalPages = useMemo(() => {
+    return Math.ceil(displayedRows.length / PREVIEW_PAGE_SIZE);
+  }, [displayedRows.length]);
+
+  useEffect(() => {
+    setPreviewPage(0);
+  }, [filterTab, searchQuery, sortConfig]);
+
+  useEffect(() => {
+    const maxPage = Math.max(0, Math.ceil(displayedRows.length / PREVIEW_PAGE_SIZE) - 1);
+    if (previewPage > maxPage) {
+      setPreviewPage(maxPage);
+    }
+  }, [displayedRows.length, previewPage]);
+
+  useEffect(() => {
+    const errorCount = parsed.filter(r => !r.valid).length;
+    if (errorCount === 0 && filterTab === 'errors') {
+      setFilterTab('all');
+    }
+    const dupCount = processedRows.filter(r => r.isDuplicate).length;
+    if (dupCount === 0 && filterTab === 'duplicates') {
+      setFilterTab('all');
+    }
+  }, [parsed, processedRows, filterTab]);
+
+  // Reset defaults on account/parse change
+  useEffect(() => {
+    const currentKey = `${importSessionCount}-${selectedAccountId}`;
+    if (currentKey !== lastInitializedKey) {
+      const initialSelected = new Set<number>();
+      processedRows.forEach((r) => {
+        if (r.valid && !r.isDuplicate) {
+          initialSelected.add(r.originalIndex);
+        }
+      });
+      setSelectedRowIndices(initialSelected);
+      setLastInitializedKey(currentKey);
+      setPreviewPage(0);
+    }
+  }, [processedRows, selectedAccountId, lastInitializedKey, importSessionCount]);
 
   async function handleFile(file: File) {
     try {
       const result = await parseFile(file);
+      setImportSessionCount(c => c + 1);
       
       if (result.type === 'csv') {
         setHeaders(result.headers);
@@ -145,24 +451,46 @@ export default function ExpenseImport() {
 
   async function processTransactions(txs: ParsedTransaction[]) {
     try {
+      setProcessing(true);
+      setProcessingProgress(0);
+      await new Promise(r => setTimeout(r, 10)); // Force render loading dialog
+      
       const currentDbCats = (await db.expenseCategories.toArray()) as ExpenseCategory[];
-      const rulesArr = (rules || []).sort((a,b) => b.priority - a.priority);
+      const rulesArr = [...(rules || [])].sort((a,b) => b.priority - a.priority);
       
+      // Build payee -> category history map (precedence 3)
+      const payeeCategoryMap = new Map<string, { categoryId: string; date: string }>();
+      for (const t of ledgerTransactions) {
+        if (t.categoryId) {
+          const key = t.payee.toLowerCase().trim();
+          const existing = payeeCategoryMap.get(key);
+          if (!existing || new Date(t.date).getTime() > new Date(existing.date).getTime()) {
+            payeeCategoryMap.set(key, { categoryId: t.categoryId, date: t.date });
+          }
+        }
+      }
+
       const processed: ProcessedRow[] = [];
+      const newCats: ExpenseCategory[] = [];
+      let idx = 0;
+      const total = txs.length;
       
-      for (const tx of txs) {
+      for (let i = 0; i < total; i++) {
+        const tx = txs[i];
         let assignedCategoryId: string | undefined;
         let isNewCategory = false;
+        let autoCategorizedFromDb = false;
         
+        // 1. Mapped directly from CSV column
         if (tx.category) {
           const catStr = tx.category.trim();
-          let group = 'Imported';
+          let group = catStr;
           let name = catStr;
           
           if (catStr.includes(':')) {
             const parts = catStr.split(':');
             group = parts[0].trim();
-            name = parts.slice(1).join(':').trim();
+            name = parts.slice(1).map(p => p.trim()).join(':');
           }
           
           let existing = currentDbCats.find(c => c.name.toLowerCase() === name.toLowerCase() && c.group.toLowerCase() === group.toLowerCase());
@@ -174,52 +502,83 @@ export default function ExpenseImport() {
               group,
               type: 'Expense'
             };
-            await db.expenseCategories.add(existing);
             currentDbCats.push(existing);
+            newCats.push(existing);
             isNewCategory = true;
           }
           assignedCategoryId = existing.id;
         }
         
+        // 2. Matching rule from rules database
         if (!assignedCategoryId) {
           for (const rule of rulesArr) {
             const target = rule.matchField === 'payee' ? tx.payee : (tx.memo || '');
             const t = target.toLowerCase();
             const v = rule.matchValue.toLowerCase();
             
+            let possibleId: string | undefined;
             if (rule.matchType === 'exact' && t === v) {
-              assignedCategoryId = rule.assignCategoryId; break;
+              possibleId = rule.assignCategoryId;
             } else if (rule.matchType === 'contains' && t.includes(v)) {
-              assignedCategoryId = rule.assignCategoryId; break;
+              possibleId = rule.assignCategoryId;
             } else if (rule.matchType === 'regex') {
               try {
                 if (new RegExp(rule.matchValue, 'i').test(target)) {
-                  assignedCategoryId = rule.assignCategoryId; break;
+                  possibleId = rule.assignCategoryId;
                 }
               } catch (e) {}
+            }
+            if (possibleId && currentDbCats.some(c => c.id === possibleId)) {
+              assignedCategoryId = possibleId;
+              break;
             }
           }
         }
         
+        // 3. Most recent matching payee from existing ledger transactions database
+        if (!assignedCategoryId) {
+          const match = payeeCategoryMap.get(tx.payee.toLowerCase().trim());
+          if (match && currentDbCats.some(c => c.id === match.categoryId)) {
+            assignedCategoryId = match.categoryId;
+            autoCategorizedFromDb = true;
+          }
+        }
+
+        // 4. LocalStorage category resolutions map
         if (!assignedCategoryId) {
           const res = categoryResolutions[tx.payee.trim()];
-          if (res) {
+          if (res && currentDbCats.some(c => c.id === res)) {
             assignedCategoryId = res;
           }
         }
         
         processed.push({
           ...tx,
+          originalIndex: idx++,
           assignedCategoryId,
           isNewCategory,
+          autoCategorizedFromDb,
           valid: !!tx.date && !isNaN(tx.amount),
           error: (!tx.date || isNaN(tx.amount)) ? 'Invalid date or amount' : undefined
         });
+
+        if (i > 0 && i % 50 === 0) {
+          setProcessingProgress(Math.round((i / total) * 100));
+          await new Promise(r => setTimeout(r, 0)); // Yield to update progress
+        }
+      }
+      
+      if (newCats.length > 0) {
+        await db.expenseCategories.bulkAdd(newCats);
+        setCreatedCategories(prev => [...prev, ...newCats]);
+        await queryClient.invalidateQueries({ queryKey: ['categories'] });
       }
       
       setParsed(processed);
+      setProcessing(false);
       setStep('preview');
     } catch (e: any) {
+      setProcessing(false);
       toast({ title: 'Error processing transactions', description: e.message, variant: 'destructive' });
     }
   }
@@ -233,44 +592,51 @@ export default function ExpenseImport() {
 
   async function doImport() {
     if (!selectedAccountId) { toast({ title: 'Please select an account', variant: 'destructive' }); return; }
-    setImporting(true);
-    setImportProgress(0);
-    await new Promise(r => setTimeout(r, 10)); // Force render before blocking
-    
-    const validRows = parsed.filter(r => r.valid);
-    const txs: LedgerTransaction[] = validRows.map(r => ({
-        id: crypto.randomUUID(),
-        accountId: selectedAccountId,
-        date: r.date,
-        payee: r.payee,
-        amount: r.amount,
-        categoryId: r.assignedCategoryId || null,
-        isSplit: false,
-        memo: r.memo || null,
-        tags: [],
-        status: 'cleared',
-        importId: `${selectedAccountId}-${r.date}-${r.amount}-${r.payee}`, // Simple dup prevention
-        createdAt: new Date().toISOString(),
-    }));
-    
-    // Quick dedup check based on importId
-    const existing = (await db.ledgerTransactions.where('accountId').equals(selectedAccountId).toArray()) as LedgerTransaction[];
-    const existingIds = new Set(existing.map(t => `${t.accountId}-${t.date}-${t.amount}-${t.payee}`));
-    
-    const toImport = txs.filter(t => !existingIds.has(t.importId!));
-    
-    const chunkSize = 50;
-    for (let i = 0; i < toImport.length; i += chunkSize) {
-      const chunk = toImport.slice(i, i + chunkSize);
-      await db.ledgerTransactions.bulkAdd(chunk);
-      setImportProgress(Math.round(((i + chunk.length) / toImport.length) * 100));
-      await new Promise(r => setTimeout(r, 50));
+    try {
+      setImporting(true);
+      setImportProgress(0);
+      await new Promise(r => setTimeout(r, 10)); // Force render before blocking
+      
+      const validRows = processedRows.filter((r) => r.valid && selectedRowIndices.has(r.originalIndex));
+      const txs: LedgerTransaction[] = validRows.map(r => ({
+          id: crypto.randomUUID(),
+          accountId: selectedAccountId,
+          date: r.date,
+          payee: r.payee,
+          amount: r.amount,
+          categoryId: r.assignedCategoryId || null,
+          isSplit: false,
+          memo: r.memo || null,
+          tags: [],
+          status: 'cleared',
+          importId: `${selectedAccountId}-${r.date}-${r.amount}-${r.payee}`,
+          createdAt: new Date().toISOString(),
+      }));
+      
+      const toImport = txs;
+      
+      const chunkSize = 250;
+      for (let i = 0; i < toImport.length; i += chunkSize) {
+        const chunk = toImport.slice(i, i + chunkSize);
+        await db.ledgerTransactions.bulkAdd(chunk);
+        setImportProgress(Math.round(((i + chunk.length) / toImport.length) * 100));
+        await new Promise(r => setTimeout(r, 10));
+      }
+      
+      // Invalidate queries in the background, don't await the network refetch of 18,000+ records before showing done step
+      queryClient.invalidateQueries({ queryKey: ['ledgerTransactions'] }).catch(console.error);
+      queryClient.invalidateQueries({ queryKey: ['categories'] }).catch(console.error);
+      
+      setImporting(false);
+      setImportProgress(null);
+      setStep('done');
+      toast({ title: `Imported ${toImport.length} transactions.` });
+    } catch (err: any) {
+      console.error("Import failed:", err);
+      toast({ title: 'Import failed', description: err.message || 'An error occurred during import', variant: 'destructive' });
+      setImporting(false);
+      setImportProgress(null);
     }
-    
-    setImporting(false);
-    setImportProgress(null);
-    setStep('done');
-    toast({ title: `Imported ${toImport.length} transactions. ${txs.length - toImport.length} duplicates skipped.` });
   }
 
   const STEPS = [
@@ -306,18 +672,27 @@ export default function ExpenseImport() {
       </div>
 
       {step === 'upload' && (
-        <div
-          onDragOver={e => { e.preventDefault(); setDragging(true); }}
-          onDragLeave={() => setDragging(false)}
-          onDrop={onDrop}
-          className={cn('border-2 border-dashed rounded-xl p-16 text-center transition-colors cursor-pointer', dragging ? 'border-primary bg-primary/5' : 'border-border hover:border-primary/50 hover:bg-muted/30')}
-          onClick={() => document.getElementById('csv-upload')?.click()}
-        >
-          <Upload className="h-8 w-8 mx-auto mb-3 text-muted-foreground" />
-          <p className="font-medium">Drop your CSV, QIF, or OFX file here</p>
-          <p className="text-sm text-muted-foreground mt-1">or click to browse</p>
-          <input id="csv-upload" type="file" accept=".csv,.qif,.ofx,.qfx" className="hidden"
-            onChange={e => { if (e.target.files?.[0]) handleFile(e.target.files[0]); }} />
+        <div className="space-y-6">
+          <Tabs value="banking" onValueChange={(v) => { if (v === 'investment') setLocation('/import'); }}>
+            <TabsList>
+              <TabsTrigger value="investment">Investment Import</TabsTrigger>
+              <TabsTrigger value="banking">Banking Import</TabsTrigger>
+            </TabsList>
+          </Tabs>
+
+          <div
+            onDragOver={e => { e.preventDefault(); setDragging(true); }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={onDrop}
+            className={cn('border-2 border-dashed rounded-xl p-16 text-center transition-colors cursor-pointer', dragging ? 'border-primary bg-primary/5' : 'border-border hover:border-primary/50 hover:bg-muted/30')}
+            onClick={() => document.getElementById('csv-upload')?.click()}
+          >
+            <Upload className="h-8 w-8 mx-auto mb-3 text-muted-foreground" />
+            <p className="font-medium">Drop your CSV, QIF, or OFX file here</p>
+            <p className="text-sm text-muted-foreground mt-1">or click to browse</p>
+            <input id="csv-upload" type="file" accept=".csv,.qif,.ofx,.qfx" className="hidden"
+              onChange={e => { if (e.target.files?.[0]) handleFile(e.target.files[0]); }} />
+          </div>
         </div>
       )}
 
@@ -370,7 +745,7 @@ export default function ExpenseImport() {
       {step === 'preview' && (
         <div className="space-y-4">
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-4">
               <Badge className={cn('border-0', parsed.filter(r => r.valid).length > 0 ? 'bg-emerald-100 text-emerald-700' : 'bg-gray-100 text-gray-600')}>
                 {parsed.filter(r => r.valid).length} valid
               </Badge>
@@ -379,11 +754,77 @@ export default function ExpenseImport() {
                   {parsed.filter(r => !r.valid).length} errors
                 </Badge>
               )}
+              <div className="flex items-center gap-4">
+                <Tabs value={filterTab} onValueChange={(v) => setFilterTab(v as any)}>
+                  <TabsList className="h-8">
+                    <TabsTrigger value="all" className="text-xs px-2.5 h-7">All ({parsed.length})</TabsTrigger>
+                    {parsed.filter(r => !r.valid).length > 0 && (
+                      <TabsTrigger value="errors" className="text-xs px-2.5 h-7 data-[state=active]:bg-rose-100 data-[state=active]:text-rose-800 bg-rose-50/50 text-rose-700">
+                        Errors ({parsed.filter(r => !r.valid).length})
+                      </TabsTrigger>
+                    )}
+                    {duplicateCount > 0 && (
+                      <TabsTrigger value="duplicates" className="text-xs px-2.5 h-7 data-[state=active]:bg-amber-100 data-[state=active]:text-amber-800 bg-amber-50/50 text-amber-700">
+                        Duplicates ({duplicateCount})
+                      </TabsTrigger>
+                    )}
+                  </TabsList>
+                </Tabs>
+                <Input
+                  placeholder="Search payee, memo, category..."
+                  value={searchQuery}
+                  onChange={e => setSearchQuery(e.target.value)}
+                  className="h-8 w-64 text-xs bg-background"
+                />
+                {filterTab === 'errors' && selectedErrorsCount > 0 && (
+                  <Button 
+                    variant="ghost" 
+                    size="sm" 
+                    className="h-7 px-2 text-xs text-rose-600 hover:text-rose-700 hover:bg-rose-50 border border-rose-200"
+                    onClick={() => {
+                      setParsed(prev => prev.filter(r => r.valid || !selectedRowIndices.has(r.originalIndex)));
+                      setSelectedRowIndices(prev => {
+                        const next = new Set(prev);
+                        parsed.forEach(r => {
+                          if (!r.valid && selectedRowIndices.has(r.originalIndex)) {
+                            next.delete(r.originalIndex);
+                          }
+                        });
+                        return next;
+                      });
+                      toast({ title: `Deleted ${selectedErrorsCount} error transactions` });
+                    }}
+                  >
+                    Delete Selected Errors ({selectedErrorsCount})
+                  </Button>
+                )}
+                {filterTab === 'duplicates' && selectedDuplicatesCount > 0 && (
+                  <Button 
+                    variant="ghost" 
+                    size="sm" 
+                    className="h-7 px-2 text-xs text-amber-600 hover:text-amber-700 hover:bg-amber-50 border border-amber-200"
+                    onClick={() => {
+                      const duplicatesToDelete = new Set(
+                        processedRows.filter(r => r.isDuplicate && selectedRowIndices.has(r.originalIndex)).map(r => r.originalIndex)
+                      );
+                      setParsed(prev => prev.filter(r => !duplicatesToDelete.has(r.originalIndex)));
+                      setSelectedRowIndices(prev => {
+                        const next = new Set(prev);
+                        duplicatesToDelete.forEach(idx => next.delete(idx));
+                        return next;
+                      });
+                      toast({ title: `Deleted ${selectedDuplicatesCount} duplicate transactions` });
+                    }}
+                  >
+                    Delete Selected Duplicates ({selectedDuplicatesCount})
+                  </Button>
+                )}
+              </div>
             </div>
-            <div className="flex items-center gap-2">
-              <Label>Import into:</Label>
+            <div className="flex items-center gap-2 px-3 py-2 rounded-lg border-2 border-primary/50 bg-primary/5">
+              <Label className="font-semibold text-primary whitespace-nowrap">Import into:</Label>
               <Select value={selectedAccountId} onValueChange={setSelectedAccountId}>
-                <SelectTrigger className="w-56"><SelectValue placeholder="Select account" /></SelectTrigger>
+                <SelectTrigger className="w-56 border-primary/30 font-medium"><SelectValue placeholder="Select account" /></SelectTrigger>
                 <SelectContent>
                   {bankingAccounts.map(a => <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>)}
                 </SelectContent>
@@ -396,16 +837,73 @@ export default function ExpenseImport() {
               <table className="w-full text-sm">
                 <thead className="sticky top-0 bg-muted/90 backdrop-blur z-10">
                   <tr className="border-b border-border">
-                    <th className="text-left px-3 py-2 font-medium text-muted-foreground">Date</th>
-                    <th className="text-left px-3 py-2 font-medium text-muted-foreground">Payee</th>
-                    <th className="text-left px-3 py-2 font-medium text-muted-foreground w-64">Category</th>
-                    <th className="text-right px-3 py-2 font-medium text-muted-foreground">Amount</th>
+                    <th className="w-10 px-3 py-2 text-center">
+                      <Checkbox 
+                        checked={allDisplayedSelected}
+                        onCheckedChange={(checked) => {
+                          const next = new Set(selectedRowIndices);
+                          if (checked) {
+                            selectableDisplayedRows.forEach((r) => {
+                              next.add(r.originalIndex);
+                            });
+                          } else {
+                            selectableDisplayedRows.forEach((r) => {
+                              next.delete(r.originalIndex);
+                            });
+                          }
+                          setSelectedRowIndices(next);
+                        }}
+                      />
+                    </th>
+                    <th className="text-left px-3 py-2 font-medium text-muted-foreground w-28 cursor-pointer hover:bg-muted/50" onClick={() => handleSort('valid')}>Status <SortIcon column="valid"/></th>
+                    <th className="text-left px-3 py-2 font-medium text-muted-foreground cursor-pointer hover:bg-muted/50" onClick={() => handleSort('date')}>Date <SortIcon column="date"/></th>
+                    <th className="text-left px-3 py-2 font-medium text-muted-foreground cursor-pointer hover:bg-muted/50" onClick={() => handleSort('payee')}>Payee <SortIcon column="payee"/></th>
+                    <th className="text-left px-3 py-2 font-medium text-muted-foreground w-64 cursor-pointer hover:bg-muted/50" onClick={() => handleSort('category')}>Category <SortIcon column="category"/></th>
+                    <th className="text-right px-3 py-2 font-medium text-muted-foreground cursor-pointer hover:bg-muted/50" onClick={() => handleSort('amount')}>Amount <SortIcon column="amount"/></th>
+                    <th className="px-3 py-2"></th>
                   </tr>
                 </thead>
                 <tbody>
-                  {parsed.map((r, i) => (
-                    <tr key={i} className={cn('border-b border-border last:border-0 hover:bg-muted/30', !r.valid && 'bg-rose-50')}>
-                      <td className="px-3 py-2 whitespace-nowrap">{r.date || <span className="text-rose-500">invalid</span>}</td>
+                  {paginatedPreviewRows.map((r) => (
+                    <tr key={r.originalIndex} className={cn('border-b border-border last:border-0 hover:bg-muted/30', !r.valid && 'bg-rose-50')}>
+                      <td className="w-10 px-3 py-2 text-center">
+                        <Checkbox 
+                          disabled={!r.valid && filterTab !== 'errors'}
+                          checked={selectedRowIndices.has(r.originalIndex)}
+                          onCheckedChange={(checked) => {
+                            const next = new Set(selectedRowIndices);
+                            if (checked) {
+                              next.add(r.originalIndex);
+                            } else {
+                              next.delete(r.originalIndex);
+                            }
+                            setSelectedRowIndices(next);
+                          }}
+                        />
+                      </td>
+                      <td className="px-3 py-2">
+                        {!r.valid ? (
+                          <Badge variant="destructive" className="text-[10px]">
+                            Error
+                          </Badge>
+                        ) : r.isDuplicate ? (
+                          <div className="space-y-0.5">
+                            <Badge variant="outline" className="border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-50 text-[10px]">
+                              Potential Duplicate
+                            </Badge>
+                            {r.duplicateOf && (
+                              <div className="text-[10px] text-amber-600 font-mono truncate max-w-[150px]" title={r.duplicateOf}>
+                                Matches: {r.duplicateOf}
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <Badge variant="outline" className="border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-50 text-[10px]">
+                            New
+                          </Badge>
+                        )}
+                      </td>
+                      <td className="px-3 py-2 whitespace-nowrap">{r.date || <span className="text-rose-500 font-medium">invalid</span>}</td>
                       <td className="px-3 py-2">
                         <div className="font-medium">{r.payee}</div>
                         {r.memo && <div className="text-xs text-muted-foreground">{r.memo}</div>}
@@ -415,11 +913,14 @@ export default function ExpenseImport() {
                           value={r.assignedCategoryId || 'none'} 
                           onValueChange={(val) => {
                             const newParsed = [...parsed];
-                            newParsed[i].assignedCategoryId = val === 'none' ? undefined : val;
-                            setParsed(newParsed);
-                            
-                            if (val !== 'none') {
-                              setCategoryResolutions(prev => ({ ...prev, [r.payee.trim()]: val }));
+                            const targetIdx = newParsed.findIndex(x => x.originalIndex === r.originalIndex);
+                            if (targetIdx !== -1) {
+                              newParsed[targetIdx].assignedCategoryId = val === 'none' ? undefined : val;
+                              setParsed(newParsed);
+                              
+                              if (val !== 'none') {
+                                setCategoryResolutions(prev => ({ ...prev, [r.payee.trim()]: val }));
+                              }
                             }
                           }}
                         >
@@ -428,8 +929,8 @@ export default function ExpenseImport() {
                           </SelectTrigger>
                           <SelectContent>
                             <SelectItem value="none">Uncategorized</SelectItem>
-                            {(categories || []).map(c => (
-                              <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>
+                            {(sortedCategoriesForDropdown || []).map(c => (
+                              <SelectItem key={c.id} value={c.id}>{c.group === c.name ? c.name : `${c.group}:${c.name}`}</SelectItem>
                             ))}
                           </SelectContent>
                         </Select>
@@ -438,32 +939,109 @@ export default function ExpenseImport() {
                             <Wand2 className="h-3 w-3" /> Auto-added
                           </div>
                         )}
+                        {r.autoCategorizedFromDb && (
+                          <div className="mt-1 flex items-center gap-1 text-[10px] text-emerald-600 font-medium bg-emerald-50 px-1.5 py-0.5 rounded w-fit">
+                            <Wand2 className="h-3 w-3" /> Auto-categorized (History)
+                          </div>
+                        )}
                       </td>
                       <td className={cn("px-3 py-2 text-right font-medium", (r.amount || 0) >= 0 ? "text-emerald-600" : "")}>
                         {r.amount}
+                      </td>
+                      <td className="px-3 py-2 text-right">
+                        <div className="flex justify-end gap-1.5">
+                          <Button 
+                            variant="ghost" 
+                            size="sm" 
+                            className="h-7 px-2 text-xs" 
+                            onClick={() => { setResolveRowIdx(r.originalIndex); setResolveData(r); }}
+                          >
+                            Resolve
+                          </Button>
+                          <Button 
+                            variant="ghost" 
+                            size="sm" 
+                            className="h-7 px-2 text-xs text-rose-500 hover:text-rose-600 hover:bg-rose-50" 
+                            onClick={() => {
+                              const remainingErrors = parsed.filter(x => !x.valid && x.originalIndex !== r.originalIndex);
+                              if (remainingErrors.length === 0) {
+                                setFilterTab('all');
+                              }
+                              setSelectedRowIndices(prev => {
+                                const next = new Set(prev);
+                                next.delete(r.originalIndex);
+                                return next;
+                              });
+                              setParsed(prev => prev.filter(x => x.originalIndex !== r.originalIndex));
+                            }}
+                          >
+                            Delete
+                          </Button>
+                        </div>
                       </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
+            {/* Pagination Controls */}
+            {totalPages > 1 && (
+              <div className="flex items-center justify-between border-t border-border px-4 py-3 bg-muted/20">
+                <div className="text-xs text-muted-foreground">
+                  Showing {Math.min(displayedRows.length, previewPage * PREVIEW_PAGE_SIZE + 1)}–
+                  {Math.min(displayedRows.length, (previewPage + 1) * PREVIEW_PAGE_SIZE)} of {displayedRows.length} transactions
+                </div>
+                <div className="flex items-center gap-1">
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    className="h-7 w-7"
+                    disabled={previewPage === 0}
+                    onClick={() => setPreviewPage(0)}
+                  >
+                    <ChevronsLeft className="h-4 w-4" />
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    className="h-7 w-7"
+                    disabled={previewPage === 0}
+                    onClick={() => setPreviewPage(p => p - 1)}
+                  >
+                    <ChevronLeft className="h-4 w-4" />
+                  </Button>
+                  <span className="text-xs font-medium px-2">
+                    Page {previewPage + 1} of {totalPages}
+                  </span>
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    className="h-7 w-7"
+                    disabled={previewPage === totalPages - 1}
+                    onClick={() => setPreviewPage(p => p + 1)}
+                  >
+                    <ChevronRight className="h-4 w-4" />
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    className="h-7 w-7"
+                    disabled={previewPage === totalPages - 1}
+                    onClick={() => setPreviewPage(totalPages - 1)}
+                  >
+                    <ChevronsRight className="h-4 w-4" />
+                  </Button>
+                </div>
+              </div>
+            )}
           </div>
           <div className="flex flex-col gap-4 mt-4 items-end">
             <div className="flex gap-3">
               <Button variant="outline" onClick={() => setStep('upload')} disabled={importing}>Back</Button>
-              <Button onClick={doImport} disabled={importing || parsed.filter(r => r.valid).length === 0 || !selectedAccountId}>
-                {importing ? 'Importing...' : `Import ${parsed.filter(r => r.valid).length} Transactions`}
+              <Button onClick={doImport} disabled={importing || selectedRowIndices.size === 0}>
+                {importing ? 'Importing...' : `Import ${selectedRowIndices.size} Transactions`}
               </Button>
             </div>
-            {importing && importProgress !== null && (
-              <div className="space-y-1.5 w-full max-w-sm">
-                <div className="flex justify-between text-xs text-muted-foreground font-medium">
-                  <span>Import progress</span>
-                  <span>{importProgress}%</span>
-                </div>
-                <Progress value={importProgress} className="h-2" />
-              </div>
-            )}
           </div>
         </div>
       )}
@@ -480,6 +1058,8 @@ export default function ExpenseImport() {
           </Button>
         </div>
       )}
+
+      {/* Save Template Dialog */}
       <Dialog open={showSaveTemplateDialog} onOpenChange={setShowSaveTemplateDialog}>
         <DialogContent>
           <DialogHeader>
@@ -501,6 +1081,125 @@ export default function ExpenseImport() {
             <Button variant="outline" onClick={() => setShowSaveTemplateDialog(false)}>Cancel</Button>
             <Button onClick={handleSaveTemplate} disabled={!templateNameForm.trim()}>Save Template</Button>
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Resolve Dialog */}
+      <Dialog open={resolveRowIdx !== null} onOpenChange={(open) => !open && setResolveRowIdx(null)}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>Resolve Row {resolveRowIdx !== null ? resolveRowIdx + 1 : ''}</DialogTitle></DialogHeader>
+          <div className="grid grid-cols-2 gap-4 py-4">
+            <div className="space-y-2">
+              <Label>Date (YYYY-MM-DD)</Label>
+              <Input 
+                value={resolveData.date || ''} 
+                onChange={e => setResolveData(d => ({ ...d, date: e.target.value }))} 
+              />
+            </div>
+            <div className="space-y-2">
+              <Label>Payee</Label>
+              <Input 
+                value={resolveData.payee || ''} 
+                onChange={e => setResolveData(d => ({ ...d, payee: e.target.value }))} 
+              />
+            </div>
+            <div className="space-y-2">
+              <Label>Amount</Label>
+              <Input 
+                type="number" 
+                step="0.01" 
+                value={resolveData.amount !== undefined ? resolveData.amount : ''} 
+                onChange={e => setResolveData(d => ({ ...d, amount: parseFloat(e.target.value) || 0 }))} 
+              />
+            </div>
+            <div className="space-y-2">
+              <Label>Memo / Notes</Label>
+              <Input 
+                value={resolveData.memo || ''} 
+                onChange={e => setResolveData(d => ({ ...d, memo: e.target.value }))} 
+              />
+            </div>
+            <div className="space-y-2 col-span-2">
+              <Label>Category</Label>
+              <Select 
+                value={resolveData.assignedCategoryId || 'none'} 
+                onValueChange={val => setResolveData(d => ({ ...d, assignedCategoryId: val === 'none' ? undefined : val }))}
+              >
+                <SelectTrigger className="w-full text-xs">
+                  <SelectValue placeholder="Uncategorized" />
+                </SelectTrigger>
+                <SelectContent position="popper" className="max-h-[200px] overflow-y-auto">
+                  <SelectItem value="none">Uncategorized</SelectItem>
+                  {(sortedCategoriesForDropdown || []).map(c => (
+                    <SelectItem key={c.id} value={c.id}>{c.group === c.name ? c.name : `${c.group}:${c.name}`}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setResolveRowIdx(null)}>Cancel</Button>
+            <Button onClick={() => {
+              if (resolveRowIdx !== null) {
+                const newParsed = [...parsed];
+                const targetIdx = newParsed.findIndex(r => r.originalIndex === resolveRowIdx);
+                if (targetIdx !== -1) {
+                  const updated = { ...newParsed[targetIdx], ...resolveData };
+                  let err;
+                  if (!updated.date) err = 'Invalid date';
+                  else if (isNaN(updated.amount)) err = 'Invalid amount';
+                  updated.valid = !err;
+                  updated.error = err;
+                  newParsed[targetIdx] = updated as ProcessedRow;
+                  setParsed(newParsed);
+                  
+                  if (updated.assignedCategoryId && updated.assignedCategoryId !== 'none') {
+                    setCategoryResolutions(prev => ({ ...prev, [updated.payee.trim()]: updated.assignedCategoryId! }));
+                  }
+                }
+              }
+              setResolveRowIdx(null);
+            }}>Save</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+
+      {/* Processing Dialog */}
+      <Dialog open={processing}>
+        <DialogContent className="sm:max-w-md [&>button]:hidden">
+          <DialogHeader>
+            <DialogTitle>Categorizing Transactions</DialogTitle>
+          </DialogHeader>
+          <div className="flex flex-col items-center justify-center space-y-4 py-6">
+            <div className="h-8 w-8 border-4 border-primary border-t-transparent rounded-full animate-spin" />
+            <div className="space-y-1.5 w-full">
+              <div className="flex justify-between text-xs text-muted-foreground font-medium">
+                <span>Matching rules and auto-categorizing rows...</span>
+                <span>{processingProgress}%</span>
+              </div>
+              <Progress value={processingProgress} className="h-2 w-full" />
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Importing Dialog */}
+      <Dialog open={importing}>
+        <DialogContent className="sm:max-w-md [&>button]:hidden">
+          <DialogHeader>
+            <DialogTitle>Importing Transactions</DialogTitle>
+          </DialogHeader>
+          <div className="flex flex-col items-center justify-center space-y-4 py-6">
+            <div className="h-8 w-8 border-4 border-primary border-t-transparent rounded-full animate-spin" />
+            <div className="space-y-1.5 w-full">
+              <div className="flex justify-between text-xs text-muted-foreground font-medium">
+                <span>Please wait while we save your transactions...</span>
+                <span>{importProgress ?? 0}%</span>
+              </div>
+              <Progress value={importProgress ?? 0} className="h-2 w-full" />
+            </div>
+          </div>
         </DialogContent>
       </Dialog>
     </div>

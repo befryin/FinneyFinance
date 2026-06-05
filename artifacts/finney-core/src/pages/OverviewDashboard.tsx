@@ -9,7 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { PieChart, Pie, Cell, Tooltip as RechartsTooltip, ResponsiveContainer, Legend, LineChart, Line, XAxis, YAxis, CartesianGrid, Area, AreaChart, ComposedChart, Bar } from 'recharts';
-import { TrendingUp, TrendingDown, ArrowRightLeft, DollarSign, Briefcase, Activity, RefreshCw } from 'lucide-react';
+import { TrendingUp, TrendingDown, ArrowRightLeft, DollarSign, Briefcase, Activity, RefreshCw, Eye, EyeOff, ArrowLeft } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { fetchQuotes } from '@/lib/marketData';
@@ -30,6 +30,33 @@ const [period, setPeriod] = useState<string>('ytd');
   const [usdCadRate, setUsdCadRate] = useState<number | null>(null);
 
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+  const [groupingMode, setGroupingMode] = useState<'category' | 'subcategory'>('category');
+
+  useEffect(() => {
+    setSelectedCategory(null);
+  }, [groupingMode]);
+
+  const [isNetWorthBlurred, setIsNetWorthBlurred] = useState(() => {
+    const remember = localStorage.getItem('finhub_remember_blur_state') === 'true';
+    if (remember) {
+      const saved = localStorage.getItem('finney_hide_net_worth');
+      return saved !== 'false';
+    }
+    return true;
+  });
+
+  const toggleNetWorthBlur = () => {
+    setIsNetWorthBlurred(prev => {
+      const nextVal = !prev;
+      const remember = localStorage.getItem('finhub_remember_blur_state') === 'true';
+      if (remember) {
+        localStorage.setItem('finney_hide_net_worth', String(nextVal));
+      } else {
+        localStorage.removeItem('finney_hide_net_worth');
+      }
+      return nextVal;
+    });
+  };
 
   const portfoliosQuery = usePortfolios();
   const accountsQuery = useAccounts();
@@ -106,11 +133,23 @@ const [period, setPeriod] = useState<string>('ytd');
     const securityMap = new Map((securities || []).map(s => [s.id, s]));
     const accMap = new Map((accounts || []).filter(a => !!a.portfolioId).map(a => [a.id, a]));
     
+    let netWorthAccountIds: string[] | null = null;
+    try {
+      const stored = localStorage.getItem('finhub_net_worth_accounts');
+      if (stored) netWorthAccountIds = JSON.parse(stored);
+    } catch {}
+
+    const isAccIncluded = (id: string) => {
+      if (netWorthAccountIds === null) return true;
+      return netWorthAccountIds.includes(id);
+    };
+
     let totalMarketValue = 0;
     let cashTotal = 0;
     const rate = usdCadRate || 1;
 
     for (const acc of accMap.values()) {
+      if (!isAccIncluded(acc.id)) continue;
       if (acc.balances) {
         if (homeCurrency === 'CAD') {
           cashTotal += (acc.balances['CAD'] || 0) + (acc.balances['USD'] || 0) * rate;
@@ -120,7 +159,7 @@ const [period, setPeriod] = useState<string>('ytd');
       }
     }
 
-    const activeHoldings = (holdings || []).filter(h => accMap.has(h.accountId));
+    const activeHoldings = (holdings || []).filter(h => accMap.has(h.accountId) && isAccIncluded(h.accountId));
 
     for (const h of activeHoldings) {
       const sec = securityMap.get(h.securityId);
@@ -159,7 +198,18 @@ const [period, setPeriod] = useState<string>('ytd');
 
   // Banking / Expense Calculations
   const bankingData = useMemo(() => {
-    const bankingAccounts = (accounts || []).filter(a => !a.portfolioId);
+    let netWorthAccountIds: string[] | null = null;
+    try {
+      const stored = localStorage.getItem('finhub_net_worth_accounts');
+      if (stored) netWorthAccountIds = JSON.parse(stored);
+    } catch {}
+
+    const isAccIncluded = (id: string) => {
+      if (netWorthAccountIds === null) return true;
+      return netWorthAccountIds.includes(id);
+    };
+
+    const bankingAccounts = (accounts || []).filter(a => !a.portfolioId && isAccIncluded(a.id));
     let totalCash = 0;
     for (const acc of bankingAccounts) {
       if (acc.balances) {
@@ -221,7 +271,14 @@ const [period, setPeriod] = useState<string>('ytd');
           
           if (s.amount < 0) {
             totalExpenses += Math.abs(s.amount);
-            const key = cat?.name || 'Uncategorized';
+            let key = 'Uncategorized';
+            if (cat) {
+              if (groupingMode === 'category') {
+                key = cat.group || cat.name || 'Uncategorized';
+              } else {
+                key = cat.group === cat.name ? cat.name : `${cat.group}:${cat.name}`;
+              }
+            }
             expMap.set(key, (expMap.get(key) || 0) + Math.abs(s.amount));
             
             const arr = catDetails.get(key) || [];
@@ -235,7 +292,14 @@ const [period, setPeriod] = useState<string>('ytd');
         
         if (t.amount < 0) {
           totalExpenses += Math.abs(t.amount);
-          const key = cat?.name || 'Uncategorized';
+          let key = 'Uncategorized';
+          if (cat) {
+            if (groupingMode === 'category') {
+              key = cat.group || cat.name || 'Uncategorized';
+            } else {
+              key = cat.group === cat.name ? cat.name : `${cat.group}:${cat.name}`;
+            }
+          }
           expMap.set(key, (expMap.get(key) || 0) + Math.abs(t.amount));
           
           const arr = catDetails.get(key) || [];
@@ -257,7 +321,7 @@ const [period, setPeriod] = useState<string>('ytd');
       expensesByCategory,
       catDetails
     };
-  }, [accounts, ledgerTx, ledgerSplits, categories, investmentTransactions, dateRange, usdCadRate, homeCurrency]);
+  }, [accounts, ledgerTx, ledgerSplits, categories, investmentTransactions, dateRange, usdCadRate, homeCurrency, groupingMode]);
 
   const totalNetWorth = investmentData.totalMarketValue + bankingData.totalCash;
 
@@ -288,41 +352,19 @@ const [period, setPeriod] = useState<string>('ytd');
 
   return (
     <div className="p-6 pt-2 space-y-4">
-      <div className="flex flex-col md:flex-row md:items-center justify-end gap-4">
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-2">
-            <Select value={period} onValueChange={setPeriod}>
-              <SelectTrigger className="w-40"><SelectValue placeholder="Period" /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="thisMonth">This Month</SelectItem>
-                <SelectItem value="lastMonth">Last Month</SelectItem>
-                <SelectItem value="ytd">Year to Date</SelectItem>
-                <SelectItem value="lastYear">Last Year</SelectItem>
-                <SelectItem value="all">All Time</SelectItem>
-                <SelectItem value="custom">Custom Range</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          {period === 'custom' && (
-            <div className="flex items-center gap-2">
-              <Input type="date" value={customStart} onChange={e => setCustomStart(e.target.value)} className="w-36" />
-              <span className="text-muted-foreground">to</span>
-              <Input type="date" value={customEnd} onChange={e => setCustomEnd(e.target.value)} className="w-36" />
-            </div>
-          )}
-          <Button 
-            variant="outline" 
-            size="icon" 
-            onClick={() => {
-              setIsRefreshing(true);
-              setRefreshTrigger(prev => prev + 1);
-              setTimeout(() => setIsRefreshing(false), 1000);
-            }} 
-            title="Refresh Markets"
-          >
-            <RefreshCw className={cn("h-4 w-4", isRefreshing && "animate-spin")} />
-          </Button>
-        </div>
+      <div className="flex justify-end">
+        <Button 
+          variant="outline" 
+          size="icon" 
+          onClick={() => {
+            setIsRefreshing(true);
+            setRefreshTrigger(prev => prev + 1);
+            setTimeout(() => setIsRefreshing(false), 1000);
+          }} 
+          title="Refresh Markets"
+        >
+          <RefreshCw className={cn("h-4 w-4", isRefreshing && "animate-spin")} />
+        </Button>
       </div>
 
       <MarketOverview refreshTrigger={refreshTrigger} />
@@ -333,10 +375,25 @@ const [period, setPeriod] = useState<string>('ytd');
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
         <Card className="glass-card bg-gradient-to-br from-indigo-500 to-blue-700 text-white border-none shadow-lg shadow-blue-500/20 hover:scale-[1.02] hover:-translate-y-1 transition-all duration-300">
           <CardContent className="p-6">
-            <p className="text-xs text-white/80 uppercase tracking-widest font-bold flex items-center gap-2 mb-2">
-              <div className="p-1.5 bg-white/20 rounded-md backdrop-blur-md"><Briefcase className="h-4 w-4 text-white" /></div> Total Net Worth
+            <div className="text-xs text-white/80 uppercase tracking-widest font-bold flex items-center justify-between mb-2">
+              <span className="flex items-center gap-2">
+                <span className="p-1.5 bg-white/20 rounded-md backdrop-blur-md flex items-center justify-center"><Briefcase className="h-4 w-4 text-white" /></span>
+                Total Net Worth
+              </span>
+              <button 
+                onClick={toggleNetWorthBlur}
+                className="p-1 hover:bg-white/20 rounded transition-colors text-white/80 hover:text-white focus:outline-none cursor-pointer flex items-center justify-center"
+                title={isNetWorthBlurred ? "Show Net Worth" : "Hide Net Worth"}
+              >
+                {isNetWorthBlurred ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+            </div>
+            <p className={cn(
+              "text-2xl font-extrabold tracking-tight num transition-all duration-300",
+              isNetWorthBlurred && "filter blur-md select-none pointer-events-none"
+            )}>
+              {formatCurrency(totalNetWorth, homeCurrency)}
             </p>
-            <p className="text-2xl font-extrabold tracking-tight num">{formatCurrency(totalNetWorth, homeCurrency)}</p>
             <p className="text-xs text-white/70 mt-2 font-medium">Investments + Bank Balances · {homeCurrency}{usdCadRate ? ` · 1 USD = ${usdCadRate.toFixed(4)} CAD` : ''}</p>
           </CardContent>
         </Card>
@@ -381,9 +438,44 @@ const [period, setPeriod] = useState<string>('ytd');
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         
         <Card className="lg:col-span-1">
-          <CardHeader className="pb-2">
-            <CardTitle className="text-base">Expenses by Category</CardTitle>
-            <p className="text-xs text-muted-foreground">Click a slice to drill down</p>
+          <CardHeader className="pb-2 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2 space-y-0">
+            <div>
+              <CardTitle className="text-base">Expenses</CardTitle>
+              <p className="text-xs text-muted-foreground">Click a slice to drill down</p>
+            </div>
+            <div className="flex flex-col items-end gap-1.5 w-full sm:w-auto">
+              <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
+                <Select value={period} onValueChange={setPeriod}>
+                  <SelectTrigger className="w-[110px] h-8 text-xs">
+                    <SelectValue placeholder="Period" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="thisMonth">This Month</SelectItem>
+                    <SelectItem value="lastMonth">Last Month</SelectItem>
+                    <SelectItem value="ytd">Year to Date</SelectItem>
+                    <SelectItem value="lastYear">Last Year</SelectItem>
+                    <SelectItem value="all">All Time</SelectItem>
+                    <SelectItem value="custom">Custom Range</SelectItem>
+                  </SelectContent>
+                </Select>
+                <Select value={groupingMode} onValueChange={(v) => setGroupingMode(v as any)}>
+                  <SelectTrigger className="w-[110px] h-8 text-xs">
+                    <SelectValue placeholder="Group by" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="category">Parent Category</SelectItem>
+                    <SelectItem value="subcategory">Sub-category</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              {period === 'custom' && (
+                <div className="flex items-center gap-1">
+                  <Input type="date" value={customStart} onChange={e => setCustomStart(e.target.value)} className="w-24 h-7 text-[10px] px-1 py-0.5" />
+                  <span className="text-[10px] text-muted-foreground">to</span>
+                  <Input type="date" value={customEnd} onChange={e => setCustomEnd(e.target.value)} className="w-24 h-7 text-[10px] px-1 py-0.5" />
+                </div>
+              )}
+            </div>
           </CardHeader>
           <CardContent>
             {bankingData.expensesByCategory.length > 0 ? (
@@ -423,14 +515,37 @@ const [period, setPeriod] = useState<string>('ytd');
 
         {/* Drill-down Details or Top Summary */}
         <Card className="lg:col-span-2 flex flex-col">
-          <CardHeader className="pb-2">
-            <CardTitle className="text-base">
-              {drillDownDetails ? `Drill-down: ${drillDownDetails.category}` : 'Top Expenses Summary'}
-            </CardTitle>
+          <CardHeader className="pb-2 flex flex-row items-center justify-between space-y-0">
+            <div className="flex items-center gap-2">
+              {drillDownDetails && (
+                <Button 
+                  variant="ghost" 
+                  size="icon" 
+                  className="h-8 w-8 text-muted-foreground hover:text-foreground hover:bg-muted"
+                  onClick={() => setSelectedCategory(null)}
+                  title="Back to Top Expenses"
+                >
+                  <ArrowLeft className="h-4 w-4" />
+                </Button>
+              )}
+              <div>
+                <CardTitle className="text-base">
+                  {drillDownDetails ? `Drill-down: ${drillDownDetails.category}` : 'Top Expenses Summary'}
+                </CardTitle>
+                {drillDownDetails && (
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    Drill-down breakdown for the selected period
+                  </p>
+                )}
+              </div>
+            </div>
             {drillDownDetails && (
-              <p className="text-xs text-muted-foreground">
-                Total: {formatCurrency(drillDownDetails.total)}
-              </p>
+              <div className="text-right">
+                <p className="text-[10px] text-muted-foreground uppercase font-bold tracking-wider">Total Expense</p>
+                <p className="text-2xl font-black text-rose-600 dark:text-rose-400 num tracking-tight drop-shadow-xs">
+                  {formatCurrency(drillDownDetails.total, homeCurrency)}
+                </p>
+              </div>
             )}
           </CardHeader>
           <CardContent className="flex-1 overflow-auto">
@@ -474,7 +589,9 @@ const [period, setPeriod] = useState<string>('ytd');
                         </div>
                         <span className="font-medium text-sm">{e.name}</span>
                       </div>
-                      <span className="font-bold num">{formatCurrency(e.value)}</span>
+                      <span className="font-extrabold text-base text-rose-600 dark:text-rose-400 num">
+                        {formatCurrency(e.value, homeCurrency)}
+                      </span>
                     </div>
                   ))}
                   {bankingData.expensesByCategory.length === 0 && (

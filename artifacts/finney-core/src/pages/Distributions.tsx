@@ -1,10 +1,11 @@
-import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports } from '../hooks/useFinanceData';
+import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useCdsTaxBreakdowns } from '../hooks/useFinanceData';
 import { useState, useMemo } from 'react';
-import { db, type DistributionImport } from '@/lib/db';
+import { db, type DistributionImport, type CdsTaxBreakdown } from '@/lib/db';
 import { parseCSV } from '@/lib/csvUtils';
 import * as XLSX from 'xlsx';
 import { formatCurrency } from '@/lib/csvUtils';
-import { Check, X, Upload, Globe, AlertCircle, Pencil, Save } from 'lucide-react';
+import { Check, X, Upload, Globe, AlertCircle, Pencil, Save, Link2, Terminal, Cpu, FileText, RefreshCw, Play, CheckCircle2, Calculator } from 'lucide-react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
@@ -38,8 +39,57 @@ type BreakdownDraft = {
   otherIncome: number;
 };
 
+const CDS_BOX_NAMES: Record<string, string> = {
+  '21': 'Capital Gains',
+  '23': 'Actual Eligible Dividends',
+  '24': 'Foreign Business Income',
+  '25': 'Foreign Non-Business Income',
+  '26': 'Other Income',
+  '29': 'Other Income',
+  '30': 'Capital Gains Eligible for Deduction',
+  '31': 'Capital Gains Distributions',
+  '33': 'Foreign Business Income Tax Paid',
+  '34': 'Foreign Non-Business Income Tax Paid',
+  '37': 'Interest from Canadian Sources',
+  '38': 'Foreign Business Income Exempt',
+  '39': 'Taxable Dividends (Other than Eligible)',
+  '42': 'Return of Capital',
+  '49': 'Actual Eligible Dividends (T3 Slip)',
+  '50': 'Taxable Eligible Dividends (T3 Slip)',
+  '51': 'Total Capital Gains'
+};
+
 export default function Distributions() {
   const { toast } = useToast();
+  const queryClient = useQueryClient();
+
+  // CDS Parser states
+  const [selectedAccountId, setSelectedAccountId] = useState<string>('');
+  const [pdfDirectory, setPdfDirectory] = useState<string>('');
+  const [logs, setLogs] = useState<string[]>([]);
+  const [isProcessing, setIsProcessing] = useState(false);
+  const [taxYearFilter, setTaxYearFilter] = useState('2025');
+  const [applyingTicker, setApplyingTicker] = useState<string | null>(null);
+
+  // Queries
+  const accountsQuery = useAccounts();
+  const holdingsQuery = useHoldings();
+  const securitiesQuery = useSecurities();
+  const cdsTaxBreakdownsQuery = useCdsTaxBreakdowns();
+
+  const accountsList = accountsQuery.data || [];
+  const holdingsList = holdingsQuery.data || [];
+  const securitiesList = securitiesQuery.data || [];
+  const cdsList = cdsTaxBreakdownsQuery.data || [];
+
+  // Set default selected account on load
+  useMemo(() => {
+    if (accountsList.length > 0 && !selectedAccountId) {
+      const firstInvest = accountsList.find(a => ['RRSP', 'TFSA', 'RESP', 'Non-Registered', 'LIRA', 'FHSA'].includes(a.type));
+      setSelectedAccountId(firstInvest?.id || accountsList[0].id);
+    }
+  }, [accountsList, selectedAccountId]);
+
   const [importing, setImporting] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [fetchUrl, setFetchUrl] = useState('');
@@ -50,6 +100,104 @@ export default function Distributions() {
   const [fetchedPreview, setFetchedPreview] = useState<Distribution[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState<BreakdownDraft>({ totalAmount: 0, dividend: 0, capitalGain: 0, returnOfCapital: 0, foreignIncome: 0, otherIncome: 0 });
+
+  async function runCdsProcess() {
+    if (!selectedAccountId) {
+      toast({ title: 'Select an account first', variant: 'destructive' });
+      return;
+    }
+    setIsProcessing(true);
+    setLogs([]);
+    try {
+      const response = await fetch(`/api/finance/accounts/${selectedAccountId}/process-cds`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ pdfDirectory: pdfDirectory.trim() }),
+      });
+
+      if (!response.ok) {
+        const errJson = await response.json();
+        throw new Error(errJson.error || 'Failed to start parsing');
+      }
+
+      const reader = response.body?.getReader();
+      if (!reader) throw new Error('No stream reader available');
+
+      const decoder = new TextDecoder();
+      let buffer = '';
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() || '';
+
+        for (const line of lines) {
+          if (!line.trim()) continue;
+          try {
+            const data = JSON.parse(line);
+            if (data.status === 'processing') {
+              setLogs(prev => [...prev, `[Processing] Parsing ${data.filename}...`]);
+            } else if (data.status === 'completed') {
+              setLogs(prev => [
+                ...prev,
+                `[Success] Extracted ${data.ticker} (${data.year}) from ${data.filename}.`
+              ]);
+            } else if (data.status === 'error') {
+              setLogs(prev => [
+                ...prev,
+                `[Error] Failed parsing ${data.filename || ''}: ${data.error}`
+              ]);
+            } else if (data.status === 'done') {
+              setLogs(prev => [...prev, `[Done] Completed processing all PDFs.`]);
+            }
+          } catch (e) {
+            setLogs(prev => [...prev, line]);
+          }
+        }
+      }
+      
+      queryClient.invalidateQueries({ queryKey: ['cdsTaxBreakdowns'] });
+      toast({ title: 'CDS T3/T5 PDF processing completed!' });
+    } catch (err: any) {
+      toast({ title: 'Error processing PDFs: ' + err.message, variant: 'destructive' });
+      setLogs(prev => [...prev, `[Exception] ${err.message}`]);
+    } finally {
+      setIsProcessing(false);
+    }
+  }
+
+  async function applyCdsLedger(ticker: string, year: number) {
+    if (!selectedAccountId) return;
+    setApplyingTicker(ticker);
+    try {
+      const res = await fetch(`/api/finance/accounts/${selectedAccountId}/apply-cds-ledger`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ ticker, year }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to apply adjustments');
+
+      toast({
+        title: 'Ledger updated successfully',
+        description: `Created Return of Capital and Reinvested Capital Gain adjustments for ${ticker} (${data.sharesHeld.toFixed(2)} shares).`
+      });
+
+      queryClient.invalidateQueries({ queryKey: ['transactions'] });
+      queryClient.invalidateQueries({ queryKey: ['holdings'] });
+    } catch (err: any) {
+      toast({ title: 'Error: ' + err.message, variant: 'destructive' });
+    } finally {
+      setApplyingTicker(null);
+    }
+  }
 
   const pending = useDistributionImports('pending').data || [];
   const approved = useDistributionImports('approved').data || [];
@@ -79,7 +227,7 @@ export default function Distributions() {
     return Array.from(map.values()).sort((a, b) => b.year - a.year || a.symbol.localeCompare(b.symbol));
   }, [approved]);
 
-  async function approve(item: DistributionImport) {
+  async function approve(item: DistributionImport, silent = false) {
     await db.distributionImports.update(item.id, { status: 'approved' });
     const sec = await db.securities.where('ticker').equals(item.symbol.toUpperCase()).first();
     const accounts = await db.accounts.toArray();
@@ -101,11 +249,13 @@ export default function Distributions() {
       
       await db.transactions.bulkAdd(txs);
     }
-    toast({ title: `Approved distribution for ${item.symbol}` });
+    if (!silent) {
+      toast({ title: `Approved distribution for ${item.symbol}` });
+    }
   }
 
   async function approveAll() {
-    for (const item of (pending || [])) { await approve(item); }
+    await Promise.all((pending || []).map(item => approve(item, true)));
     toast({ title: `Approved ${pending?.length || 0} distributions` });
   }
 
@@ -279,8 +429,8 @@ export default function Distributions() {
   return (
     <div className="p-6 space-y-5">
       <div>
-        <h1 className="text-2xl font-bold">Distribution Manager</h1>
-        <p className="text-muted-foreground text-sm">Import, review, edit, and approve ETF distribution tax breakdowns</p>
+        <h1 className="text-2xl font-bold">Tax Breakdown Manager</h1>
+        <p className="text-muted-foreground text-sm">Import, review, edit, and approve ETF tax breakdown distributions</p>
       </div>
 
       <Tabs defaultValue="pending">
@@ -294,6 +444,7 @@ export default function Distributions() {
           <TabsTrigger value="annual">Annual Summary</TabsTrigger>
           <TabsTrigger value="import">Import</TabsTrigger>
           <TabsTrigger value="history">History</TabsTrigger>
+          <TabsTrigger value="cds">CDS T3/T5 Parser</TabsTrigger>
         </TabsList>
 
         {/* ── Pending Approval ── */}
@@ -506,6 +657,54 @@ export default function Distributions() {
             </div>
           </div>
 
+          {/* Quick Links to Tax Portals */}
+          <div className="rounded-lg border border-border p-4 space-y-3 bg-muted/10">
+            <h3 className="font-semibold text-sm flex items-center gap-1.5">
+              <Link2 className="h-4 w-4 text-primary" /> Official ETF Provider Tax Centers
+            </h3>
+            <p className="text-xs text-muted-foreground font-normal">
+              If automated fetching fails, you can download the annual tax breakdown spreadsheets directly from the providers below:
+            </p>
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+              <a
+                href="https://www.cdsinnovations.ca/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex flex-col p-3 rounded-lg border bg-card hover:bg-muted/30 transition-colors group text-center"
+              >
+                <span className="text-xs font-bold group-hover:text-primary transition-colors">CDS Innovations</span>
+                <span className="text-[10px] text-muted-foreground mt-1 font-normal">Official CDS Tax Portal</span>
+              </a>
+              <a
+                href="https://www.blackrock.com/ca/investors/en/literature/tax-information"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex flex-col p-3 rounded-lg border bg-card hover:bg-muted/30 transition-colors group text-center"
+              >
+                <span className="text-xs font-bold group-hover:text-primary transition-colors">iShares Canada</span>
+                <span className="text-[10px] text-muted-foreground mt-1 font-normal">Distribution Characteristics</span>
+              </a>
+              <a
+                href="https://www.vanguard.ca/en/investor/resources-learning/tax-information"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex flex-col p-3 rounded-lg border bg-card hover:bg-muted/30 transition-colors group text-center"
+              >
+                <span className="text-xs font-bold group-hover:text-primary transition-colors">Vanguard Canada</span>
+                <span className="text-[10px] text-muted-foreground mt-1 font-normal">ETF Tax Breakdown Reports</span>
+              </a>
+              <a
+                href="https://www.bmo.com/main/personal/investing/etfs/tax-information/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex flex-col p-3 rounded-lg border bg-card hover:bg-muted/30 transition-colors group text-center"
+              >
+                <span className="text-xs font-bold group-hover:text-primary transition-colors">BMO ETFs</span>
+                <span className="text-[10px] text-muted-foreground mt-1 font-normal">BMO ETF Tax Breakdown Files</span>
+              </a>
+            </div>
+          </div>
+
           {/* Fetch from URL */}
           <div className="rounded-lg border border-border p-4 space-y-3">
             <div className="flex items-center gap-2">
@@ -627,6 +826,337 @@ export default function Distributions() {
                   ))}
                 </tbody>
               </table>
+            </div>
+          )}
+        </TabsContent>
+
+        {/* ── CDS T3/T5 Parser Workspace ── */}
+        <TabsContent value="cds" className="mt-4 space-y-5">
+          {/* Quick Links Banner */}
+          <div className="rounded-lg border border-border p-4 space-y-3 bg-muted/10">
+            <h3 className="font-semibold text-sm flex items-center gap-1.5">
+              <Link2 className="h-4 w-4 text-primary" /> Official ETF Provider Tax Portals
+            </h3>
+            <p className="text-xs text-muted-foreground font-normal">
+              Need to download T3/T5 PDF slips? Retrieve PDF breakdown sheets from these portals:
+            </p>
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+              <a
+                href="https://www.cdsinnovations.ca/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex flex-col p-3 rounded-lg border bg-card hover:bg-muted/30 transition-colors group text-center"
+              >
+                <span className="text-xs font-bold group-hover:text-primary transition-colors">CDS Innovations</span>
+                <span className="text-[10px] text-muted-foreground mt-1 font-normal">Official CDS Tax Portal</span>
+              </a>
+              <a
+                href="https://www.blackrock.com/ca/investors/en/literature/tax-information"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex flex-col p-3 rounded-lg border bg-card hover:bg-muted/30 transition-colors group text-center"
+              >
+                <span className="text-xs font-bold group-hover:text-primary transition-colors">iShares Canada</span>
+                <span className="text-[10px] text-muted-foreground mt-1 font-normal">Distribution Characteristics</span>
+              </a>
+              <a
+                href="https://www.vanguard.ca/en/investor/resources-learning/tax-information"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex flex-col p-3 rounded-lg border bg-card hover:bg-muted/30 transition-colors group text-center"
+              >
+                <span className="text-xs font-bold group-hover:text-primary transition-colors">Vanguard Canada</span>
+                <span className="text-[10px] text-muted-foreground mt-1 font-normal">ETF Tax Breakdown Reports</span>
+              </a>
+              <a
+                href="https://www.bmo.com/main/personal/investing/etfs/tax-information/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex flex-col p-3 rounded-lg border bg-card hover:bg-muted/30 transition-colors group text-center"
+              >
+                <span className="text-xs font-bold group-hover:text-primary transition-colors">BMO ETFs</span>
+                <span className="text-[10px] text-muted-foreground mt-1 font-normal">BMO ETF Tax Breakdown Files</span>
+              </a>
+            </div>
+          </div>
+
+          {/* Config & Controls */}
+          <div className="rounded-lg border border-border p-5 space-y-4 bg-card shadow-sm">
+            <div className="flex items-center gap-2 border-b pb-3">
+              <Cpu className="h-5 w-5 text-primary" />
+              <div>
+                <h3 className="font-semibold text-sm">Parser Configurations</h3>
+                <p className="text-xs text-muted-foreground">Select account and target PDF folder to extract T3/T5 per-unit breakdown rates.</p>
+              </div>
+            </div>
+
+            <div className="grid md:grid-cols-4 gap-4 items-end">
+              <div className="space-y-1.5">
+                <Label className="text-xs font-medium">Select Account</Label>
+                <Select value={selectedAccountId} onValueChange={setSelectedAccountId}>
+                  <SelectTrigger className="h-9 text-sm"><SelectValue placeholder="Select Account" /></SelectTrigger>
+                  <SelectContent>
+                    {(accountsList || []).map(a => <SelectItem key={a.id} value={a.id}>{a.name} ({a.type})</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-1.5 md:col-span-2">
+                <Label className="text-xs font-medium">PDF Directory Search Path</Label>
+                <Input 
+                  placeholder="Local folder path" 
+                  className="h-9 text-sm" 
+                  value={pdfDirectory} 
+                  onChange={e => setPdfDirectory(e.target.value)} 
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label className="text-xs font-medium">Tax Year</Label>
+                <Select value={taxYearFilter} onValueChange={setTaxYearFilter}>
+                  <SelectTrigger className="h-9 text-sm"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="2025">2025</SelectItem>
+                    <SelectItem value="2024">2024</SelectItem>
+                    <SelectItem value="2023">2023</SelectItem>
+                    <SelectItem value="2022">2022</SelectItem>
+                    <SelectItem value="2021">2021</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            <div className="flex justify-between items-center pt-2">
+              <p className="text-xs text-muted-foreground max-w-md">
+                Reads CDS PDF files inside the directory, parses metadata & tables using pdfplumber, and stores results directly in SQLite.
+              </p>
+              <Button size="sm" onClick={runCdsProcess} disabled={isProcessing} className="bg-primary hover:bg-primary/95 text-white font-medium shadow-sm transition-all">
+                {isProcessing ? (
+                  <>
+                    <RefreshCw className="h-4 w-4 mr-1.5 animate-spin" />
+                    Extracting PDFs...
+                  </>
+                ) : (
+                  <>
+                    <Terminal className="h-4 w-4 mr-1.5" />
+                    Process Canadian Holdings
+                  </>
+                )}
+              </Button>
+            </div>
+          </div>
+
+          {/* Live Progress Terminal Log */}
+          {(isProcessing || logs.length > 0) && (
+            <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-4 font-mono text-[11px] leading-relaxed text-zinc-300 shadow-md">
+              <div className="flex items-center justify-between border-b border-zinc-800 pb-2 mb-3">
+                <div className="flex items-center gap-2">
+                  <div className="h-2.5 w-2.5 rounded-full bg-emerald-500 animate-pulse" />
+                  <span className="font-semibold text-zinc-400">Extractor Live Output Log</span>
+                </div>
+                <Button size="icon" variant="ghost" className="h-5 w-5 text-zinc-500 hover:text-zinc-300 hover:bg-zinc-900" onClick={() => setLogs([])}>
+                  <X className="h-3 w-3" />
+                </Button>
+              </div>
+              <div className="max-h-48 overflow-y-auto space-y-1.5 scrollbar-thin scrollbar-thumb-zinc-800">
+                {logs.map((log, idx) => (
+                  <div key={idx} className={cn(
+                    log.startsWith('[Success]') && 'text-emerald-400',
+                    log.startsWith('[Error]') && 'text-rose-400',
+                    log.startsWith('[Processing]') && 'text-blue-400',
+                    log.startsWith('[Done]') && 'text-amber-400 font-bold'
+                  )}>
+                    {log}
+                  </div>
+                ))}
+                {logs.length === 0 && <div className="text-zinc-500 italic">Starting PDF plumber engine...</div>}
+              </div>
+            </div>
+          )}
+
+          {/* Account Canadian Holdings & Details */}
+          {selectedAccountId && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <h3 className="font-bold text-base flex items-center gap-2">
+                  <FileText className="h-5 w-5 text-muted-foreground" />
+                  Canadian Holdings Status ({taxYearFilter} Tax Year)
+                </h3>
+              </div>
+
+              {(() => {
+                const accountHoldings = holdingsList.filter(h => h.accountId === selectedAccountId && h.shares > 0);
+                const canadianHoldings = accountHoldings.map(h => {
+                  const sec = securitiesList.find(s => s.id === h.securityId);
+                  return { holding: h, security: sec };
+                }).filter(x => x.security && x.security.currency === 'CAD');
+
+                if (canadianHoldings.length === 0) {
+                  return (
+                    <div className="text-center py-10 rounded-lg border border-dashed border-border bg-card/50 text-muted-foreground">
+                      No CAD-denominated stock or ETF holdings found in the selected account.
+                    </div>
+                  );
+                }
+
+                return (
+                  <div className="grid gap-5">
+                    {canadianHoldings.map(({ holding, security }) => {
+                      if (!security) return null;
+                      const cleanTicker = security.symbol.split('.')[0].toUpperCase();
+                      
+                      // Check for matching tax breakdowns in DB
+                      const matchedTaxData = cdsList.filter(
+                        c => c.ticker.toUpperCase() === cleanTicker && c.year === parseInt(taxYearFilter)
+                      );
+
+                      const hasBreakdown = matchedTaxData.length > 0;
+                      const breakdown = matchedTaxData[0];
+
+                      return (
+                        <div key={holding.id} className="rounded-xl border border-border bg-card shadow-sm overflow-hidden hover:border-primary/30 transition-all duration-200">
+                          {/* Card Header */}
+                          <div className="bg-muted/30 px-5 py-4 border-b border-border flex flex-wrap items-center justify-between gap-3">
+                            <div className="space-y-1">
+                              <div className="flex items-center gap-2">
+                                <span className="font-mono font-bold text-sm bg-primary/10 text-primary px-2 py-0.5 rounded">
+                                  {security.symbol}
+                                </span>
+                                <h4 className="font-semibold text-sm text-foreground">{security.name}</h4>
+                              </div>
+                              <p className="text-xs text-muted-foreground">
+                                Shares held: <span className="font-semibold">{holding.shares.toFixed(4)}</span>
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-3">
+                              {hasBreakdown ? (
+                                <>
+                                  <Badge className="bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-semibold px-2 py-0.5 rounded-full flex items-center gap-1">
+                                    <CheckCircle2 className="h-3.5 w-3.5" />
+                                    CDS Parsed
+                                  </Badge>
+                                  <Button 
+                                    size="sm" 
+                                    variant="outline" 
+                                    className="h-8 text-xs flex items-center gap-1"
+                                    onClick={() => applyCdsLedger(cleanTicker, parseInt(taxYearFilter))}
+                                    disabled={applyingTicker === cleanTicker}
+                                  >
+                                    <Calculator className="h-3.5 w-3.5 text-primary" />
+                                    {applyingTicker === cleanTicker ? 'Syncing...' : 'Apply Ledger Adjustments'}
+                                  </Button>
+                                </>
+                              ) : (
+                                <Badge className="bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 text-xs font-semibold px-2 py-0.5 rounded-full flex items-center gap-1 animate-pulse">
+                                  <AlertCircle className="h-3.5 w-3.5" />
+                                  Missing T3/T5 PDF
+                                </Badge>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Card Body - Breakdown Table */}
+                          {hasBreakdown && breakdown ? (
+                            <div className="p-5 space-y-4">
+                              <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-xs bg-muted/20 p-3 rounded-lg border">
+                                <div>
+                                  <p className="text-muted-foreground">Calculation Method</p>
+                                  <p className="font-semibold mt-0.5">{breakdown.method}</p>
+                                </div>
+                                <div>
+                                  <p className="text-muted-foreground">Total Paid / Unit</p>
+                                  <p className="font-semibold mt-0.5 font-mono">{formatCurrency(breakdown.totalDistribution)}</p>
+                                </div>
+                                <div>
+                                  <p className="text-muted-foreground">Source Slip File</p>
+                                  <p className="font-semibold mt-0.5 truncate text-blue-600 hover:underline" title={breakdown.pdfPath}>
+                                    <a href={`file:///${breakdown.pdfPath.replace(/\\/g, '/')}`} target="_blank" rel="noopener noreferrer">
+                                      {breakdown.filename}
+                                    </a>
+                                  </p>
+                                </div>
+                                <div>
+                                  <p className="text-muted-foreground">Parsed Timestamp</p>
+                                  <p className="font-semibold mt-0.5">{new Date(breakdown.fetchedAt).toLocaleString()}</p>
+                                </div>
+                              </div>
+
+                              <div className="rounded-lg border overflow-hidden">
+                                <table className="w-full text-xs">
+                                  <thead>
+                                    <tr className="bg-muted/50 border-b border-border">
+                                      <th className="text-left px-4 py-2 font-medium text-muted-foreground w-20 border-r">Box ID</th>
+                                      <th className="text-left px-4 py-2 font-medium text-muted-foreground">Tax Box Description</th>
+                                      <th className="text-right px-4 py-2 font-medium text-muted-foreground w-36">Rate / Unit</th>
+                                      <th className="text-right px-4 py-2 font-medium text-muted-foreground w-44">
+                                        <span className="font-semibold text-foreground">Calculated Value (x {holding.shares.toFixed(2)} sh)</span>
+                                      </th>
+                                    </tr>
+                                  </thead>
+                                  <tbody>
+                                    {(() => {
+                                      const boxIds = [21, 23, 24, 25, 26, 29, 30, 31, 33, 34, 37, 38, 39, 42, 49, 50, 51];
+                                      const nonZeroBoxes = boxIds.map(box => {
+                                        const rate = (breakdown as any)[`box${box}`] || 0.0;
+                                        return { box, rate };
+                                      }).filter(x => x.rate > 0);
+
+                                      if (nonZeroBoxes.length === 0) {
+                                        return (
+                                          <tr>
+                                            <td colSpan={4} className="text-center py-6 text-muted-foreground italic">
+                                              No tax breakdown values reported for this year (distributions classified entirely as regular other/eligible dividends).
+                                            </td>
+                                          </tr>
+                                        );
+                                      }
+
+                                      return nonZeroBoxes.map(({ box, rate }) => {
+                                        const calculatedVal = rate * holding.shares;
+                                        const isCostBasisChange = box === 42 || box === 21;
+
+                                        return (
+                                          <tr key={box} className={cn(
+                                            'border-b border-border last:border-0 hover:bg-muted/10',
+                                            isCostBasisChange && 'bg-amber-50/20 hover:bg-amber-50/40'
+                                          )}>
+                                            <td className="px-4 py-2 font-mono font-bold text-center bg-muted/40 w-20 border-r">{box}</td>
+                                            <td className="px-4 py-2 flex items-center gap-1.5">
+                                              {CDS_BOX_NAMES[box.toString()] || 'Unknown Box'}
+                                              {box === 42 && (
+                                                <Badge variant="outline" className="border-amber-300 text-amber-800 bg-amber-50 text-[10px] py-0 px-1 font-normal select-none">
+                                                  Reduces ACB
+                                                </Badge>
+                                              )}
+                                              {box === 21 && (
+                                                <Badge variant="outline" className="border-blue-300 text-blue-800 bg-blue-50 text-[10px] py-0 px-1 font-normal select-none">
+                                                  Phantom Reinvestment
+                                                </Badge>
+                                              )}
+                                            </td>
+                                            <td className="px-4 py-2 text-right font-mono text-muted-foreground">{rate.toFixed(6)}</td>
+                                            <td className="px-4 py-2 text-right font-mono font-bold text-foreground">
+                                              {formatCurrency(calculatedVal)}
+                                            </td>
+                                          </tr>
+                                        );
+                                      });
+                                    })()}
+                                  </tbody>
+                                </table>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="p-6 text-center text-xs text-muted-foreground bg-muted/5">
+                              No parsed year-end slip found. Please trigger file processing to extract tax box data.
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
             </div>
           )}
         </TabsContent>

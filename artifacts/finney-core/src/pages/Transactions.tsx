@@ -1,7 +1,7 @@
 import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useTransactionTypes } from '../hooks/useFinanceData';
 import { useFormDraft } from '../hooks/useFormDraft';
 import { useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { db, type Transaction } from '@/lib/db';
 import { formatCurrency } from '@/lib/csvUtils';
 import { apiFetch } from '@/lib/api';
@@ -52,7 +52,16 @@ export default function Transactions() {
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState('all');
   const [accountFilter, setAccountFilter] = useState('all');
+  const [securityFilter, setSecurityFilter] = useState('all');
   const [yearFilter, setYearFilter] = useState('all');
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const accId = params.get('account');
+    if (accId) setAccountFilter(accId);
+    const secId = params.get('security');
+    if (secId) setSecurityFilter(secId);
+  }, []);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [form, setForm, clearDraft] = useFormDraft<TxForm>('finney_tx_draft', blankForm());
@@ -92,76 +101,92 @@ export default function Transactions() {
 
   const isLoading = accountsQuery.isLoading || securitiesQuery.isLoading || allTxQuery.isLoading || txTypesQuery.isLoading;
 
-  const secMap = new Map((securities || []).map(s => [s.id, s]));
-  const acctMap = new Map((accounts || []).map(a => [a.id, a]));
+  const secMap = useMemo(() => new Map((securities || []).map(s => [s.id, s])), [securities]);
+  const acctMap = useMemo(() => new Map((accounts || []).map(a => [a.id, a])), [accounts]);
+
+  const safeAccountValue = useMemo(() => {
+    return (accountFilter === 'all' || accounts.some(a => a.id === accountFilter)) ? accountFilter : 'all';
+  }, [accountFilter, accounts]);
+
+  const safeSecurityValue = useMemo(() => {
+    return (securityFilter === 'all' || securities.some(s => s.id === securityFilter)) ? securityFilter : 'all';
+  }, [securityFilter, securities]);
 
   const isFilteredByAccount = accountFilter !== 'all';
-  const selectedAccount = isFilteredByAccount ? accounts.find(a => a.id === accountFilter) : null;
+  const selectedAccount = useMemo(() => isFilteredByAccount ? accounts.find(a => a.id === accountFilter) : null, [accounts, accountFilter, isFilteredByAccount]);
 
-  const txBalances = new Map<string, Record<string, number>>();
-
-  if (isFilteredByAccount && selectedAccount) {
-    const txsForAccount = (allTx || []).filter(t => t.accountId === accountFilter);
-    const chronologicalTxs = sortTransactionsChronologically(txsForAccount as any, typeMap as any);
-    
-    let currentBalances: Record<string, number> = {};
-    for (const t of chronologicalTxs) {
-      currentBalances = calculateRunningBalances([t as any], typeMap as any, currentBalances);
-      txBalances.set(t.id, { ...currentBalances });
+  const txBalances = useMemo(() => {
+    const map = new Map<string, Record<string, number>>();
+    if (isFilteredByAccount && selectedAccount && allTx.length) {
+      const txsForAccount = allTx.filter(t => t.accountId === accountFilter);
+      const chronologicalTxs = sortTransactionsChronologically(txsForAccount as any, typeMap as any);
+      
+      let currentBalances: Record<string, number> = {};
+      for (const t of chronologicalTxs) {
+        currentBalances = calculateRunningBalances([t as any], typeMap as any, currentBalances);
+        map.set(t.id, { ...currentBalances });
+      }
     }
-  }
+    return map;
+  }, [allTx, accountFilter, isFilteredByAccount, selectedAccount, typeMap]);
 
   const effectiveSortDir = sortDir;
 
-  const filtered = (allTx || []).filter(t => {
-    if (accountFilter !== 'all' && t.accountId !== accountFilter) return false;
-    if (typeFilter !== 'all') {
-      const dbType = (t.type || '').toLowerCase();
-      const filter = typeFilter.toLowerCase();
-      if (dbType !== filter && dbType.replace('_', ' ') !== filter) return false;
-    }
-    if (yearFilter !== 'all' && !t.date.startsWith(yearFilter)) return false;
-    if (minAmount && Math.abs(t.amount) < Number(minAmount)) return false;
-    if (maxAmount && Math.abs(t.amount) > Number(maxAmount)) return false;
-    if (startDate && t.date < startDate) return false;
-    if (endDate && t.date > endDate) return false;
-    if (search) {
-      const sec = t.securityId ? secMap.get(t.securityId) : null;
-      const q = search.toLowerCase();
-      if (!sec?.symbol?.toLowerCase().includes(q) && !sec?.name.toLowerCase().includes(q) && !(t as any).description?.toLowerCase().includes(q)) return false;
-    }
-    return true;
-  }).sort((a, b) => {
-    let valA: any = a.date;
-    let valB: any = b.date;
-    if (sortCol === 'account') { valA = acctMap.get(a.accountId)?.name || ''; valB = acctMap.get(b.accountId)?.name || ''; }
-    else if (sortCol === 'security') {
-      const sA = a.securityId ? secMap.get(a.securityId) : null;
-      const sB = b.securityId ? secMap.get(b.securityId) : null;
-      valA = (sA as any)?.symbol || sA?.symbol || '';
-      valB = (sB as any)?.symbol || sB?.symbol || '';
-    }
-    else if (sortCol === 'name') {
-      const sA = a.securityId ? secMap.get(a.securityId) : null;
-      const sB = b.securityId ? secMap.get(b.securityId) : null;
-      valA = sA?.name || '';
-      valB = sB?.name || '';
-    }
-    else if (sortCol === 'type') { valA = a.type; valB = b.type; }
-    else if (sortCol === 'shares') { valA = a.shares || 0; valB = b.shares || 0; }
-    else if (sortCol === 'price') { valA = (a as any).pricePerShare ?? a.price ?? 0; valB = (b as any).pricePerShare ?? b.price ?? 0; }
-    else if (sortCol === 'amount') { valA = a.amount; valB = b.amount; }
-    
-    if (valA < valB) return sortDir === 'asc' ? -1 : 1;
-    if (valA > valB) return sortDir === 'asc' ? 1 : -1;
-    
-    if (sortCol === 'date') {
-      const cmpType = getChronologicalOrder(a as any, typeMap as any) - getChronologicalOrder(b as any, typeMap as any);
-      const tieBreaker = cmpType !== 0 ? cmpType : a.id.localeCompare(b.id);
-      return sortDir === 'asc' ? tieBreaker : -tieBreaker;
-    }
-    return 0;
-  });
+  const filtered = useMemo(() => {
+    return (allTx || []).filter(t => {
+      if (accountFilter !== 'all' && t.accountId !== accountFilter) return false;
+      if (securityFilter !== 'all' && t.securityId !== securityFilter) return false;
+      if (typeFilter !== 'all') {
+        const dbType = (t.type || '').toLowerCase();
+        const filter = typeFilter.toLowerCase();
+        if (dbType !== filter && dbType.replace('_', ' ') !== filter) return false;
+      }
+      if (yearFilter !== 'all' && !t.date.startsWith(yearFilter)) return false;
+      if (minAmount && Math.abs(t.amount) < Number(minAmount)) return false;
+      if (maxAmount && Math.abs(t.amount) > Number(maxAmount)) return false;
+      if (startDate && t.date < startDate) return false;
+      if (endDate && t.date > endDate) return false;
+      if (search) {
+        const sec = t.securityId ? secMap.get(t.securityId) : null;
+        const q = search.toLowerCase();
+        const symMatch = sec?.symbol ? sec.symbol.toLowerCase().includes(q) : false;
+        const nameMatch = sec?.name ? sec.name.toLowerCase().includes(q) : false;
+        const descMatch = (t as any).description ? (t as any).description.toLowerCase().includes(q) : false;
+        if (!symMatch && !nameMatch && !descMatch) return false;
+      }
+      return true;
+    }).sort((a, b) => {
+      let valA: any = a.date;
+      let valB: any = b.date;
+      if (sortCol === 'account') { valA = acctMap.get(a.accountId)?.name || ''; valB = acctMap.get(b.accountId)?.name || ''; }
+      else if (sortCol === 'security') {
+        const sA = a.securityId ? secMap.get(a.securityId) : null;
+        const sB = b.securityId ? secMap.get(b.securityId) : null;
+        valA = (sA as any)?.symbol || sA?.symbol || '';
+        valB = (sB as any)?.symbol || sB?.symbol || '';
+      }
+      else if (sortCol === 'name') {
+        const sA = a.securityId ? secMap.get(a.securityId) : null;
+        const sB = b.securityId ? secMap.get(b.securityId) : null;
+        valA = sA?.name || '';
+        valB = sB?.name || '';
+      }
+      else if (sortCol === 'type') { valA = a.type; valB = b.type; }
+      else if (sortCol === 'shares') { valA = a.shares || 0; valB = b.shares || 0; }
+      else if (sortCol === 'price') { valA = (a as any).pricePerShare ?? a.price ?? 0; valB = (b as any).pricePerShare ?? b.price ?? 0; }
+      else if (sortCol === 'amount') { valA = a.amount; valB = b.amount; }
+      
+      if (valA < valB) return sortDir === 'asc' ? -1 : 1;
+      if (valA > valB) return sortDir === 'asc' ? 1 : -1;
+      
+      if (sortCol === 'date') {
+        const cmpType = getChronologicalOrder(a as any, typeMap as any) - getChronologicalOrder(b as any, typeMap as any);
+        const tieBreaker = cmpType !== 0 ? cmpType : a.id.localeCompare(b.id);
+        return sortDir === 'asc' ? tieBreaker : -tieBreaker;
+      }
+      return 0;
+    });
+  }, [allTx, accountFilter, securityFilter, typeFilter, yearFilter, minAmount, maxAmount, startDate, endDate, search, sortCol, sortDir, secMap, acctMap, typeMap]);
 
   const totalPages = Math.ceil(filtered.length / PAGE_SIZE);
   const paged = filtered.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
@@ -436,11 +461,18 @@ export default function Transactions() {
             </div>
           </PopoverContent>
         </Popover>
-        <Select value={accountFilter} onValueChange={v => { setAccountFilter(v); setPage(0); }}>
+        <Select value={safeAccountValue} onValueChange={v => { setAccountFilter(v); setPage(0); }}>
           <SelectTrigger className="w-40 h-8 text-sm" data-testid="select-account-tx-filter"><SelectValue placeholder="All Accounts" /></SelectTrigger>
           <SelectContent>
             <SelectItem value="all">All Accounts</SelectItem>
             {(accounts || []).map(a => <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>)}
+          </SelectContent>
+        </Select>
+        <Select value={safeSecurityValue} onValueChange={v => { setSecurityFilter(v); setPage(0); }}>
+          <SelectTrigger className="w-48 h-8 text-sm" data-testid="select-security-tx-filter"><SelectValue placeholder="All Securities" /></SelectTrigger>
+          <SelectContent className="max-h-[300px]">
+            <SelectItem value="all">All Securities</SelectItem>
+            {(securities || []).map(s => <SelectItem key={s.id} value={s.id}>{s.symbol} — {s.name}</SelectItem>)}
           </SelectContent>
         </Select>
         <Select value={typeFilter} onValueChange={v => { setTypeFilter(v); setPage(0); }}>

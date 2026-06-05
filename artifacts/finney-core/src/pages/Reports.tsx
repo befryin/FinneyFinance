@@ -1,5 +1,5 @@
 import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useTransactionTypes, useAssetCategories, useAppSettings } from '../hooks/useFinanceData';
-import { useState, useMemo, useEffect, Fragment } from 'react';
+import { useState, useMemo, useEffect, Fragment, useRef } from 'react';
 import { db } from '@/lib/db';
 import { formatCurrency, formatPercent } from '@/lib/csvUtils';
 import { fetchQuotes } from '@/lib/marketData';
@@ -14,12 +14,20 @@ import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Command, CommandInput, CommandList, CommandEmpty, CommandGroup, CommandItem } from '@/components/ui/command';
+import { Button } from '@/components/ui/button';
+import { Check, ChevronsUpDown } from 'lucide-react';
 
 const COLORS = ['#10b981', '#3b82f6', '#f59e0b', '#8b5cf6', '#ef4444', '#06b6d4', '#ec4899', '#84cc16'];
 const INCOME_TYPES = ['Dividend', 'Interest', 'Capital Gain Distribution', 'Return of Capital', 'Distribution'];
 
 export default function Reports() {
+  const [activeTab, setActiveTab] = useState('allocation');
   const [portfolioFilter, setPortfolioFilter] = useState('all');
+  const [accountFilter, setAccountFilter] = useState('all');
+  const [securityFilter, setSecurityFilter] = useState('all');
+  const [securitiesOpen, setSecuritiesOpen] = useState(false);
   const [incomeType, setIncomeType] = useState('all');
   const [incomeYear, setIncomeYear] = useState('all');
   const [gainsYear, setGainsYear] = useState('all');
@@ -27,6 +35,20 @@ export default function Reports() {
   const [lotView, setLotView] = useState<'open' | 'disposals'>('open');
   const [startDate, setStartDate] = useState('2023-01-01');
   const [endDate, setEndDate] = useState(new Date().toISOString().split('T')[0]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const tab = params.get('tab');
+    if (tab && ['allocation', 'performance', 'income', 'capgains', 'taxlots'].includes(tab)) {
+      setActiveTab(tab);
+    }
+    const secId = params.get('security');
+    if (secId) setSecurityFilter(secId);
+    const accId = params.get('account');
+    if (accId) setAccountFilter(accId);
+    const portId = params.get('portfolio');
+    if (portId) setPortfolioFilter(portId);
+  }, []);
 
   const portfolios = usePortfolios().data || [];
   const accounts = useAccounts().data || [];
@@ -47,6 +69,48 @@ export default function Reports() {
     }).catch(() => {});
   }, []);
 
+  const normalizedTransactions = useMemo(() => {
+    const acctMap = new Map((accounts || []).map(a => [a.id, a]));
+    return (transactions || []).map(t => {
+      const typeLower = t.type.toLowerCase();
+      let normalizedType = t.type;
+      if (typeLower === 'buy') normalizedType = 'Buy';
+      else if (typeLower === 'sell') normalizedType = 'Sell';
+      else if (typeLower === 'contribution') normalizedType = 'Contribution';
+      else if (typeLower === 'withdrawal') normalizedType = 'Withdrawal';
+      else if (typeLower === 'dividend') normalizedType = 'Dividend';
+      else if (typeLower === 'interest') normalizedType = 'Interest';
+      else if (typeLower === 'reinvested dividend') normalizedType = 'Reinvested Dividend';
+      else if (typeLower === 'transfer in') normalizedType = 'Transfer In';
+      else if (typeLower === 'transfer out') normalizedType = 'Transfer Out';
+      else if (typeLower === 'distribution') normalizedType = 'Distribution';
+      else if (typeLower === 'capital gain distribution') normalizedType = 'Capital Gain Distribution';
+      else if (typeLower === 'return of capital') normalizedType = 'Return of Capital';
+      
+      let baseAmount = t.amount;
+      let basePrice = t.price;
+      let basePricePerShare = t.pricePerShare;
+      let baseCommission = t.commission;
+      const txCurrency = t.currency || acctMap.get(t.accountId)?.currency || 'CAD';
+      if (txCurrency !== homeCurrency) {
+        const rate = usdCadRate || 1;
+        if (homeCurrency === 'CAD' && txCurrency === 'USD') {
+          baseAmount *= rate;
+          if (basePrice != null) basePrice *= rate;
+          if (basePricePerShare != null) basePricePerShare *= rate;
+          if (baseCommission != null) baseCommission *= rate;
+        } else if (homeCurrency === 'USD' && txCurrency === 'CAD') {
+          baseAmount /= rate;
+          if (basePrice != null) basePrice /= rate;
+          if (basePricePerShare != null) basePricePerShare /= rate;
+          if (baseCommission != null) baseCommission /= rate;
+        }
+      }
+
+      return { ...t, type: normalizedType, baseAmount, basePrice, basePricePerShare, baseCommission };
+    });
+  }, [transactions, accounts, homeCurrency, usdCadRate]);
+
   const allTxTypes = useTransactionTypes().data || [];
   const typeMap = new Map(allTxTypes.map(t => [t.name.toLowerCase(), t]));
 
@@ -59,48 +123,103 @@ export default function Reports() {
   const filteredAccounts = (accounts || []).filter(a =>
     portfolioFilter === 'all' || a.portfolioId === portfolioFilter
   );
-  const filteredAccountIds = new Set(filteredAccounts.map(a => a.id));
+
+  // Validate active account filter under selected portfolio
+  const activeAccountFilter = useMemo(() => {
+    if (accountFilter === 'all') return 'all';
+    const isValid = filteredAccounts.some(a => a.id === accountFilter);
+    return isValid ? accountFilter : 'all';
+  }, [accountFilter, filteredAccounts]);
+
+  // Automatically reset state if it becomes invalid on portfolio change
+  useEffect(() => {
+    if (accountFilter !== 'all' && activeAccountFilter === 'all') {
+      setAccountFilter('all');
+    }
+  }, [accountFilter, activeAccountFilter]);
+
+  const filteredAccountIds = useMemo(() => {
+    const list = filteredAccounts.filter(a => activeAccountFilter === 'all' || a.id === activeAccountFilter);
+    return new Set(list.map(a => a.id));
+  }, [filteredAccounts, activeAccountFilter]);
+
   const filteredHoldings = (holdings || []).filter(h => filteredAccountIds.has(h.accountId));
 
   // Compute clean holdingDetails with safe bookValue fallback and currency conversions
-  const holdingDetails = filteredHoldings.map(h => {
-    const sec = securityMap.get(h.securityId);
-    const acct = accountMap.get(h.accountId);
-    const price = sec ? priceMap.get(sec.symbol) : null;
-    
-    const shares = Number(h.shares) || 0;
-    const avgCost = Number(h.averageCost) || 0;
-    const bookVal = (h.bookValue !== null && h.bookValue !== undefined && !isNaN(Number(h.bookValue))) ? Number(h.bookValue) : (shares * avgCost);
-    let marketValue = bookVal;
-    
-    if (price && sec && acct) {
-      let rawMarketValue = shares * price.price;
-      const priceCcy = price.currency || sec.currency;
+  const holdingDetails = filteredHoldings
+    .filter(h => securityFilter === 'all' || h.securityId === securityFilter)
+    .map(h => {
+      const sec = securityMap.get(h.securityId);
+      const acct = accountMap.get(h.accountId);
+      const price = sec ? priceMap.get(sec.symbol) : null;
       
-      // Convert to account currency first for gain calculation
-      if (priceCcy === 'USD' && acct.currency === 'CAD') {
-        rawMarketValue *= (usdCadRate || 1);
-      } else if (priceCcy === 'CAD' && acct.currency === 'USD') {
-        rawMarketValue /= (usdCadRate || 1);
+      const shares = Number(h.shares) || 0;
+      const avgCost = Number(h.averageCost) || 0;
+      const bookVal = (h.bookValue !== null && h.bookValue !== undefined && !isNaN(Number(h.bookValue))) ? Number(h.bookValue) : (shares * avgCost);
+      let marketValue = bookVal;
+      
+      if (price && sec && acct) {
+        let rawMarketValue = shares * price.price;
+        const priceCcy = price.currency || sec.currency;
+        
+        // Convert to account currency first for gain calculation
+        if (priceCcy === 'USD' && acct.currency === 'CAD') {
+          rawMarketValue *= (usdCadRate || 1);
+        } else if (priceCcy === 'CAD' && acct.currency === 'USD') {
+          rawMarketValue /= (usdCadRate || 1);
+        }
+        marketValue = rawMarketValue;
       }
-      marketValue = rawMarketValue;
-    }
-    
-    // Convert everything to homeCurrency for totals
-    let baseBook = bookVal;
-    let baseMarket = marketValue;
-    
-    if (acct?.currency !== homeCurrency) {
-      const rate = usdCadRate || 1;
-      if (homeCurrency === 'CAD' && acct?.currency === 'USD') {
-        baseBook *= rate; baseMarket *= rate;
-      } else if (homeCurrency === 'USD' && acct?.currency === 'CAD') {
-        baseBook /= rate; baseMarket /= rate;
+      
+      // Convert everything to homeCurrency for totals
+      let baseBook = bookVal;
+      let baseMarket = marketValue;
+      
+      if (acct?.currency !== homeCurrency) {
+        const rate = usdCadRate || 1;
+        if (homeCurrency === 'CAD' && acct?.currency === 'USD') {
+          baseBook *= rate; baseMarket *= rate;
+        } else if (homeCurrency === 'USD' && acct?.currency === 'CAD') {
+          baseBook /= rate; baseMarket /= rate;
+        }
+      }
+      
+      return { ...h, sec, price, marketValue, baseBook, baseMarket };
+    });
+
+  const lastSecurityFilterRef = useRef(securityFilter);
+
+  // Automatically adjust dates based on security holding period when filtering by security
+  useEffect(() => {
+    if (lastSecurityFilterRef.current !== securityFilter) {
+      lastSecurityFilterRef.current = securityFilter;
+      
+      if (securityFilter === 'all') {
+        setStartDate('2023-01-01');
+        setEndDate(new Date().toISOString().split('T')[0]);
+        return;
+      }
+
+      const securityTxs = (normalizedTransactions || [])
+        .filter(t => filteredAccountIds.has(t.accountId) && t.securityId === securityFilter)
+        .sort((a, b) => a.date.localeCompare(b.date));
+
+      if (securityTxs.length > 0) {
+        const firstDate = securityTxs[0].date.split('T')[0];
+        setStartDate(firstDate);
+
+        const hs = holdingDetails.filter(h => h.securityId === securityFilter);
+        const totalSharesHeld = hs.reduce((sum, h) => sum + (Number(h.shares) || 0), 0);
+
+        if (totalSharesHeld > 0) {
+          setEndDate(new Date().toISOString().split('T')[0]);
+        } else {
+          const lastDate = securityTxs[securityTxs.length - 1].date.split('T')[0];
+          setEndDate(lastDate);
+        }
       }
     }
-    
-    return { ...h, sec, price, marketValue, baseBook, baseMarket };
-  });
+  }, [securityFilter, normalizedTransactions, filteredAccountIds, holdingDetails]);
 
   // ── Asset allocation ──────────────────────────────────────────────────────
   const allocationByAsset = new Map<string, number>();
@@ -126,16 +245,19 @@ export default function Reports() {
   const assetData = Array.from(allocationByAsset.entries()).map(([name, value]) => ({ name, value }));
 
   const acctTypeData = (['RRSP', 'TFSA', 'RESP', 'Non-Registered', 'LIRA', 'FHSA'] as const).map(type => {
-    const accts = filteredAccounts.filter(a => a.type === type);
+    const accts = filteredAccounts.filter(a => a.type === type && (activeAccountFilter === 'all' || a.id === activeAccountFilter));
     const value = accts.reduce((sum, a) => {
       const hs = holdingDetails.filter(h => h.accountId === a.id);
       const holdingsSum = hs.reduce((s, h) => s + h.baseMarket, 0);
-      let baseCash = (a.balances?.['CAD'] || 0);
-      if (a.balances?.['USD']) {
-        baseCash += a.balances['USD'] * (usdCadRate || 1);
-      }
-      if (homeCurrency === 'USD') {
-        baseCash /= (usdCadRate || 1);
+      let baseCash = 0;
+      if (securityFilter === 'all') {
+        baseCash = (a.balances?.['CAD'] || 0);
+        if (a.balances?.['USD']) {
+          baseCash += a.balances['USD'] * (usdCadRate || 1);
+        }
+        if (homeCurrency === 'USD') {
+          baseCash /= (usdCadRate || 1);
+        }
       }
       return sum + holdingsSum + baseCash;
     }, 0);
@@ -145,18 +267,49 @@ export default function Reports() {
   // ── Performance ───────────────────────────────────────────────────────────
   const monthlyMap = new Map<string, number>();
   let runningValue = 0;
-  const filteredTx = (transactions || [])
-    .filter(t => filteredAccountIds.has(t.accountId))
+  const filteredTx = (normalizedTransactions || [])
+    .filter(t => filteredAccountIds.has(t.accountId) && (securityFilter === 'all' || t.securityId === securityFilter))
     .sort((a, b) => a.date.localeCompare(b.date));
 
+  const txByMonth = new Map<string, number>();
   for (const t of filteredTx) {
     const month = t.date.substring(0, 7);
-    if (t.type === 'Buy') runningValue += t.amount;
-    else if (t.type === 'Sell') runningValue -= t.amount;
-    else if (t.type === 'Contribution') runningValue += t.amount;
-    else if (t.type === 'Withdrawal') runningValue -= t.amount;
-    monthlyMap.set(month, runningValue);
+    if (t.type === 'Buy') runningValue += t.baseAmount;
+    else if (t.type === 'Sell') runningValue -= t.baseAmount;
+    else if (t.type === 'Contribution') runningValue += t.baseAmount;
+    else if (t.type === 'Withdrawal') runningValue -= t.baseAmount;
+    else if (t.type === 'Reinvested Dividend') runningValue += t.baseAmount;
+    txByMonth.set(month, runningValue);
   }
+
+  // Populate monthly history continuously from first transaction to endDate
+  if (filteredTx.length > 0) {
+    const startMonth = filteredTx[0].date.substring(0, 7);
+    const endMonth = endDate.substring(0, 7);
+    
+    if (startMonth && endMonth && startMonth <= endMonth) {
+      let currYear = parseInt(startMonth.substring(0, 4));
+      let currMonth = parseInt(startMonth.substring(5, 7));
+      const endYear = parseInt(endMonth.substring(0, 4));
+      const endMonthNum = parseInt(endMonth.substring(5, 7));
+      
+      let lastValue = 0;
+      while (currYear < endYear || (currYear === endYear && currMonth <= endMonthNum)) {
+        const monthStr = `${currYear}-${String(currMonth).padStart(2, '0')}`;
+        if (txByMonth.has(monthStr)) {
+          lastValue = txByMonth.get(monthStr)!;
+        }
+        monthlyMap.set(monthStr, lastValue);
+        
+        currMonth++;
+        if (currMonth > 12) {
+          currMonth = 1;
+          currYear++;
+        }
+      }
+    }
+  }
+
   const perfData = Array.from(monthlyMap.entries()).map(([month, value]) => ({ month, value }));
 
   const portTx = filteredTx.filter(t => t.date >= startDate && t.date <= endDate);
@@ -164,65 +317,215 @@ export default function Reports() {
   const totalMkt = holdingDetails.reduce((s, h) => s + h.baseMarket, 0);
   
   let cashTotal = 0;
-  filteredAccounts.forEach(a => {
-    if (a.balances) {
-      let baseCash = (a.balances['CAD'] || 0) + (a.balances['USD'] || 0) * (usdCadRate || 1);
-      if (homeCurrency === 'USD') {
-        baseCash = (a.balances['USD'] || 0) + (a.balances['CAD'] || 0) / (usdCadRate || 1);
-      }
-      cashTotal += baseCash;
-    }
-  });
+  if (securityFilter === 'all') {
+    filteredAccounts
+      .filter(a => filteredAccountIds.has(a.id))
+      .forEach(a => {
+        if (a.balances) {
+          let baseCash = (a.balances['CAD'] || 0) + (a.balances['USD'] || 0) * (usdCadRate || 1);
+          if (homeCurrency === 'USD') {
+            baseCash = (a.balances['USD'] || 0) + (a.balances['CAD'] || 0) / (usdCadRate || 1);
+          }
+          cashTotal += baseCash;
+        }
+      });
+  }
 
   const totalPortfolioValue = totalMkt + cashTotal;
 
-  const mdietz = calculateModifiedDietz(portTx, 0, totalMkt, startDate, endDate);
-  const { dollar: totalGain, percent: totalGainPct } = calculateDollarGainLoss(totalBook, totalMkt);
-  const mwrFlows = buildXirrFlows(filteredTx, totalPortfolioValue);
+  // Calculate starting shares and value for individual security return calculations
+  const sharesAtStart = useMemo(() => {
+    if (securityFilter === 'all') return 0;
+    const txsBefore = filteredTx.filter(t => t.date < startDate);
+    let shares = 0;
+    for (const t of txsBefore) {
+      if (t.type === 'Buy' || t.type === 'Reinvested Dividend') {
+        shares += (t.shares || 0);
+      } else if (t.type === 'Sell') {
+        shares -= (t.shares || 0);
+      }
+    }
+    return Math.max(0, shares);
+  }, [filteredTx, startDate, securityFilter]);
+
+  const startValue = useMemo(() => {
+    if (securityFilter === 'all') return 0;
+    
+    // Calculate cost base (starting value) at startDate chronologically from transactions
+    const txsBefore = filteredTx.filter(t => t.date < startDate);
+    let shares = 0;
+    let costBase = 0;
+    for (const t of txsBefore) {
+      if (t.type === 'Buy') {
+        shares += (t.shares || 0);
+        costBase += t.baseAmount;
+      } else if (t.type === 'Sell') {
+        const prevShares = shares;
+        shares -= (t.shares || 0);
+        if (prevShares > 0) {
+          costBase -= (t.shares || 0) * (costBase / prevShares);
+        }
+      } else if (t.type === 'Return of Capital') {
+        costBase -= t.baseAmount;
+      }
+    }
+    return Math.max(0, costBase);
+  }, [filteredTx, startDate, securityFilter]);
+
+  const endValue = useMemo(() => {
+    if (securityFilter === 'all') return totalMkt;
+    
+    // Find current price in homeCurrency
+    const h = holdingDetails.find(x => x.securityId === securityFilter);
+    const sec = securityMap.get(securityFilter);
+    const priceObj = sec ? priceMap.get(sec.symbol) : null;
+    let currentPrice = priceObj?.price || (h ? Number(h.averageCost) : 0);
+    
+    if (priceObj && sec) {
+      const priceCcy = priceObj.currency || sec.currency;
+      if (priceCcy !== homeCurrency) {
+        const rate = usdCadRate || 1;
+        if (homeCurrency === 'CAD' && priceCcy === 'USD') {
+          currentPrice *= rate;
+        } else if (homeCurrency === 'USD' && priceCcy === 'CAD') {
+          currentPrice /= rate;
+        }
+      }
+    } else if (h) {
+      const acct = accountMap.get(h.accountId);
+      if (acct && acct.currency !== homeCurrency) {
+        const rate = usdCadRate || 1;
+        if (homeCurrency === 'CAD' && acct.currency === 'USD') {
+          currentPrice *= rate;
+        } else if (homeCurrency === 'USD' && acct.currency === 'CAD') {
+          currentPrice /= rate;
+        }
+      }
+    }
+    
+    // Calculate shares held at endDate from transactions
+    const txsBeforeOrAt = filteredTx.filter(t => t.date <= endDate);
+    let shares = 0;
+    for (const t of txsBeforeOrAt) {
+      if (t.type === 'Buy' || t.type === 'Reinvested Dividend') {
+        shares += (t.shares || 0);
+      } else if (t.type === 'Sell') {
+        shares -= (t.shares || 0);
+      }
+    }
+    shares = Math.max(0, shares);
+    
+    return shares * currentPrice;
+  }, [securityFilter, endDate, filteredTx, holdingDetails, securityMap, priceMap, homeCurrency, usdCadRate, accountMap, totalMkt]);
+
+  const mdietzTx = useMemo(() => {
+    const txs = securityFilter === 'all' ? portTx : portTx.map(t => {
+      if (t.type === 'Buy') return { ...t, type: 'Contribution' };
+      if (t.type === 'Sell') return { ...t, type: 'Withdrawal' };
+      return t;
+    });
+    return txs.map(t => ({ ...t, amount: t.baseAmount }));
+  }, [portTx, securityFilter]);
+
+  const mdietz = calculateModifiedDietz(mdietzTx, startValue, endValue, startDate, endDate);
+  
+  const mwrTx = useMemo(() => {
+    return filteredTx.map(t => ({ ...t, amount: t.baseAmount }));
+  }, [filteredTx]);
+  const mwrFlows = buildXirrFlows(mwrTx, totalPortfolioValue);
   const mwr = xirr(mwrFlows);
 
   // ── Income ────────────────────────────────────────────────────────────────
-  const incomeTxs = (transactions || []).filter(t => {
+  const incomeTxs = (normalizedTransactions || []).filter(t => {
     if (!filteredAccountIds.has(t.accountId)) return false;
     if (!INCOME_TYPES.includes(t.type) && t.type !== 'Dividend' && t.type !== 'Interest') return false;
     if (incomeType !== 'all' && t.type !== incomeType) return false;
     if (incomeYear !== 'all' && !t.date.startsWith(incomeYear)) return false;
+    if (securityFilter !== 'all' && t.securityId !== securityFilter) return false;
     return true;
   });
   const incomeByYear = new Map<string, number>();
   const incomeByType = new Map<string, number>();
   for (const t of incomeTxs) {
     const yr = t.date.substring(0, 4);
-    incomeByYear.set(yr, (incomeByYear.get(yr) || 0) + t.amount);
-    incomeByType.set(t.type, (incomeByType.get(t.type) || 0) + t.amount);
+    incomeByYear.set(yr, (incomeByYear.get(yr) || 0) + t.baseAmount);
+    incomeByType.set(t.type, (incomeByType.get(t.type) || 0) + t.baseAmount);
   }
   const incomeByYearData = Array.from(incomeByYear.entries()).sort().map(([year, amount]) => ({ year, amount }));
   const incomeByTypeData = Array.from(incomeByType.entries()).map(([name, value]) => ({ name, value }));
-  const totalIncome = incomeTxs.reduce((s, t) => s + t.amount, 0);
+  const totalIncome = incomeTxs.reduce((s, t) => s + t.baseAmount, 0);
 
   // ── ACB Capital Gains (average cost, per-sell) ────────────────────────────
   const realizedRows = useMemo(() => {
-    const allTx = transactions || [];
-    const secs = securities || [];
+    const allTx = (normalizedTransactions || [])
+      .filter(t => filteredAccountIds.has(t.accountId))
+      .map(t => ({
+        ...t,
+        amount: t.baseAmount,
+        price: t.basePrice,
+        pricePerShare: t.basePricePerShare,
+        commission: t.baseCommission,
+      }));
+    const secs = securityFilter === 'all'
+      ? (securities || [])
+      : (securities || []).filter(s => s.id === securityFilter);
     const rows = [];
     for (const sec of secs) {
       const secRows = calculateRealizedGainsPerSell(allTx as any, sec.id, sec.symbol, typeMap as any);
       rows.push(...secRows);
     }
     return rows.sort((a, b) => b.date.localeCompare(a.date));
-  }, [transactions, securities, typeMap]);
+  }, [normalizedTransactions, securities, typeMap, filteredAccountIds, securityFilter]);
 
-  const years = useMemo(() =>
-    Array.from(new Set([
-      ...(transactions || []).map(t => t.date.substring(0, 4)),
+  const years = useMemo(() => {
+    const filteredTxs = (normalizedTransactions || []).filter(t => 
+      filteredAccountIds.has(t.accountId) &&
+      (securityFilter === 'all' || t.securityId === securityFilter)
+    );
+    return Array.from(new Set([
+      ...filteredTxs.map(t => t.date.substring(0, 4)),
       ...realizedRows.map(r => String(r.year)),
-    ])).sort().reverse(),
-    [transactions, realizedRows],
-  );
+    ])).sort().reverse();
+  }, [normalizedTransactions, realizedRows, filteredAccountIds, securityFilter]);
 
   const filteredGains = gainsYear === 'all' ? realizedRows : realizedRows.filter(r => r.year === Number(gainsYear));
   const totalRealizedGain = filteredGains.reduce((s, r) => s + r.gain, 0);
   const totalRealizedProceeds = filteredGains.reduce((s, r) => s + r.proceeds, 0);
+
+  const totalGain = useMemo(() => {
+    if (securityFilter === 'all') {
+      return totalMkt - totalBook;
+    }
+    
+    // For a specific security, calculate total return (capital gain + realized gain + dividend income)
+    let buys = 0;
+    let sells = 0;
+    let income = 0;
+    for (const t of filteredTx) {
+      if (t.type === 'Buy') {
+        buys += t.baseAmount;
+      } else if (t.type === 'Sell') {
+        sells += t.baseAmount;
+      } else if (INCOME_TYPES.includes(t.type) || t.type === 'Dividend' || t.type === 'Interest') {
+        income += t.baseAmount;
+      }
+    }
+    return totalMkt + sells + income - buys;
+  }, [securityFilter, totalMkt, totalBook, filteredTx]);
+
+  const totalGainPct = useMemo(() => {
+    if (securityFilter === 'all') {
+      return totalBook > 0 ? (totalGain / totalBook) * 100 : 0;
+    }
+    let buys = 0;
+    for (const t of filteredTx) {
+      if (t.type === 'Buy') {
+        buys += t.baseAmount;
+      }
+    }
+    const denom = totalBook > 0 ? totalBook : (buys > 0 ? buys : 1);
+    return (totalGain / denom) * 100;
+  }, [securityFilter, totalGain, totalBook, filteredTx]);
 
   // Group realized gains by security
   const gainsBySecurity = useMemo(() => {
@@ -237,10 +540,21 @@ export default function Reports() {
   }, [filteredGains]);
 
   // ── FIFO Tax Lots ─────────────────────────────────────────────────────────
-  const { openLots, disposals } = useMemo(() =>
-    computeAllLots(transactions as any, securities || [], typeMap as any),
-    [transactions, securities, typeMap],
-  );
+  const { openLots, disposals } = useMemo(() => {
+    const allTx = (normalizedTransactions || [])
+      .filter(t => filteredAccountIds.has(t.accountId))
+      .map(t => ({
+        ...t,
+        amount: t.baseAmount,
+        price: t.basePrice,
+        pricePerShare: t.basePricePerShare,
+        commission: t.baseCommission,
+      }));
+    const secs = securityFilter === 'all'
+      ? (securities || [])
+      : (securities || []).filter(s => s.id === securityFilter);
+    return computeAllLots(allTx as any, secs, typeMap as any);
+  }, [normalizedTransactions, securities, typeMap, filteredAccountIds, securityFilter]);
 
   // Filter to selected portfolio's accounts
   const filteredOpenLots = openLots.filter(l => filteredAccountIds.has(l.accountId));
@@ -295,23 +609,110 @@ export default function Reports() {
 
   return (
     <div className="p-6 space-y-5">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold">Reports</h1>
           <p className="text-muted-foreground text-sm">Asset allocation, performance, income and tax-lot analysis</p>
         </div>
-        <Select value={portfolioFilter} onValueChange={setPortfolioFilter}>
-          <SelectTrigger className="w-44">
-            <SelectValue placeholder="All Portfolios" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All Portfolios</SelectItem>
-            {(portfolios || []).map(p => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
-          </SelectContent>
-        </Select>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-col gap-1">
+            <span className="text-[10px] uppercase font-bold text-muted-foreground tracking-wider">Portfolio</span>
+            <Select value={portfolioFilter} onValueChange={setPortfolioFilter}>
+              <SelectTrigger className="w-44 h-9">
+                <SelectValue placeholder="All Portfolios" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Portfolios</SelectItem>
+                {(portfolios || []).map(p => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="flex flex-col gap-1">
+            <span className="text-[10px] uppercase font-bold text-muted-foreground tracking-wider">Account</span>
+            <Select value={accountFilter} onValueChange={setAccountFilter}>
+              <SelectTrigger className="w-44 h-9">
+                <SelectValue placeholder="All Accounts" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Accounts</SelectItem>
+                {filteredAccounts.map(a => <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="flex flex-col gap-1">
+            <span className="text-[10px] uppercase font-bold text-muted-foreground tracking-wider">Security</span>
+            <Popover open={securitiesOpen} onOpenChange={setSecuritiesOpen}>
+              <PopoverTrigger asChild>
+                <Button
+                  variant="outline"
+                  role="combobox"
+                  aria-expanded={securitiesOpen}
+                  className="w-48 h-9 justify-between text-left font-normal text-sm"
+                >
+                  <span className="truncate">
+                    {securityFilter === 'all'
+                      ? 'All Securities'
+                      : securities.find(s => s.id === securityFilter)
+                        ? `${securities.find(s => s.id === securityFilter)?.symbol}${securities.find(s => s.id === securityFilter)?.name ? ` - ${securities.find(s => s.id === securityFilter)?.name}` : ''}`
+                        : 'All Securities'}
+                  </span>
+                  <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent className="w-64 p-0" align="start">
+                <Command>
+                  <CommandInput placeholder="Search securities..." />
+                  <CommandList>
+                    <CommandEmpty>No security found.</CommandEmpty>
+                    <CommandGroup>
+                      <CommandItem
+                        value="all"
+                        onSelect={() => {
+                          setSecurityFilter('all');
+                          setSecuritiesOpen(false);
+                        }}
+                      >
+                        <Check
+                          className={cn(
+                            "mr-2 h-4 w-4",
+                            securityFilter === 'all' ? "opacity-100" : "opacity-0"
+                          )}
+                        />
+                        All Securities
+                      </CommandItem>
+                      {(securities || []).map((s) => (
+                        <CommandItem
+                          key={s.id}
+                          value={`${s.symbol} ${s.name || ''}`}
+                          onSelect={() => {
+                            setSecurityFilter(s.id);
+                            setSecuritiesOpen(false);
+                          }}
+                        >
+                          <Check
+                            className={cn(
+                              "mr-2 h-4 w-4",
+                              securityFilter === s.id ? "opacity-100" : "opacity-0"
+                            )}
+                          />
+                          <span className="truncate">
+                            <span className="font-semibold">{s.symbol}</span>
+                            {s.name ? ` - ${s.name}` : ''}
+                          </span>
+                        </CommandItem>
+                      ))}
+                    </CommandGroup>
+                  </CommandList>
+                </Command>
+              </PopoverContent>
+            </Popover>
+          </div>
+        </div>
       </div>
 
-      <Tabs defaultValue="allocation">
+      <Tabs value={activeTab} onValueChange={setActiveTab}>
         <TabsList className="flex-wrap h-auto">
           <TabsTrigger value="allocation">Asset Allocation</TabsTrigger>
           <TabsTrigger value="performance">Performance</TabsTrigger>
@@ -529,13 +930,14 @@ export default function Reports() {
                     const subGain = rows.reduce((s, r) => s + r.gain, 0);
                     return (
                       <Fragment key={symbol}>
-                        <tr className="bg-muted/10 font-bold border-b border-border">
-                          <td className="px-3 py-1.5 text-xs text-blue-600 dark:text-blue-400 pl-3" colSpan={2}>
-                            {symbol} (Sub-total)
+                        <tr className="bg-blue-50/50 dark:bg-blue-950/20 font-bold border-y border-blue-100 dark:border-blue-900/50">
+                          <td className="px-3 py-2.5 text-sm pl-3 text-foreground" colSpan={2}>
+                            <span className="font-extrabold text-blue-600 dark:text-blue-400">{symbol}</span>
+                            <span className="text-[9px] uppercase font-bold text-blue-700 bg-blue-100 dark:text-blue-300 dark:bg-blue-900/50 px-1.5 py-0.5 rounded ml-2 tracking-widest">Sub-total</span>
                           </td>
-                          <td className="px-3 py-1.5 text-right text-xs num">{formatCurrency(subProceeds)}</td>
-                          <td className="px-3 py-1.5 text-right text-xs num text-muted-foreground">{formatCurrency(subAcb)}</td>
-                          <td className={cn('px-3 py-1.5 text-right text-xs num font-bold', subGain >= 0 ? 'text-emerald-600' : 'text-rose-600')}>
+                          <td className="px-3 py-2.5 text-right text-sm font-extrabold num text-foreground">{formatCurrency(subProceeds)}</td>
+                          <td className="px-3 py-2.5 text-right text-sm font-extrabold num text-muted-foreground">{formatCurrency(subAcb)}</td>
+                          <td className={cn('px-3 py-2.5 text-right text-sm font-extrabold num', subGain >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400')}>
                             {subGain >= 0 ? '+' : ''}{formatCurrency(subGain)}
                           </td>
                         </tr>
@@ -577,10 +979,10 @@ export default function Reports() {
                   <th className="text-right px-3 py-2.5 text-xs font-medium text-muted-foreground">Amount</th>
                 </tr></thead>
                 <tbody>
-                  {(transactions || []).filter(t => filteredAccountIds.has(t.accountId) && t.type === 'Capital Gain Distribution').length === 0 && (
+                  {(normalizedTransactions || []).filter(t => filteredAccountIds.has(t.accountId) && t.type === 'Capital Gain Distribution' && (securityFilter === 'all' || t.securityId === securityFilter)).length === 0 && (
                     <tr><td colSpan={3} className="text-center py-8 text-muted-foreground text-xs">No capital gain distributions</td></tr>
                   )}
-                  {(transactions || []).filter(t => filteredAccountIds.has(t.accountId) && t.type === 'Capital Gain Distribution').map(t => {
+                  {(normalizedTransactions || []).filter(t => filteredAccountIds.has(t.accountId) && t.type === 'Capital Gain Distribution' && (securityFilter === 'all' || t.securityId === securityFilter)).map(t => {
                     const sec = t.securityId ? secMap.get(t.securityId) : null;
                     return (
                       <tr key={t.id} className="border-b border-border last:border-0">
@@ -784,9 +1186,17 @@ export default function Reports() {
                         const subShares = list.reduce((s, d) => s + d.sharesSold, 0);
                         return (
                           <Fragment key={symbol}>
-                            <tr className="bg-muted/10 font-semibold border-b border-border">
-                              <td className="px-3 py-1.5 text-blue-600 dark:text-blue-400 pl-3" colSpan={10}>
-                                {symbol}
+                            <tr className="bg-blue-50/50 dark:bg-blue-950/20 font-bold border-y border-blue-100 dark:border-blue-900/50">
+                              <td className="px-3 py-2.5 text-sm pl-3 text-foreground" colSpan={4}>
+                                <span className="font-extrabold text-blue-600 dark:text-blue-400">{symbol}</span>
+                                <span className="text-[9px] uppercase font-bold text-blue-700 bg-blue-100 dark:text-blue-300 dark:bg-blue-900/50 px-1.5 py-0.5 rounded ml-2 tracking-widest">Sub-total</span>
+                              </td>
+                              <td className="px-3 py-2.5 text-right text-sm font-extrabold num text-foreground">{subShares.toFixed(4)}</td>
+                              <td className="px-3 py-2.5" colSpan={2}></td>
+                              <td className="px-3 py-2.5 text-right text-sm font-extrabold num text-foreground">{formatCurrency(subProceeds)}</td>
+                              <td className="px-3 py-2.5 text-right text-sm font-extrabold num text-muted-foreground">{formatCurrency(subAcb)}</td>
+                              <td className={cn('px-3 py-2.5 text-right text-sm font-extrabold num', subGain >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400')}>
+                                {subGain >= 0 ? '+' : ''}{formatCurrency(subGain)}
                               </td>
                             </tr>
                             {list.map((d, i) => (
@@ -812,16 +1222,6 @@ export default function Reports() {
                                 </td>
                               </tr>
                             ))}
-                            <tr className="bg-muted/5 font-semibold border-b border-border">
-                              <td className="px-3 py-2 pl-6" colSpan={4}>Sub-total {symbol}</td>
-                              <td className="px-3 py-2 text-right num">{subShares.toFixed(4)}</td>
-                              <td className="px-3 py-2" colSpan={2}></td>
-                              <td className="px-3 py-2 text-right num">{formatCurrency(subProceeds)}</td>
-                              <td className="px-3 py-2 text-right num text-muted-foreground">{formatCurrency(subAcb)}</td>
-                              <td className={cn('px-3 py-2 text-right num', subGain >= 0 ? 'text-emerald-600' : 'text-rose-600')}>
-                                {subGain >= 0 ? '+' : ''}{formatCurrency(subGain)}
-                              </td>
-                            </tr>
                           </Fragment>
                         );
                       })}

@@ -1,12 +1,12 @@
 {
   "name": "@workspace/finney-api",
-  "version": "1.0.20",
+  "version": "1.2.10",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "export NODE_ENV=development && pnpm run build && pnpm run start",
     "build": "node ./build.mjs",
-    "start": "node --enable-source-maps ./dist/index.mjs",
+    "start": "node --max-http-header-size=80000 --enable-source-maps ./dist/index.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
@@ -21,7 +21,8 @@
     "jsonwebtoken": "^9.0.3",
     "pino": "^9",
     "pino-http": "^10",
-    "rss-parser": "^3.13.0"
+    "rss-parser": "^3.13.0",
+    "yahoo-finance2": "^3.15.2"
   },
   "devDependencies": {
     "@types/bcryptjs": "^3.0.0",

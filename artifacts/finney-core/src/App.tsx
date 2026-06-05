@@ -65,7 +65,7 @@ function AppRoutes() {
         <Route path="/transactions" component={Transactions} />
         <Route path="/import" component={ImportPage} />
         <Route path="/export" component={ExportPage} />
-        <Route path="/distributions" component={Distributions} />
+        <Route path="/tax-breakdown" component={Distributions} />
         <Route path="/reports" component={Reports} />
         <Route path="/contributions" component={Contributions} />
         <Route path="/sell-calculator" component={SellCalculator} />

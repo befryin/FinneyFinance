@@ -1,6 +1,7 @@
 import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useAppSettings } from '../hooks/useFinanceData';
 import { useState, useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { Link } from 'wouter';
 import { fetchQuotes } from '@/lib/marketData';
 import { db, type Portfolio, type Account } from '@/lib/db';
 import { formatCurrency } from '@/lib/csvUtils';
@@ -371,7 +372,9 @@ export default function Portfolios() {
                               {acct.type}
                             </Badge>
                             <div>
-                              <p className="text-sm font-medium">{acct.name}</p>
+                              <p className="text-sm font-medium hover:text-primary transition-colors">
+                                <Link href={`/transactions?account=${acct.id}`}>{acct.name}</Link>
+                              </p>
                               <p className="text-xs text-muted-foreground">
                                 {acct.institution ? `${acct.institution} · ` : ''}{acct.isMultiCurrency ? 'Multi' : acct.currency}
                                 {acct.beneficiary ? ` · ${acct.beneficiary}` : ''}

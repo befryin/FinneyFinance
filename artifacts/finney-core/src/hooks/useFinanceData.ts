@@ -2,7 +2,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiFetch } from "../lib/api";
 import { useAuth } from "../contexts/AuthContext";
 
-import type { Portfolio, Account, Transaction, Holding, Security, PriceCache, ContributionRecord, ExpenseCategory, LedgerTransaction, LedgerSplit, AutoCategoryRule, DistributionImport } from "../lib/db";
+import type { Portfolio, Account, Transaction, Holding, Security, PriceCache, ContributionRecord, ExpenseCategory, LedgerTransaction, LedgerSplit, AutoCategoryRule, DistributionImport, CdsTaxBreakdown } from "../lib/db";
 
 // Stale times: how long cached data is considered fresh before a background refetch
 const STALE = {
@@ -16,7 +16,7 @@ export function useAppSettings() {
   const { user } = useAuth();
   return useQuery({
     queryKey: ["appSettings"],
-    queryFn: () => apiFetch("/db/app_settings").then(res => res[0] || {
+    queryFn: () => apiFetch("/db/appSettings").then(res => res[0] || {
       yahooFinanceUrl: "https://query2.finance.yahoo.com/v8/finance/chart/",
       stooqUrl: "https://stooq.com/q/l/",
       tradingViewWidgetUrl: "https://s.tradingview.com/widgetembed/",
@@ -167,6 +167,16 @@ export function useTransactionTypes() {
   return useQuery({
     queryKey: ["transactionTypes"],
     queryFn: () => apiFetch("/db/transactionTypes") as Promise<{id: string, name: string, cashImpact: string, costBasisImpact: string, sharesImpact: string, isSystem: boolean}[]>,
+    enabled: !!user,
+    staleTime: STALE.static,
+  });
+}
+
+export function useCdsTaxBreakdowns() {
+  const { user } = useAuth();
+  return useQuery({
+    queryKey: ["cdsTaxBreakdowns"],
+    queryFn: () => apiFetch("/db/cdsTaxBreakdowns") as Promise<CdsTaxBreakdown[]>,
     enabled: !!user,
     staleTime: STALE.static,
   });

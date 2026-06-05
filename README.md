@@ -68,13 +68,99 @@ Accessible at `http://localhost:5174/`
 
 ## Docker Deployment (Production)
 
-You can spin up the entire FinHub stack in isolated containers (using Nginx to serve the frontend and Node to serve the backend).
+FinHub supports containerized deployment using Docker and Docker Compose. This packages both the frontend (built and served via Nginx) and the backend (Express API server running on Node.js) into isolated, ready-to-run containers.
 
+### Prerequisites
+
+Ensure you have the following installed on your target machine:
+- [Docker](https://docs.docker.com/get-docker/) (Engine version 20.10+)
+- [Docker Compose](https://docs.docker.com/compose/install/) (Compose V2 recommended)
+
+### Container Architecture
+
+The deployment consists of two primary services defined in `docker-compose.yml`:
+1. **`finney-api` (Backend)**:
+   - Built using `Dockerfile.backend` (based on Node 20 Bookworm).
+   - Serves the stock quotes proxy, data imports, and report calculations.
+   - Listens on port `3001` internally.
+   - Persists data to a local SQLite database (`finney.db`).
+2. **`finney-core` (Frontend)**:
+   - Built using `Dockerfile.frontend` (multi-stage build that compiles the React/Vite app and serves it via an Nginx Alpine container).
+   - Reverses proxy configs using `nginx.conf`.
+   - Exposed on the host on port `7575` by default.
+
+---
+
+### Step-by-Step Deployment
+
+#### 1. Clone the Repository
 ```bash
-docker-compose up --build -d
+git clone https://github.com/befryin/Investment-Insight-Hub.git
+cd Investment-Insight-Hub
 ```
 
-The application will be seamlessly served at `http://localhost/` (Port 80).
+#### 2. Run the Stack
+To build and start all containers in the background (detached mode):
+```bash
+docker compose up --build -d
+```
+> [!NOTE]
+> If you are using an older version of docker-compose, run `docker-compose up --build -d` instead.
+
+#### 3. Access the Application
+Open your web browser and navigate to:
+```
+http://localhost:7575/
+```
+The frontend will load and communicate with the backend proxy automatically.
+
+---
+
+### Database Persistence & Backups
+
+The API server database is stored in a SQLite file inside the container at `/app/data/finney.db`. 
+To ensure this data persists when containers are recreated or updated, the `docker-compose.yml` mounts a host volume:
+- Host path: `./data`
+- Container path: `/app/data`
+
+The actual SQLite database will reside in `./data/finney.db` on your host machine.
+- **Backup**: Simply copy the `./data/finney.db` file or use the **Settings > Export Backup (JSON)** feature in the web interface.
+- **Restore**: Restore the database file to `./data/finney.db` before starting the containers, or use the **Settings > Import Backup** feature in the web app.
+
+---
+
+### Custom Configuration
+
+You can customize the ports or database locations by modifying the `docker-compose.yml` file:
+
+- **Change Host Port**:
+  If port `7575` is already in use, edit the `ports` mapping under the `finney-core` service:
+  ```yaml
+  ports:
+    - "8080:80"  # Changes public port to 8080
+  ```
+- **Database Location**:
+  To mount the database folder to a different path on the host:
+  ```yaml
+  volumes:
+    - /var/lib/finney:/app/data  # Mounts to absolute host path /var/lib/finney
+  ```
+
+---
+
+### Useful Commands
+
+| Action | Command |
+|---|---|
+| **Start Services** | `docker compose up -d` |
+| **Stop Services** | `docker compose down` |
+| **Build & Restart** | `docker compose up --build -d` |
+| **View All Logs** | `docker compose logs -f` |
+| **View Backend Logs** | `docker compose logs -f finney-api` |
+| **View Frontend Logs** | `docker compose logs -f finney-core` |
+| **Restart a service** | `docker compose restart finney-api` |
+| **Clean volumes / rebuild** | `docker compose down -v` then `docker compose up --build -d` |
+
 
 ## First Run & Demo Data
 

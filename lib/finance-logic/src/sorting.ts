@@ -3,12 +3,12 @@ import { Transaction, TransactionTypeDef } from './types';
 export function getChronologicalOrder(t: Transaction, typeMap?: Map<string, TransactionTypeDef>): number {
   const type = t.type.toLowerCase();
   
-  if (['deposit', 'contribution', 'transfer in', 'dividend', 'interest', 'return of capital', 'capital gain distribution', 'cash', 'stock lending'].includes(type)) {
+  if (['deposit', 'contribution', 'transfer in', 'dividend', 'interest', 'return of capital', 'capital gain distribution', 'cash', 'stock lending', 'reinvested dividend'].includes(type)) {
     return 0;
   }
   if (type === 'sell') return 1;
   if (type === 'currency_conversion' || type === 'currency conversion') return 2;
-  if (['buy', 'reinvested dividend'].includes(type)) return 3;
+  if (['buy'].includes(type)) return 3;
   if (['withdrawal', 'transfer out', 'fee', 'tax'].includes(type)) return 4;
   
   if (typeMap) {

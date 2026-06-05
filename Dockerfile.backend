@@ -3,7 +3,8 @@ FROM node:20-bookworm-slim
 WORKDIR /app
 
 # Install pnpm and build dependencies
-RUN apt-get update && apt-get install -y python3 make g++ && npm install -g pnpm
+RUN apt-get update && apt-get install -y python3 python3-pip make g++ && npm install -g pnpm
+RUN pip3 install pdfplumber --break-system-packages
 
 # Copy package configs for caching
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./

@@ -1,7 +1,7 @@
-import { useState, useCallback, useRef, useEffect } from 'react';
+import { useState, useCallback, useRef, useEffect, useMemo } from 'react';
 import { db, type Transaction } from '@/lib/db';
 import { parseCSV, parseDate, type ColumnMapping } from '@/lib/csvUtils';
-import { Upload, ChevronRight, Check, AlertCircle, Wand2 } from 'lucide-react';
+import { Upload, ChevronRight, ChevronLeft, ChevronsLeft, ChevronsRight, Check, AlertCircle, Wand2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -18,7 +18,8 @@ import { cn } from '@/lib/utils';
 import { searchSymbols, inferAssetAllocations, type SearchResult } from '@/lib/marketData';
 import { generateId } from '@/lib/utils';
 import { apiFetch } from '@/lib/api';
-import { Link } from 'wouter';
+import { Link, useLocation } from 'wouter';
+
 
 // const TX_TYPES = ['Buy', 'Sell', 'Dividend', 'Interest', 'Contribution', 'Withdrawal', 'Transfer In', 'Transfer Out', 'Distribution', 'Return of Capital', 'Capital Gain Distribution', 'Fee', 'Reinvested Dividend', 'Stock Split', 'Tax', 'Cash', 'Stock Lending', 'Currency Conversion'] as const;
 
@@ -48,10 +49,13 @@ type ParsedRow = {
   notes?: string; classification?: string; splitRatio?: number; valid: boolean; error?: string;
   isNewSecurity?: boolean;
   securityName?: string;
+  isDuplicate?: boolean;
+  duplicateOf?: string;
 };
 
 export default function ImportPage() {
   const { toast } = useToast();
+  const [_, setLocation] = useLocation();
   const queryClient = useQueryClient();
   const [step, setStep] = useState<Step>('upload');
   const [importMode, setImportMode] = useState<'investment' | 'banking'>('investment');
@@ -76,6 +80,7 @@ export default function ImportPage() {
   const [showSaveTemplateDialog, setShowSaveTemplateDialog] = useState(false);
 
   const [parsed, setParsed] = useState<ParsedRow[]>([]);
+  const [importSessionCount, setImportSessionCount] = useState(0);
   const [selectedAccountId, setSelectedAccountId] = useState('');
   const [importing, setImporting] = useState(false);
   const [autoMapCash, setAutoMapCash] = useState(true);
@@ -99,7 +104,8 @@ export default function ImportPage() {
   const searchTimeouts = useRef<Record<string, NodeJS.Timeout>>({});
   
   // Preview enhancements
-  const [showErrorsOnly, setShowErrorsOnly] = useState(false);
+  const [filterTab, setFilterTab] = useState<'all' | 'errors' | 'duplicates'>('all');
+  const [searchQuery, setSearchQuery] = useState('');
   const [sortConfig, setSortConfig] = useState<{ key: keyof ParsedRow; direction: 'asc' | 'desc' } | null>(null);
   const [importProgress, setImportProgress] = useState<number | null>(null);
   const [resolveRowIdx, setResolveRowIdx] = useState<number | null>(null);
@@ -120,6 +126,90 @@ export default function ImportPage() {
   const txTypes = txTypesQuery.data || [];
   const dynamicTxTypes = txTypes.map(t => t.name).sort();
   const typeMap = new Map(txTypes.map(t => [t.name.toLowerCase(), t]));
+
+  // Selected account transactions and duplicate states
+  const accountTransactions = useTransactions(selectedAccountId).data || [];
+  const [selectedRowIndices, setSelectedRowIndices] = useState<Set<number>>(new Set());
+  const [lastInitializedKey, setLastInitializedKey] = useState('');
+
+  const getDaysDiff = useCallback((d1Str: string, d2Str: string): number => {
+    const d1 = new Date(d1Str);
+    const d2 = new Date(d2Str);
+    if (isNaN(d1.getTime()) || isNaN(d2.getTime())) return 999;
+    const diffTime = Math.abs(d1.getTime() - d2.getTime());
+    return diffTime / (1000 * 60 * 60 * 24);
+  }, []);
+
+  const processedRowsWithDuplicateStatus = useMemo(() => {
+    if (!selectedAccountId || !accountTransactions.length) {
+      return parsed.map((r: ParsedRow) => ({ ...r, isDuplicate: false }));
+    }
+
+    // Build index by absolute amount to optimize search performance from O(N*M) to O(N + M)
+    const amountMap = new Map<number, Transaction[]>();
+    for (const t of accountTransactions) {
+      const key = Math.abs(t.amount);
+      let list = amountMap.get(key);
+      if (!list) {
+        list = [];
+        amountMap.set(key, list);
+      }
+      list.push(t);
+    }
+
+    return parsed.map((r: ParsedRow) => {
+      if (!r.valid) return { ...r, isDuplicate: false };
+
+      const resolvedSym = r.symbol ? (symbolResolutions[r.symbol] || r.symbol).toUpperCase() : undefined;
+      const sec = resolvedSym ? securities.find(s => s.symbol.toUpperCase() === resolvedSym) : undefined;
+      const secId = sec?.id || null;
+
+      const mappedType = r.type ? actionMapping[r.type] || r.type : 'Buy';
+
+      const candidates = amountMap.get(Math.abs(r.amount)) || [];
+      const dup = candidates.find(t => {
+        // Date within 1 day
+        const days = getDaysDiff(t.date, r.date || '');
+        if (days > 1.05) return false;
+
+        // Type match (case-insensitive)
+        if (t.type.toLowerCase() !== mappedType.toLowerCase()) return false;
+
+        // Security symbol match
+        if (t.securityId !== secId) return false;
+
+        // Shares quantity match (within epsilon)
+        const tShares = t.shares || 0;
+        const rShares = r.shares || 0;
+        if (Math.abs(tShares - rShares) > 0.00001) return false;
+
+        return true;
+      });
+
+      return {
+        ...r,
+        isDuplicate: !!dup,
+        duplicateOf: dup ? `${dup.date} - ${dup.type} ${dup.shares || 0} shares (${dup.amount})` : undefined
+      };
+    });
+  }, [parsed, selectedAccountId, accountTransactions, symbolResolutions, securities, actionMapping, getDaysDiff]);
+
+
+  // Sync selection state defaults
+  useEffect(() => {
+    const currentKey = `${importSessionCount}-${selectedAccountId}`;
+    if (currentKey !== lastInitializedKey) {
+      const initialSelected = new Set<number>();
+      processedRowsWithDuplicateStatus.forEach((r: ParsedRow) => {
+        if (r.valid && !r.isDuplicate) {
+          initialSelected.add(r.originalIndex);
+        }
+      });
+      setSelectedRowIndices(initialSelected);
+      setLastInitializedKey(currentKey);
+      setPreviewPage(0);
+    }
+  }, [processedRowsWithDuplicateStatus, selectedAccountId, lastInitializedKey, importSessionCount]);
 
   const [showCreateDialog, setShowCreateDialog] = useState(false);
   const [newPortName, setNewPortName] = useState('');
@@ -149,6 +239,7 @@ export default function ImportPage() {
     }
     try {
       const { headers: h, rows } = await parseCSV(file);
+      setImportSessionCount(c => c + 1);
       setHeaders(h);
       setRawRows(rows);
       // Auto-map based on common header names
@@ -429,81 +520,89 @@ export default function ImportPage() {
       await new Promise(r => setTimeout(r, 10)); // Force render before blocking
 
       const secBySymbol = new Map((securities || []).map(s => [((s as any).symbol || (s as any).symbol).toUpperCase(), s]));
-    const validRows = parsed.filter(r => r.valid);
-    
-    const missingSymbols = new Map<string, string>(); // ticker -> secName
-    validRows.forEach(r => {
-      if (r.symbol && !secBySymbol.has(r.symbol)) {
-        if (!missingSymbols.has(r.symbol) || r.securityName) {
-           missingSymbols.set(r.symbol, r.securityName || '');
+      const validRows = processedRowsWithDuplicateStatus.filter((r: ParsedRow) => r.valid && selectedRowIndices.has(r.originalIndex));
+      
+      const missingSymbols = new Map<string, string>(); // ticker -> secName
+      validRows.forEach((r: ParsedRow) => {
+        if (r.symbol && !secBySymbol.has(r.symbol)) {
+          if (!missingSymbols.has(r.symbol) || r.securityName) {
+             missingSymbols.set(r.symbol, r.securityName || '');
+          }
         }
-      }
-    });
-    
-    for (const [symbol, csvSecName] of Array.from(missingSymbols.entries())) {
-      const isSynthetic = /_S\d{4}$/.test(symbol);
-      let finalName = csvSecName;
-      if (!finalName) {
-        finalName = isSynthetic ? `Synthetic Security (${symbol})` : `${symbol} (Auto-added)`;
-      }
-      const secType = isSynthetic ? 'Other' as const : 'Stock' as const;
-      const newSec = {
-        id: generateId(),
-        symbol,
-        name: finalName,
-        currency: 'CAD' as const,
-        type: secType,
-        assetClass: 'Equity' as const,
-        assetAllocations: inferAssetAllocations(symbol, secType, assetCategories),
-        exchange: isSynthetic ? 'None' : 'Unknown',
-        createdAt: new Date().toISOString(),
-      };
-      await db.securities.add(newSec);
-      secBySymbol.set(symbol, newSec as any);
-    }
-    
-    // Process name updates
-    for (const [symbol, conflict] of Object.entries(nameConflicts)) {
-      if (conflict.update) {
-        const sec = secBySymbol.get(symbol);
-        if (sec) {
-          await db.securities.update(sec.id, { name: conflict.csvName });
-          sec.name = conflict.csvName; // update in memory for transactions
+      });
+      
+      const newSecs: any[] = [];
+      for (const [symbol, csvSecName] of Array.from(missingSymbols.entries())) {
+        const isSynthetic = /_S\d{4}$/.test(symbol);
+        let finalName = csvSecName;
+        if (!finalName) {
+          finalName = isSynthetic ? `Synthetic Security (${symbol})` : `${symbol} (Auto-added)`;
         }
+        const secType = isSynthetic ? 'Other' as const : 'Stock' as const;
+        const newSec = {
+          id: generateId(),
+          symbol,
+          name: finalName,
+          currency: 'CAD' as const,
+          type: secType,
+          assetClass: 'Equity' as const,
+          assetAllocations: inferAssetAllocations(symbol, secType, assetCategories),
+          exchange: isSynthetic ? 'None' : 'Unknown',
+          createdAt: new Date().toISOString(),
+        };
+        newSecs.push(newSec);
+        secBySymbol.set(symbol, newSec as any);
       }
-    }
 
-    const txs: Transaction[] = validRows.map(r => {
-      const sec = r.symbol ? secBySymbol.get(r.symbol) : undefined;
-      const type = r.type ? actionMapping[r.type] || r.type : 'Buy';
-      return {
-        id: generateId(), accountId: selectedAccountId,
-        securityId: sec?.id || null, date: r.date!, type,
-        shares: r.shares ?? null, pricePerShare: r.price ?? null, amount: r.amount!,
-        commission: r.commission ?? null, currency: r.currency || sec?.currency || 'CAD',
-        description: r.notes || null,
-        distributionClassification: (r.classification as Transaction['distributionClassification']) || null,
-        splitRatio: r.splitRatio ?? null,
-        approved: true, createdAt: new Date().toISOString(),
-      } as any;
-    });
-    
-    const chunkSize = 25;
-    for (let i = 0; i < txs.length; i += chunkSize) {
-      const chunk = txs.slice(i, i + chunkSize);
-      await db.transactions.bulkAdd(chunk);
-      setImportProgress(Math.round(((i + chunk.length) / txs.length) * 100));
-      await new Promise(r => setTimeout(r, 50));
-    }
-    
-      // Recalculate holdings for the account
-    await apiFetch(`/finance/accounts/${selectedAccountId}/recalculate-holdings`, { method: 'POST' });
-    
-      // Invalidate react query caches so Transactions page updates immediately
-      await queryClient.invalidateQueries({ queryKey: ["securities"] });
-      await queryClient.invalidateQueries({ queryKey: ["transactions", selectedAccountId] });
-      await queryClient.invalidateQueries({ queryKey: ["holdings"] });
-    
+      if (newSecs.length > 0) {
+        await db.securities.bulkAdd(newSecs);
+      }
+      
+      // Process name updates
+      for (const [symbol, conflict] of Object.entries(nameConflicts)) {
+        if (conflict.update) {
+          const sec = secBySymbol.get(symbol);
+          if (sec) {
+            await db.securities.update(sec.id, { name: conflict.csvName });
+            sec.name = conflict.csvName; // update in memory for transactions
+          }
+        }
+      }
+
+      const txs: Transaction[] = validRows.map((r: ParsedRow) => {
+        const sec = r.symbol ? secBySymbol.get(r.symbol) : undefined;
+        const type = r.type ? actionMapping[r.type] || r.type : 'Buy';
+        return {
+          id: generateId(), accountId: selectedAccountId,
+          securityId: sec?.id || null, date: r.date!, type,
+          shares: r.shares ?? null, pricePerShare: r.price ?? null, amount: r.amount!,
+          commission: r.commission ?? null, currency: r.currency || sec?.currency || 'CAD',
+          description: r.notes || null,
+          distributionClassification: (r.classification as Transaction['distributionClassification']) || null,
+          splitRatio: r.splitRatio ?? null,
+          approved: true, createdAt: new Date().toISOString(),
+        } as any;
+      });
+      
+      const chunkSize = 250;
+      for (let i = 0; i < txs.length; i += chunkSize) {
+        const chunk = txs.slice(i, i + chunkSize);
+        await db.transactions.bulkAdd(chunk);
+        setImportProgress(Math.round(((i + chunk.length) / txs.length) * 100));
+        await new Promise(r => setTimeout(r, 10));
+      }
+      
+      // Recalculate holdings and invalidate queries in the background to avoid blocking the UI transition to 'done'
+      apiFetch(`/finance/accounts/${selectedAccountId}/recalculate-holdings`, { method: 'POST' })
+        .then(() => {
+          queryClient.invalidateQueries({ queryKey: ["securities"] }).catch(console.error);
+          queryClient.invalidateQueries({ queryKey: ["transactions", selectedAccountId] }).catch(console.error);
+          queryClient.invalidateQueries({ queryKey: ["holdings"] }).catch(console.error);
+        })
+        .catch((err) => {
+          console.error("Holdings recalculation failed:", err);
+        });
+      
       setImporting(false);
       setImportProgress(null);
       setStep('done');
@@ -525,27 +624,116 @@ export default function ImportPage() {
     { key: 'done', label: 'Complete' },
   ];
 
-  const sortedParsed = [...parsed].sort((a, b) => {
-    if (!sortConfig) return 0;
-    const { key, direction } = sortConfig;
-    let valA = a[key] as any;
-    let valB = b[key] as any;
-    
-    if (typeof valA === 'string' && typeof valB === 'string') {
-      return direction === 'asc' ? valA.localeCompare(valB) : valB.localeCompare(valA);
+  const searchedParsed = useMemo(() => {
+    let rows = [...processedRowsWithDuplicateStatus];
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase().trim();
+      rows = rows.filter(r => {
+        const symbolMatch = r.symbol?.toLowerCase().includes(q) || false;
+        const securityMatch = r.securityName?.toLowerCase().includes(q) || false;
+        const typeMatch = r.type?.toLowerCase().includes(q) || false;
+        const amountMatch = r.amount?.toString().includes(q) || false;
+        const dateMatch = r.date?.toLowerCase().includes(q) || false;
+        const sharesMatch = r.shares?.toString().includes(q) || false;
+        return symbolMatch || securityMatch || typeMatch || amountMatch || dateMatch || sharesMatch;
+      });
     }
-    if (typeof valA === 'number' && typeof valB === 'number') {
-      return direction === 'asc' ? valA - valB : valB - valA;
-    }
-    if (key === 'valid') {
-      const aVal = a.valid ? 1 : 0;
-      const bVal = b.valid ? 1 : 0;
-      return direction === 'asc' ? aVal - bVal : bVal - aVal;
-    }
-    return 0;
-  });
+    return rows;
+  }, [processedRowsWithDuplicateStatus, searchQuery]);
 
-  const displayedParsed = showErrorsOnly ? sortedParsed.filter(r => !r.valid) : sortedParsed;
+  const sortedParsed = useMemo(() => {
+    const sorted = [...searchedParsed];
+    if (!sortConfig) return sorted;
+    const { key, direction } = sortConfig;
+    sorted.sort((a, b) => {
+      let valA = a[key] as any;
+      let valB = b[key] as any;
+      
+      if (typeof valA === 'string' && typeof valB === 'string') {
+        return direction === 'asc' ? valA.localeCompare(valB) : valB.localeCompare(valA);
+      }
+      if (typeof valA === 'number' && typeof valB === 'number') {
+        return direction === 'asc' ? valA - valB : valB - valA;
+      }
+      if (key === 'valid') {
+        const aVal = a.valid ? 1 : 0;
+        const bVal = b.valid ? 1 : 0;
+        return direction === 'asc' ? aVal - bVal : bVal - aVal;
+      }
+      return 0;
+    });
+    return sorted;
+  }, [searchedParsed, sortConfig]);
+
+  const displayedParsed = useMemo(() => {
+    if (filterTab === 'errors') {
+      return sortedParsed.filter(r => !r.valid);
+    } else if (filterTab === 'duplicates') {
+      return sortedParsed.filter(r => r.isDuplicate);
+    }
+    return sortedParsed;
+  }, [sortedParsed, filterTab]);
+
+  const selectableDisplayedRows = useMemo(() => {
+    if (filterTab === 'errors') {
+      return displayedParsed;
+    }
+    if (filterTab === 'duplicates') {
+      return displayedParsed;
+    }
+    return displayedParsed.filter(r => r.valid);
+  }, [displayedParsed, filterTab]);
+
+  const allDisplayedSelected = useMemo(() => {
+    if (selectableDisplayedRows.length === 0) return false;
+    return selectableDisplayedRows.every(r => selectedRowIndices.has(r.originalIndex));
+  }, [selectableDisplayedRows, selectedRowIndices]);
+
+  const selectedErrorsCount = useMemo(() => {
+    return parsed.filter(r => !r.valid && selectedRowIndices.has(r.originalIndex)).length;
+  }, [parsed, selectedRowIndices]);
+
+  const selectedDuplicatesCount = useMemo(() => {
+    return processedRowsWithDuplicateStatus.filter(r => r.isDuplicate && selectedRowIndices.has(r.originalIndex)).length;
+  }, [processedRowsWithDuplicateStatus, selectedRowIndices]);
+
+  const duplicateCount = useMemo(() => {
+    return processedRowsWithDuplicateStatus.filter(r => r.isDuplicate).length;
+  }, [processedRowsWithDuplicateStatus]);
+
+  const [previewPage, setPreviewPage] = useState(0);
+  const PREVIEW_PAGE_SIZE = 50;
+
+  const paginatedPreviewRows = useMemo(() => {
+    const start = previewPage * PREVIEW_PAGE_SIZE;
+    return displayedParsed.slice(start, start + PREVIEW_PAGE_SIZE);
+  }, [displayedParsed, previewPage]);
+
+  const totalPages = useMemo(() => {
+    return Math.ceil(displayedParsed.length / PREVIEW_PAGE_SIZE);
+  }, [displayedParsed.length]);
+
+  useEffect(() => {
+    setPreviewPage(0);
+  }, [filterTab, sortConfig, searchQuery]);
+
+  useEffect(() => {
+    const maxPage = Math.max(0, Math.ceil(displayedParsed.length / PREVIEW_PAGE_SIZE) - 1);
+    if (previewPage > maxPage) {
+      setPreviewPage(maxPage);
+    }
+  }, [displayedParsed.length, previewPage]);
+
+  useEffect(() => {
+    const errorCount = parsed.filter(r => !r.valid).length;
+    if (errorCount === 0 && filterTab === 'errors') {
+      setFilterTab('all');
+    }
+    const dupCount = processedRowsWithDuplicateStatus.filter(r => r.isDuplicate).length;
+    if (dupCount === 0 && filterTab === 'duplicates') {
+      setFilterTab('all');
+    }
+  }, [parsed, processedRowsWithDuplicateStatus, filterTab]);
 
   const handleSort = (key: keyof ParsedRow) => {
     setSortConfig(current => {
@@ -590,19 +778,19 @@ export default function ImportPage() {
       {step === 'upload' && (
         <div className="space-y-6">
           <div className="space-y-3">
-            <Tabs value={importMode} onValueChange={(v) => { setImportMode(v as 'investment' | 'banking'); setSelectedAccountId(''); }}>
+            <Tabs value="investment" onValueChange={(v) => { if (v === 'banking') setLocation('/import-expenses'); }}>
               <TabsList>
                 <TabsTrigger value="investment">Investment Import</TabsTrigger>
                 <TabsTrigger value="banking">Banking Import</TabsTrigger>
               </TabsList>
             </Tabs>
-            <div className="space-y-1.5 max-w-sm">
-              <Label>Import into account</Label>
-              <div className="flex items-center gap-2">
+            <div className="space-y-1.5 max-w-md">
+              <Label className="font-semibold text-primary">Import into account</Label>
+              <div className="flex items-center gap-2 px-3 py-2 rounded-lg border-2 border-primary/50 bg-primary/5">
                 <Select value={selectedAccountId} onValueChange={setSelectedAccountId}>
-                  <SelectTrigger data-testid="select-import-account"><SelectValue placeholder="Select account" /></SelectTrigger>
+                  <SelectTrigger data-testid="select-import-account" className="border-primary/30 font-medium"><SelectValue placeholder="Select account" /></SelectTrigger>
                   <SelectContent>
-                    {(accounts || []).filter(a => importMode === 'investment' ? !['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit'].includes(a.type as string) : ['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit'].includes(a.type as string)).map(a => <SelectItem key={a.id} value={a.id}>{a.name} ({a.type})</SelectItem>)}
+                    {(accounts || []).filter(a => importMode === 'investment' ? !['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit', 'Expenses'].includes(a.type as string) : ['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit', 'Expenses'].includes(a.type as string)).map(a => <SelectItem key={a.id} value={a.id}>{a.name} ({a.type})</SelectItem>)}
                   </SelectContent>
                 </Select>
                 {importMode === 'investment' && (
@@ -809,32 +997,94 @@ export default function ImportPage() {
       {step === 'preview' && (
         <div className="space-y-4">
           <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <Badge className={cn('border-0', parsed.filter(r => r.valid).length > 0 ? 'bg-emerald-100 text-emerald-700' : 'bg-gray-100 text-gray-600')}>
-                {parsed.filter(r => r.valid).length} valid
-              </Badge>
-              {parsed.filter(r => !r.valid).length > 0 && (
-                <Badge className="border-0 bg-rose-100 text-rose-700">
-                  {parsed.filter(r => !r.valid).length} errors
-                </Badge>
-              )}
+            <div className="flex items-center gap-4">
+              <Tabs value={filterTab} onValueChange={(v) => setFilterTab(v as any)}>
+                <TabsList className="h-8">
+                  <TabsTrigger value="all" className="text-xs px-2.5 h-7">All ({parsed.length})</TabsTrigger>
+                  {parsed.filter(r => !r.valid).length > 0 && (
+                    <TabsTrigger value="errors" className="text-xs px-2.5 h-7 data-[state=active]:bg-rose-100 data-[state=active]:text-rose-800 bg-rose-50/50 text-rose-700">
+                      Errors ({parsed.filter(r => !r.valid).length})
+                    </TabsTrigger>
+                  )}
+                  {duplicateCount > 0 && (
+                    <TabsTrigger value="duplicates" className="text-xs px-2.5 h-7 data-[state=active]:bg-amber-100 data-[state=active]:text-amber-800 bg-amber-50/50 text-amber-700">
+                      Duplicates ({duplicateCount})
+                    </TabsTrigger>
+                  )}
+                </TabsList>
+              </Tabs>
+              <Input
+                placeholder="Search ticker, security, type..."
+                value={searchQuery}
+                onChange={e => setSearchQuery(e.target.value)}
+                className="h-8 w-64 text-xs bg-background"
+              />
             </div>
             <div className="flex items-center gap-2">
+              {filterTab === 'errors' && selectedErrorsCount > 0 && (
+                <Button 
+                  variant="ghost" 
+                  size="sm" 
+                  className="h-8 text-rose-600 hover:text-rose-700 hover:bg-rose-50 border border-rose-200" 
+                  onClick={() => {
+                    setParsed(prev => prev.filter(r => r.valid || !selectedRowIndices.has(r.originalIndex)));
+                    setSelectedRowIndices(prev => {
+                      const next = new Set(prev);
+                      parsed.forEach(r => {
+                        if (!r.valid && selectedRowIndices.has(r.originalIndex)) {
+                          next.delete(r.originalIndex);
+                        }
+                      });
+                      return next;
+                    });
+                    toast({ title: `Deleted ${selectedErrorsCount} error transactions` });
+                  }}
+                >
+                  Delete Selected Errors ({selectedErrorsCount})
+                </Button>
+              )}
+              {filterTab === 'duplicates' && selectedDuplicatesCount > 0 && (
+                <Button 
+                  variant="ghost" 
+                  size="sm" 
+                  className="h-8 text-amber-600 hover:text-amber-700 hover:bg-amber-50 border border-amber-200"
+                  onClick={() => {
+                    const duplicatesToDelete = new Set(
+                      processedRowsWithDuplicateStatus.filter(r => r.isDuplicate && selectedRowIndices.has(r.originalIndex)).map(r => r.originalIndex)
+                    );
+                    setParsed(prev => prev.filter(r => !duplicatesToDelete.has(r.originalIndex)));
+                    setSelectedRowIndices(prev => {
+                      const next = new Set(prev);
+                      duplicatesToDelete.forEach(idx => next.delete(idx));
+                      return next;
+                    });
+                    toast({ title: `Deleted ${selectedDuplicatesCount} duplicate transactions` });
+                  }}
+                >
+                  Delete Selected Duplicates ({selectedDuplicatesCount})
+                </Button>
+              )}
               {parsed.filter(r => !r.valid).length > 0 && (
-                <Button variant="ghost" size="sm" className="h-8 text-rose-600 hover:text-rose-700 hover:bg-rose-50" onClick={() => setParsed(p => p.filter(r => r.valid))}>
+                <Button 
+                  variant="ghost" 
+                  size="sm" 
+                  className="h-8 text-rose-600 hover:text-rose-700 hover:bg-rose-50" 
+                  onClick={() => {
+                    setSelectedRowIndices(prev => {
+                      const next = new Set(prev);
+                      parsed.forEach(r => {
+                        if (!r.valid) {
+                          next.delete(r.originalIndex);
+                        }
+                      });
+                      return next;
+                    });
+                    setParsed(p => p.filter(r => r.valid));
+                  }}
+                >
                   Remove Invalid
                 </Button>
               )}
-              <input 
-                type="checkbox" 
-                id="show-errors"
-                checked={showErrorsOnly}
-                onChange={e => setShowErrorsOnly(e.target.checked)}
-                className="h-4 w-4 rounded border-gray-300 text-primary focus:ring-primary"
-              />
-              <Label htmlFor="show-errors" className="font-normal cursor-pointer text-sm">
-                Show errors only
-              </Label>
             </div>
           </div>
           
@@ -882,8 +1132,26 @@ export default function ImportPage() {
               <table className="w-full text-xs">
                 <thead className="sticky top-0 bg-muted/80">
                   <tr className="border-b border-border">
+                    <th className="w-10 px-3 py-2 text-center">
+                      <Checkbox 
+                        checked={allDisplayedSelected}
+                        onCheckedChange={(checked) => {
+                          const next = new Set(selectedRowIndices);
+                          if (checked) {
+                            selectableDisplayedRows.forEach((r) => {
+                              next.add(r.originalIndex);
+                            });
+                          } else {
+                            selectableDisplayedRows.forEach((r) => {
+                              next.delete(r.originalIndex);
+                            });
+                          }
+                          setSelectedRowIndices(next);
+                        }}
+                      />
+                    </th>
                     <th className="text-left px-3 py-2 font-medium text-muted-foreground cursor-pointer hover:bg-muted" onClick={() => handleSort('originalIndex')}>Row <SortIcon column="originalIndex"/></th>
-                    <th className="text-left px-3 py-2 font-medium text-muted-foreground cursor-pointer hover:bg-muted" onClick={() => handleSort('valid')}>Status <SortIcon column="valid"/></th>
+                    <th className="text-left px-3 py-2 font-medium text-muted-foreground cursor-pointer hover:bg-muted w-28" onClick={() => handleSort('valid')}>Status <SortIcon column="valid"/></th>
                     <th className="text-left px-3 py-2 font-medium text-muted-foreground cursor-pointer hover:bg-muted" onClick={() => handleSort('date')}>Date <SortIcon column="date"/></th>
                     <th className="text-left px-3 py-2 font-medium text-muted-foreground cursor-pointer hover:bg-muted" onClick={() => handleSort('type')}>Type <SortIcon column="type"/></th>
                     <th className="text-left px-3 py-2 font-medium text-muted-foreground cursor-pointer hover:bg-muted" onClick={() => handleSort('symbol')}>Ticker <SortIcon column="symbol"/></th>
@@ -896,11 +1164,46 @@ export default function ImportPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {displayedParsed.map((r, i) => (
-                    <tr key={r.originalIndex} data-testid={`row-preview-${r.originalIndex}`} className={cn('border-b border-border last:border-0', !r.valid && 'bg-rose-50')}>
+                  {paginatedPreviewRows.map((r, i) => (
+                    <tr key={r.originalIndex} data-testid={`row-preview-${r.originalIndex}`} className={cn('border-b border-border last:border-0 hover:bg-muted/30', !r.valid && 'bg-rose-50')}>
+                      <td className="w-10 px-3 py-1.5 text-center">
+                        <Checkbox 
+                          disabled={!r.valid && filterTab !== 'errors'}
+                          checked={selectedRowIndices.has(r.originalIndex)}
+                          onCheckedChange={(checked) => {
+                            const next = new Set(selectedRowIndices);
+                            if (checked) {
+                              next.add(r.originalIndex);
+                            } else {
+                              next.delete(r.originalIndex);
+                            }
+                            setSelectedRowIndices(next);
+                          }}
+                        />
+                      </td>
                       <td className="px-3 py-1.5 font-mono text-muted-foreground">{r.originalIndex}</td>
                       <td className="px-3 py-1.5">
-                        {r.valid ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <AlertCircle className="h-3.5 w-3.5 text-rose-500" aria-label={r.error} />}
+                        {!r.valid ? (
+                          <div className="flex items-center gap-1 text-rose-500 font-medium">
+                            <AlertCircle className="h-3.5 w-3.5" aria-label={r.error} />
+                            <span>Error</span>
+                          </div>
+                        ) : r.isDuplicate ? (
+                          <div className="space-y-0.5">
+                            <Badge variant="outline" className="border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-50 text-[10px] py-0 px-1">
+                              Potential Duplicate
+                            </Badge>
+                            {r.duplicateOf && (
+                              <div className="text-[9px] text-amber-600 font-mono truncate max-w-[120px]" title={r.duplicateOf}>
+                                Matches: {r.duplicateOf}
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <Badge variant="outline" className="border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-50 text-[10px] py-0 px-1">
+                            New
+                          </Badge>
+                        )}
                       </td>
                       <td className="px-3 py-1.5 font-mono">{r.date || <span className="text-rose-500">invalid</span>}</td>
                       <td className="px-3 py-1.5">{r.type}</td>
@@ -919,19 +1222,83 @@ export default function ImportPage() {
                       <td className="px-3 py-1.5 text-center font-mono">{r.currency}</td>
                       <td className="px-3 py-1.5 text-right flex justify-end gap-1">
                         <Button variant="ghost" size="sm" className="h-6 px-2 text-xs" onClick={() => { setResolveRowIdx(r.originalIndex); setResolveData(r); }}>Resolve</Button>
-                        <Button variant="ghost" size="sm" className="h-6 px-2 text-xs text-rose-500 hover:text-rose-600 hover:bg-rose-50" onClick={() => setParsed(p => p.filter(x => x.originalIndex !== r.originalIndex))}>Delete</Button>
+                        <Button 
+                          variant="ghost" 
+                          size="sm" 
+                          className="h-6 px-2 text-xs text-rose-500 hover:text-rose-600 hover:bg-rose-50" 
+                          onClick={() => {
+                            setSelectedRowIndices(prev => {
+                              const next = new Set(prev);
+                              next.delete(r.originalIndex);
+                              return next;
+                            });
+                            setParsed(p => p.filter(x => x.originalIndex !== r.originalIndex));
+                          }}
+                        >
+                          Delete
+                        </Button>
                       </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
+            {/* Pagination Controls */}
+            {totalPages > 1 && (
+              <div className="flex items-center justify-between border-t border-border px-4 py-3 bg-muted/20">
+                <div className="text-xs text-muted-foreground">
+                  Showing {Math.min(displayedParsed.length, previewPage * PREVIEW_PAGE_SIZE + 1)}–
+                  {Math.min(displayedParsed.length, (previewPage + 1) * PREVIEW_PAGE_SIZE)} of {displayedParsed.length} transactions
+                </div>
+                <div className="flex items-center gap-1">
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    className="h-7 w-7"
+                    disabled={previewPage === 0}
+                    onClick={() => setPreviewPage(0)}
+                  >
+                    <ChevronsLeft className="h-4 w-4" />
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    className="h-7 w-7"
+                    disabled={previewPage === 0}
+                    onClick={() => setPreviewPage(p => p - 1)}
+                  >
+                    <ChevronLeft className="h-4 w-4" />
+                  </Button>
+                  <span className="text-xs font-medium px-2">
+                    Page {previewPage + 1} of {totalPages}
+                  </span>
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    className="h-7 w-7"
+                    disabled={previewPage === totalPages - 1}
+                    onClick={() => setPreviewPage(p => p + 1)}
+                  >
+                    <ChevronRight className="h-4 w-4" />
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    className="h-7 w-7"
+                    disabled={previewPage === totalPages - 1}
+                    onClick={() => setPreviewPage(totalPages - 1)}
+                  >
+                    <ChevronsRight className="h-4 w-4" />
+                  </Button>
+                </div>
+              </div>
+            )}
           </div>
           <div className="flex flex-col gap-4">
             <div className="flex gap-3">
               <Button variant="outline" onClick={() => setStep('map')} data-testid="button-preview-back" disabled={importing}>Back</Button>
-              <Button onClick={doImport} disabled={importing || parsed.filter(r => r.valid).length === 0} data-testid="button-confirm-import">
-                {importing ? `Importing...` : `Import ${parsed.filter(r => r.valid).length} Transactions`}
+              <Button onClick={doImport} disabled={importing || selectedRowIndices.size === 0} data-testid="button-confirm-import">
+                {importing ? `Importing...` : `Import ${selectedRowIndices.size} Transactions`}
               </Button>
             </div>
             {importing && importProgress !== null && (

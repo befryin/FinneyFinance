@@ -16,7 +16,7 @@ export default function ExpenseExport() {
   const transactions = useLedgerTransactions().data || [];
 
   const bankingAccounts = useMemo(() => {
-    return (accounts || []).filter(a => ['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit'].includes(a.type as string));
+    return (accounts || []).filter(a => ['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit', 'Expenses'].includes(a.type as string));
   }, [accounts]);
 
   function doExport(format: 'CSV' | 'QIF' | 'OFX') {

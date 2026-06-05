@@ -1,7 +1,7 @@
 import { Router } from "express";
 import * as schema from "@workspace/db";
 import { db } from "@workspace/db";
-import { eq, inArray, and } from "drizzle-orm";
+import { eq, inArray, and, getTableColumns } from "drizzle-orm";
 import { requireAuth, AuthRequest } from "../middlewares/auth";
 
 const router = Router();
@@ -11,6 +11,47 @@ function getTable(tableName: string) {
   const table = (schema as any)[tableName];
   if (!table) throw new Error(`Table ${tableName} not found`);
   return table;
+}
+
+function serializeStringColumns(table: any, body: any) {
+  const columns = getTableColumns(table);
+  const serializeRow = (row: any) => {
+    if (!row || typeof row !== 'object') return row;
+    const result = { ...row };
+    for (const key of Object.keys(result)) {
+      const col = columns[key] as any;
+      if (col && result[key] !== null && result[key] !== undefined && col.dataType === 'string' && typeof result[key] === 'object') {
+        result[key] = JSON.stringify(result[key]);
+      }
+    }
+    return result;
+  };
+
+  if (Array.isArray(body)) {
+    return body.map(serializeRow);
+  }
+  return serializeRow(body);
+}
+
+function normalizeBulkPayload(table: any, body: any[]) {
+  const columns = getTableColumns(table);
+  const columnKeys = Object.keys(columns);
+  
+  return body.map(row => {
+    const normalizedRow: Record<string, any> = {};
+    for (const key of columnKeys) {
+      const col = columns[key] as any;
+      let val = row[key];
+      if (val === undefined) {
+        val = col.default !== undefined ? col.default : null;
+      }
+      if (val !== null && val !== undefined && col.dataType === 'string' && typeof val === 'object') {
+        val = JSON.stringify(val);
+      }
+      normalizedRow[key] = val;
+    }
+    return normalizedRow;
+  });
 }
 
 // Helper to get allowed accounts for current user
@@ -166,7 +207,8 @@ router.post("/:table", async (req: AuthRequest, res) => {
       res.status(403).json({ error: "Forbidden" });
       return;
     }
-    await db.insert(table).values(req.body);
+    const serializedBody = serializeStringColumns(table, req.body);
+    await db.insert(table).values(serializedBody);
     res.json({ success: true });
     return;
   } catch (err: any) {
@@ -186,7 +228,8 @@ router.post("/:table/bulk", async (req: AuthRequest, res) => {
         res.status(403).json({ error: "Forbidden" });
         return;
       }
-      await db.insert(table).values(req.body);
+      const normalizedPayload = normalizeBulkPayload(table, req.body);
+      await db.insert(table).values(normalizedPayload);
     }
     res.json({ success: true });
     return;
@@ -210,7 +253,8 @@ router.put("/:table/bulk", async (req: AuthRequest, res) => {
       if (ids.length > 0 && table.id) {
         await db.delete(table).where(inArray(table.id, ids));
       }
-      await db.insert(table).values(req.body);
+      const normalizedPayload = normalizeBulkPayload(table, req.body);
+      await db.insert(table).values(normalizedPayload);
     }
     res.json({ success: true });
     return;
@@ -229,7 +273,8 @@ router.patch("/:table/:id", async (req: AuthRequest, res) => {
       res.status(403).json({ error: "Forbidden" });
       return;
     }
-    await db.update(table).set(req.body).where(eq(table.id, req.params.id));
+    const serializedBody = serializeStringColumns(table, req.body);
+    await db.update(table).set(serializedBody).where(eq(table.id, req.params.id));
     res.json({ success: true });
     return;
   } catch (err: any) {

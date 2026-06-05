@@ -88,9 +88,11 @@ export function buildXirrFlows(
     }
   }
 
-  if (flows.length === 0 || currentValue <= 0) return [];
+  if (flows.length === 0) return [];
 
-  flows.push({ date: new Date(), amount: currentValue });
+  if (currentValue > 0) {
+    flows.push({ date: new Date(), amount: currentValue });
+  }
   flows.sort((a, b) => a.date.getTime() - b.date.getTime());
 
   return flows;
@@ -131,10 +133,12 @@ export function buildXirrFlowsForPeriod(
     // external cash flows for a portfolio-level XIRR
   }
 
-  if (flows.length === 0 || currentValue <= 0) return [];
+  if (flows.length === 0) return [];
 
   // Terminal value today (positive = money received)
-  flows.push({ date: new Date(), amount: currentValue });
+  if (currentValue > 0) {
+    flows.push({ date: new Date(), amount: currentValue });
+  }
   flows.sort((a, b) => a.date.getTime() - b.date.getTime());
 
   return flows;

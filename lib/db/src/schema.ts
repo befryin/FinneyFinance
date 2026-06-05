@@ -56,6 +56,11 @@ export const securities = sqliteTable("securities", {
   assetAllocations: text("asset_allocations"), // JSON array of { categoryId: string, weight: number }
   portfolioInfoUrl: text("portfolio_info_url"),
   homepageUrl: text("homepage_url"),
+  mer: real("mer"),
+  yield: real("yield"),
+  summary: text("summary"),
+  sectorWeightings: text("sector_weightings"), // JSON array of { sector: string, weight: number }
+  geographicWeightings: text("geographic_weightings"), // JSON array of { country: string, weight: number }
 });
 
 export const transactions = sqliteTable("transactions", {
@@ -163,6 +168,8 @@ export const appSettings = sqliteTable("app_settings", {
   tradingViewWidgetUrl: text("trading_view_widget_url").notNull().default("https://s.tradingview.com/widgetembed/"),
   tradingViewChartUrl: text("trading_view_chart_url").notNull().default("https://www.tradingview.com/chart/"),
   googleFinanceUrl: text("google_finance_url").notNull().default("https://www.google.com/finance/beta/quote/"),
+  fmpBaseUrl: text("fmp_base_url").notNull().default("https://financialmodelingprep.com"),
+  fmpApiKey: text("fmp_api_key"),
 });
 
 export const transactionTypes = sqliteTable("transaction_types", {
@@ -173,3 +180,32 @@ export const transactionTypes = sqliteTable("transaction_types", {
   sharesImpact: text("shares_impact").notNull().default("none"), // 'increase', 'decrease', 'none'
   isSystem: integer("is_system", { mode: "boolean" }).notNull().default(false),
 });
+
+export const cdsTaxBreakdowns = sqliteTable("cds_tax_breakdowns", {
+  id: text("id").primaryKey(),
+  ticker: text("ticker").notNull(),
+  year: integer("year").notNull(),
+  method: text("method").notNull(),
+  totalDistribution: real("total_distribution").notNull(),
+  box21: real("box_21").default(0.0),
+  box23: real("box_23").default(0.0),
+  box24: real("box_24").default(0.0),
+  box25: real("box_25").default(0.0),
+  box26: real("box_26").default(0.0),
+  box29: real("box_29").default(0.0),
+  box30: real("box_30").default(0.0),
+  box31: real("box_31").default(0.0),
+  box33: real("box_33").default(0.0),
+  box34: real("box_34").default(0.0),
+  box37: real("box_37").default(0.0),
+  box38: real("box_38").default(0.0),
+  box39: real("box_39").default(0.0),
+  box42: real("box_42").default(0.0),
+  box49: real("box_49").default(0.0),
+  box50: real("box_50").default(0.0),
+  box51: real("box_51").default(0.0),
+  filename: text("filename").notNull(),
+  pdfPath: text("pdf_path").notNull(),
+  fetchedAt: text("fetched_at").notNull(),
+});
+

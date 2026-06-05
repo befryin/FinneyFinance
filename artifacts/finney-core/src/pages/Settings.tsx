@@ -1,8 +1,8 @@
 // Version is injected via Vite define
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { db } from '@/lib/db';
 import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useAssetCategories, useAppSettings } from '../hooks/useFinanceData';
-import { AlertTriangle, Download, Upload, Trash2, Globe, Link2, RefreshCw, Edit, Plus, X } from 'lucide-react';
+import { AlertTriangle, Download, Upload, Trash2, Globe, Link2, RefreshCw, Edit, Plus, X, Eye, EyeOff } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -197,22 +197,63 @@ function HoldingsBreakdownSettings() {
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [selectedSec, setSelectedSec] = useState<any | null>(null);
   const [editedUrls, setEditedUrls] = useState<Record<string, { homepageUrl: string, portfolioInfoUrl: string }>>({});
+  const lastDbUrlsRef = useRef<Record<string, { homepageUrl: string, portfolioInfoUrl: string }>>({});
 
   const activeSecurities = useMemo(() => {
     const activeIds = new Set(holdings.filter(h => Number(h.shares) > 0).map(h => h.securityId));
     return securities.filter(s => activeIds.has(s.id));
   }, [securities, holdings]);
 
-  // Synchronize local edits map when activeSecurities are loaded
+  // Synchronize local edits map when activeSecurities are loaded, preserving user edits
   useEffect(() => {
-    const edits: any = {};
+    setEditedUrls(prev => {
+      const updated = { ...prev };
+      let changed = false;
+      
+      activeSecurities.forEach(s => {
+        const dbHome = s.homepageUrl || '';
+        const dbPort = s.portfolioInfoUrl || '';
+        const lastDb = lastDbUrlsRef.current[s.id] || { homepageUrl: '', portfolioInfoUrl: '' };
+        const current = prev[s.id];
+        
+        if (!current) {
+          updated[s.id] = { homepageUrl: dbHome, portfolioInfoUrl: dbPort };
+          changed = true;
+        } else {
+          // Compare current input with the last database value we saw.
+          // If they are equal, the user hasn't edited this field, so we sync with the new database value.
+          const homeEdited = current.homepageUrl !== lastDb.homepageUrl;
+          const portEdited = current.portfolioInfoUrl !== lastDb.portfolioInfoUrl;
+          
+          let newHome = current.homepageUrl;
+          let newPort = current.portfolioInfoUrl;
+          
+          if (!homeEdited) {
+            newHome = dbHome;
+          }
+          if (!portEdited) {
+            newPort = dbPort;
+          }
+          
+          if (newHome !== current.homepageUrl || newPort !== current.portfolioInfoUrl) {
+            updated[s.id] = { homepageUrl: newHome, portfolioInfoUrl: newPort };
+            changed = true;
+          }
+        }
+      });
+      
+      return changed ? updated : prev;
+    });
+    
+    // Update ref
+    const nextDbUrls: Record<string, { homepageUrl: string, portfolioInfoUrl: string }> = {};
     activeSecurities.forEach(s => {
-      edits[s.id] = {
+      nextDbUrls[s.id] = {
         homepageUrl: s.homepageUrl || '',
         portfolioInfoUrl: s.portfolioInfoUrl || ''
       };
     });
-    setEditedUrls(edits);
+    lastDbUrlsRef.current = nextDbUrls;
   }, [activeSecurities]);
 
   const handleUrlChange = (id: string, field: 'homepageUrl' | 'portfolioInfoUrl', value: string) => {
@@ -236,6 +277,35 @@ function HoldingsBreakdownSettings() {
         })
       });
       toast({ title: `Saved URLs for ${sec.symbol}` });
+      queryClient.invalidateQueries({ queryKey: ['securities'] });
+    } catch (e: any) {
+      toast({ title: 'Error saving URLs', description: e.message, variant: 'destructive' });
+    }
+  };
+
+  const dirtySecurities = useMemo(() => {
+    return activeSecurities.filter(s => {
+      const edits = editedUrls[s.id];
+      if (!edits) return false;
+      return edits.homepageUrl !== (s.homepageUrl || '') || edits.portfolioInfoUrl !== (s.portfolioInfoUrl || '');
+    });
+  }, [activeSecurities, editedUrls]);
+
+  const hasAnyDirty = dirtySecurities.length > 0;
+
+  const handleSaveAllUrls = async () => {
+    try {
+      await Promise.all(dirtySecurities.map(async (sec) => {
+        const edits = editedUrls[sec.id];
+        await apiFetch(`/db/securities/${sec.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify({
+            homepageUrl: edits.homepageUrl.trim() || null,
+            portfolioInfoUrl: edits.portfolioInfoUrl.trim() || null
+          })
+        });
+      }));
+      toast({ title: `Saved URLs for ${dirtySecurities.length} securities` });
       queryClient.invalidateQueries({ queryKey: ['securities'] });
     } catch (e: any) {
       toast({ title: 'Error saving URLs', description: e.message, variant: 'destructive' });
@@ -303,11 +373,23 @@ function HoldingsBreakdownSettings() {
 
   return (
     <Card>
-      <CardHeader className="pb-2">
-        <CardTitle className="text-base flex items-center gap-2">
-          <Globe className="h-4 w-4 text-primary" /> Current Holdings breakdown & URLs
-        </CardTitle>
-        <CardDescription className="text-xs">Configure homepage links, portfolios breakdown sources, and edit asset allocations for active holdings.</CardDescription>
+      <CardHeader className="pb-2 flex flex-row items-center justify-between space-y-0">
+        <div>
+          <CardTitle className="text-base flex items-center gap-2">
+            <Globe className="h-4 w-4 text-primary" /> Current Holdings breakdown & URLs
+          </CardTitle>
+          <CardDescription className="text-xs">Configure homepage links, portfolios breakdown sources, and edit asset allocations for active holdings.</CardDescription>
+        </div>
+        {hasAnyDirty && (
+          <Button 
+            size="sm" 
+            variant="default" 
+            className="bg-blue-600 hover:bg-blue-700 h-8 px-3 text-xs" 
+            onClick={handleSaveAllUrls}
+          >
+            Save All URLs
+          </Button>
+        )}
       </CardHeader>
       <CardContent>
         <div className="rounded-md border overflow-x-auto">
@@ -428,6 +510,8 @@ export default function SettingsPage() {
   const [clearDialog, setClearDialog] = useState(false);
   const [clearScope, setClearScope] = useState<{type: '' | 'all' | 'portfolio' | 'account', id?: string}>({type: ''});
   const [clearing, setClearing] = useState(false);
+  const [showDangerZone, setShowDangerZone] = useState(false);
+  const [showFmpApiKey, setShowFmpApiKey] = useState(false);
   
   const portfolios = usePortfolios().data || [];
   const accounts = useAccounts().data || [];
@@ -478,6 +562,52 @@ export default function SettingsPage() {
       : [...incomeAccounts, id];
     setIncomeAccounts(newAccounts);
     localStorage.setItem('finhub_income_accounts', JSON.stringify(newAccounts));
+  };
+
+  const [netWorthAccounts, setNetWorthAccounts] = useState<string[]>(() => {
+    try {
+      const stored = localStorage.getItem('finhub_net_worth_accounts');
+      if (stored) return JSON.parse(stored);
+    } catch {}
+    return [];
+  });
+
+  const isNetWorthChecked = (accId: string) => {
+    const stored = localStorage.getItem('finhub_net_worth_accounts');
+    if (stored === null) return true;
+    return netWorthAccounts.includes(accId);
+  };
+
+  const toggleNetWorthAccount = (id: string) => {
+    const stored = localStorage.getItem('finhub_net_worth_accounts');
+    let currentList: string[];
+    if (stored === null) {
+      currentList = (accounts || []).map(a => a.id);
+    } else {
+      currentList = netWorthAccounts;
+    }
+
+    const newAccounts = currentList.includes(id)
+      ? currentList.filter(a => a !== id)
+      : [...currentList, id];
+    
+    setNetWorthAccounts(newAccounts);
+    localStorage.setItem('finhub_net_worth_accounts', JSON.stringify(newAccounts));
+  };
+
+  const [rememberBlurState, setRememberBlurState] = useState(() => {
+    return localStorage.getItem('finhub_remember_blur_state') === 'true';
+  });
+
+  const toggleRememberBlurState = () => {
+    const nextVal = !rememberBlurState;
+    setRememberBlurState(nextVal);
+    localStorage.setItem('finhub_remember_blur_state', String(nextVal));
+    if (!nextVal) {
+      localStorage.removeItem('finney_hide_net_worth');
+      localStorage.removeItem('finhub_hide_portfolio_values');
+      localStorage.removeItem('finhub_hide_holdings_values');
+    }
   };
 
   async function exportBackup() {
@@ -537,6 +667,10 @@ export default function SettingsPage() {
         await db.contributionRecords.clear();
         await db.priceCache.clear();
         await db.distributionImports.clear();
+        await db.ledgerTransactions.clear();
+        await db.ledgerSplits.clear();
+        await db.expenseCategories.clear();
+        await db.autoCategoryRules.clear();
         toast({ title: 'All data cleared' });
       } else if (clearScope.type === 'portfolio' && clearScope.id) {
         const acctIds = accounts.filter(a => a.portfolioId === clearScope.id).map(a => a.id);
@@ -544,9 +678,21 @@ export default function SettingsPage() {
         await db.holdings.where('accountId').anyOf(acctIds).delete();
         toast({ title: 'Portfolio transactions cleared' });
       } else if (clearScope.type === 'account' && clearScope.id) {
-        await db.transactions.where('accountId').equals(clearScope.id).delete();
-        await db.holdings.where('accountId').equals(clearScope.id).delete();
-        toast({ title: 'Account transactions cleared' });
+        const acct = accounts.find(a => a.id === clearScope.id);
+        const isBanking = acct && ['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit', 'Expenses'].includes(acct.type);
+        if (isBanking) {
+          const txs = await db.ledgerTransactions.where('accountId').equals(clearScope.id).toArray();
+          const txIds = txs.map((t: any) => t.id);
+          if (txIds.length > 0) {
+            await db.ledgerSplits.where('transactionId').anyOf(txIds).delete();
+          }
+          await db.ledgerTransactions.where('accountId').equals(clearScope.id).delete();
+          toast({ title: 'Banking transactions cleared' });
+        } else {
+          await db.transactions.where('accountId').equals(clearScope.id).delete();
+          await db.holdings.where('accountId').equals(clearScope.id).delete();
+          toast({ title: 'Account transactions cleared' });
+        }
       }
       await queryClient.invalidateQueries();
       setClearDialog(false);
@@ -563,10 +709,12 @@ export default function SettingsPage() {
       </div>
 
       <Tabs defaultValue="general">
-        <TabsList className="grid grid-cols-3 max-w-[450px]">
+        <TabsList className="grid grid-cols-5 max-w-[700px]">
           <TabsTrigger value="general">General</TabsTrigger>
           <TabsTrigger value="holdings">Holdings & Assets</TabsTrigger>
-          <TabsTrigger value="advanced">Advanced</TabsTrigger>
+          <TabsTrigger value="investments">Investments</TabsTrigger>
+          <TabsTrigger value="data">Data Management</TabsTrigger>
+          <TabsTrigger value="user">User Management</TabsTrigger>
         </TabsList>
 
         {/* GENERAL SETTINGS */}
@@ -624,13 +772,51 @@ export default function SettingsPage() {
                     onChange={e => setAppSettingsState({ ...appSettingsState, stooqUrl: e.target.value })}
                   />
                 </div>
+                <div className="space-y-1.5 border-t border-border/50 pt-3">
+                  <h4 className="text-xs font-semibold text-primary mb-2">Financial Modeling Prep (FMP) API</h4>
+                  <div className="space-y-3">
+                    <div className="space-y-1.5">
+                      <Label className="text-xs">FMP Base URL</Label>
+                      <Input 
+                        value={appSettingsState.fmpBaseUrl || ''} 
+                        onChange={e => setAppSettingsState({ ...appSettingsState, fmpBaseUrl: e.target.value })}
+                        placeholder="https://financialmodelingprep.com"
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label className="text-xs">FMP API Key</Label>
+                      <div className="relative">
+                        <Input 
+                          type={showFmpApiKey ? "text" : "password"}
+                          value={appSettingsState.fmpApiKey || ''} 
+                          onChange={e => setAppSettingsState({ ...appSettingsState, fmpApiKey: e.target.value })}
+                          placeholder="Enter your FMP API Key"
+                          className="pr-10 font-mono"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowFmpApiKey(!showFmpApiKey)}
+                          className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground focus:outline-none flex items-center justify-center"
+                        >
+                          {showFmpApiKey ? (
+                            <EyeOff className="h-4 w-4" />
+                          ) : (
+                            <Eye className="h-4 w-4" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
                 <div className="flex justify-between items-center pt-2">
                   <Button variant="outline" size="sm" onClick={() => saveSettings({
                     yahooFinanceUrl: "https://query2.finance.yahoo.com/v8/finance/chart/",
                     stooqUrl: "https://stooq.com/q/l/",
                     tradingViewWidgetUrl: "https://s.tradingview.com/widgetembed/",
                     tradingViewChartUrl: "https://www.tradingview.com/chart/",
-                    googleFinanceUrl: "https://www.google.com/finance/beta/quote/"
+                    googleFinanceUrl: "https://www.google.com/finance/beta/quote/",
+                    fmpBaseUrl: "https://financialmodelingprep.com",
+                    fmpApiKey: ""
                   })}>
                     Reset Defaults
                   </Button>
@@ -677,7 +863,7 @@ export default function SettingsPage() {
                 <CardHeader className="pb-2">
                   <CardTitle className="text-base">Dashboard Settings</CardTitle>
                 </CardHeader>
-                <CardContent className="space-y-3">
+                <CardContent className="space-y-4">
                   <div>
                     <p className="text-xs font-semibold text-foreground mb-1">Income Tracking Accounts</p>
                     <p className="text-[11px] text-muted-foreground mb-2">Select which accounts to include in the Overview Dashboard "Total Income" calculations.</p>
@@ -696,8 +882,46 @@ export default function SettingsPage() {
                       ))}
                     </div>
                   </div>
+
+                  <div>
+                    <p className="text-xs font-semibold text-foreground mb-1">Net Worth Accounts</p>
+                    <p className="text-[11px] text-muted-foreground mb-2">Select which accounts to include in the Overview Dashboard "Total Net Worth" calculations.</p>
+                    <div className="space-y-1.5 max-h-36 overflow-y-auto border rounded p-2 bg-muted/20">
+                      {(accounts || []).map(acc => (
+                        <div key={acc.id} className="flex items-center gap-2">
+                          <input
+                            type="checkbox"
+                            id={`nw-acc-${acc.id}`}
+                            checked={isNetWorthChecked(acc.id)}
+                            onChange={() => toggleNetWorthAccount(acc.id)}
+                            className="h-3.5 w-3.5 rounded border-gray-300"
+                          />
+                          <Label htmlFor={`nw-acc-${acc.id}`} className="text-xs cursor-pointer">{acc.name} ({acc.type})</Label>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between border-t border-border/50 pt-3 mt-3">
+                    <div>
+                      <p className="text-xs font-semibold text-foreground mb-0.5">Remember Hide/Reveal State</p>
+                      <p className="text-[11px] text-muted-foreground">Keep dashboards revealed or blurred across sessions instead of defaulting to blurred.</p>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={rememberBlurState}
+                      onChange={toggleRememberBlurState}
+                      className="h-3.5 w-3.5 rounded border-gray-300 cursor-pointer"
+                    />
+                  </div>
                 </CardContent>
               </Card>
+
+              <RssFeedSettings 
+                appSettingsState={appSettingsState} 
+                setAppSettingsState={setAppSettingsState} 
+                saveSettings={saveSettings} 
+              />
 
               <Card>
                 <CardHeader className="pb-2">
@@ -745,110 +969,125 @@ export default function SettingsPage() {
           <HoldingsBreakdownSettings />
         </TabsContent>
 
-        {/* ADVANCED ADMIN & DATA BACKUP */}
-        <TabsContent value="advanced" className="mt-4 space-y-5">
+        {/* INVESTMENTS CONFIGURATION */}
+        <TabsContent value="investments" className="mt-4 space-y-5">
+          <TransactionTypesSettings />
+        </TabsContent>
+
+        {/* DATA MANAGEMENT */}
+        <TabsContent value="data" className="mt-4 space-y-5">
           <div className="grid md:grid-cols-2 gap-5">
-            <div className="space-y-5">
-              <TransactionTypesSettings />
-              <UserAdminSettings />
-            </div>
+            <Card className="h-fit">
+              <CardHeader className="pb-2">
+                <CardTitle className="text-base">Data Backup & Recovery</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3.5">
+                <div className="flex items-center justify-between py-1.5">
+                  <div>
+                    <p className="text-sm font-medium">Export Backup</p>
+                    <p className="text-xs text-muted-foreground">Download all your data as a JSON file</p>
+                  </div>
+                  <Button variant="outline" size="sm" onClick={exportBackup} data-testid="button-export-backup">
+                    <Download className="h-3.5 w-3.5 mr-1.5" /> Export
+                  </Button>
+                </div>
+                <Separator />
+                <div className="flex items-center justify-between py-1.5">
+                  <div>
+                    <p className="text-sm font-medium">Import Backup</p>
+                    <p className="text-xs text-muted-foreground">Restore from a previously exported JSON backup</p>
+                  </div>
+                  <Button variant="outline" size="sm" onClick={() => document.getElementById('backup-import')?.click()} data-testid="button-import-backup">
+                    <Upload className="h-3.5 w-3.5 mr-1.5" /> Import
+                  </Button>
+                </div>
+                <input id="backup-import" type="file" accept=".json" className="hidden"
+                  onChange={e => { if (e.target.files?.[0]) importBackup(e.target.files[0]); }} />
+              </CardContent>
+            </Card>
 
             <div className="space-y-5">
-              <Card>
-                <CardHeader className="pb-2">
-                  <CardTitle className="text-base">Data Management</CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-3.5">
-                  <div className="flex items-center justify-between py-1.5">
-                    <div>
-                      <p className="text-sm font-medium">Export Backup</p>
-                      <p className="text-xs text-muted-foreground">Download all your data as a JSON file</p>
-                    </div>
-                    <Button variant="outline" size="sm" onClick={exportBackup} data-testid="button-export-backup">
-                      <Download className="h-3.5 w-3.5 mr-1.5" /> Export
-                    </Button>
+              <div className="border border-destructive/20 rounded-lg p-5 bg-destructive/5 space-y-4">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h4 className="text-sm font-semibold text-destructive flex items-center gap-1.5">
+                      <AlertTriangle className="h-4.5 w-4.5 text-destructive" /> Danger Zone
+                    </h4>
+                    <p className="text-xs text-muted-foreground">Wipe database tables or clear database records</p>
                   </div>
-                  <Separator />
-                  <div className="flex items-center justify-between py-1.5">
-                    <div>
-                      <p className="text-sm font-medium">Import Backup</p>
-                      <p className="text-xs text-muted-foreground">Restore from a previously exported JSON backup</p>
-                    </div>
-                    <Button variant="outline" size="sm" onClick={() => document.getElementById('backup-import')?.click()} data-testid="button-import-backup">
-                      <Upload className="h-3.5 w-3.5 mr-1.5" /> Import
-                    </Button>
-                  </div>
-                  <input id="backup-import" type="file" accept=".json" className="hidden"
-                    onChange={e => { if (e.target.files?.[0]) importBackup(e.target.files[0]); }} />
-                  <Separator />
-                  <div className="flex items-center justify-between py-1.5">
-                    <div>
-                      <p className="text-sm font-medium text-destructive">Clear Data</p>
-                      <p className="text-xs text-muted-foreground">Delete transactions or permanently wipe the entire database</p>
-                    </div>
-                    <Button variant="destructive" size="sm" onClick={() => { setClearScope({type: ''}); setClearDialog(true); }} data-testid="button-clear-data">
-                      <Trash2 className="h-3.5 w-3.5 mr-1.5" /> Clear Data...
-                    </Button>
-                  </div>
-                </CardContent>
-              </Card>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setShowDangerZone(!showDangerZone)}
+                    className="border-destructive/30 hover:bg-destructive/10 hover:text-destructive"
+                  >
+                    {showDangerZone ? 'Hide Danger Zone' : 'Show Danger Zone'}
+                  </Button>
+                </div>
 
-              <RssFeedSettings 
-                appSettingsState={appSettingsState} 
-                setAppSettingsState={setAppSettingsState} 
-                saveSettings={saveSettings} 
-              />
+                {showDangerZone && (
+                  <div className="space-y-4 pt-3 border-t border-destructive/15 animate-in fade-in slide-in-from-top-1 duration-200">
+                    <div className="flex items-center justify-between py-1">
+                      <div>
+                        <p className="text-sm font-semibold text-destructive">Wipe Database</p>
+                        <p className="text-xs text-muted-foreground">Clear transactions or reset the app database</p>
+                      </div>
+                      <Button variant="destructive" size="sm" onClick={() => { setClearScope({type: ''}); setClearDialog(true); }} data-testid="button-clear-data">
+                        <Trash2 className="h-3.5 w-3.5 mr-1.5" /> Reset Options...
+                      </Button>
+                    </div>
+                    <Separator className="bg-destructive/15" />
+                    <div className="space-y-2">
+                      <p className="text-xs text-muted-foreground font-semibold">Immediate Reset Dropdown:</p>
+                      <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                        <Select value={clearScope.type || 'none'} onValueChange={(v: any) => setClearScope({type: v === 'none' ? '' : v})}>
+                          <SelectTrigger className="w-[180px]">
+                            <SelectValue placeholder="Select Option" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="none">Select Option</SelectItem>
+                            <SelectItem value="account">Specific Account</SelectItem>
+                            <SelectItem value="portfolio">Specific Portfolio</SelectItem>
+                            <SelectItem value="all">Entire Database</SelectItem>
+                          </SelectContent>
+                        </Select>
+                        
+                        {clearScope.type === 'portfolio' && (
+                          <Select value={clearScope.id || ''} onValueChange={(v) => setClearScope({...clearScope, id: v})}>
+                            <SelectTrigger className="w-[180px]">
+                              <SelectValue placeholder="Select Portfolio" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {portfolios.map(p => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
+                            </SelectContent>
+                          </Select>
+                        )}
+                        {clearScope.type === 'account' && (
+                          <Select value={clearScope.id || ''} onValueChange={(v) => setClearScope({...clearScope, id: v})}>
+                            <SelectTrigger className="w-[180px]">
+                              <SelectValue placeholder="Select Account" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {accounts.map(a => <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>)}
+                            </SelectContent>
+                          </Select>
+                        )}
 
-              <Card>
-                <CardHeader className="pb-2">
-                  <CardTitle className="text-lg flex items-center gap-1.5 text-destructive">
-                    <AlertTriangle className="h-5 w-5" /> Danger Zone
-                  </CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <p className="text-xs text-muted-foreground mb-3">Wipe specific tables or clear the entire app database immediately.</p>
-                  <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-                    <Select value={clearScope.type || 'none'} onValueChange={(v: any) => setClearScope({type: v === 'none' ? '' : v})}>
-                      <SelectTrigger className="w-[180px]">
-                        <SelectValue placeholder="Select Option" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="none">Select Option</SelectItem>
-                        <SelectItem value="account">Specific Account</SelectItem>
-                        <SelectItem value="portfolio">Specific Portfolio</SelectItem>
-                        <SelectItem value="all">Entire Database</SelectItem>
-                      </SelectContent>
-                    </Select>
-                    
-                    {clearScope.type === 'portfolio' && (
-                      <Select value={clearScope.id || ''} onValueChange={(v) => setClearScope({...clearScope, id: v})}>
-                        <SelectTrigger className="w-[180px]">
-                          <SelectValue placeholder="Select Portfolio" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {portfolios.map(p => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
-                        </SelectContent>
-                      </Select>
-                    )}
-                    {clearScope.type === 'account' && (
-                      <Select value={clearScope.id || ''} onValueChange={(v) => setClearScope({...clearScope, id: v})}>
-                        <SelectTrigger className="w-[180px]">
-                          <SelectValue placeholder="Select Account" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {accounts.map(a => <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>)}
-                        </SelectContent>
-                      </Select>
-                    )}
-
-                    <Button variant="destructive" onClick={() => setClearDialog(true)} disabled={!clearScope.type || (clearScope.type !== 'all' && !clearScope.id)}>
-                      <Trash2 className="h-3.5 w-3.5 mr-1.5" /> Clear...
-                    </Button>
+                        <Button variant="destructive" onClick={() => setClearDialog(true)} disabled={!clearScope.type || (clearScope.type !== 'all' && !clearScope.id)}>
+                          <Trash2 className="h-3.5 w-3.5 mr-1.5" /> Clear...
+                        </Button>
+                      </div>
+                    </div>
                   </div>
-                </CardContent>
-              </Card>
+                )}
+              </div>
             </div>
           </div>
+        </TabsContent>
+
+        {/* USER MANAGEMENT */}
+        <TabsContent value="user" className="mt-4 space-y-5">
+          <UserAdminSettings />
         </TabsContent>
       </Tabs>
 

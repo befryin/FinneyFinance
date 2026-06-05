@@ -11,7 +11,7 @@ export interface Account {
   id: string;
   portfolioId: string; // can be 'default' for everyday banking if portfolios are only for investments
   name: string;
-  type: 'RRSP' | 'TFSA' | 'RESP' | 'Non-Registered' | 'LIRA' | 'FHSA' | 'Checking' | 'Savings' | 'Credit Card' | 'Cash' | 'Line of Credit';
+  type: 'RRSP' | 'TFSA' | 'RESP' | 'Non-Registered' | 'LIRA' | 'FHSA' | 'Checking' | 'Savings' | 'Credit Card' | 'Cash' | 'Line of Credit' | 'Expenses';
   currency: 'CAD' | 'USD';
   institution?: string;
   beneficiary?: string; // for RESP — child name
@@ -33,6 +33,11 @@ export interface Security {
   assetAllocations?: string; // JSON array of { categoryId: string, weight: number }
   portfolioInfoUrl?: string;
   homepageUrl?: string;
+  mer?: number;
+  yield?: number;
+  summary?: string;
+  sectorWeightings?: string;
+  geographicWeightings?: string;
 }
 
 export interface Transaction {
@@ -102,6 +107,34 @@ export interface DistributionImport {
   };
   status: 'pending' | 'approved' | 'rejected';
   importedAt: string;
+}
+
+export interface CdsTaxBreakdown {
+  id: string;
+  ticker: string;
+  year: number;
+  method: 'RATE' | 'PERCENT';
+  totalDistribution: number;
+  box21?: number;
+  box23?: number;
+  box24?: number;
+  box25?: number;
+  box26?: number;
+  box29?: number;
+  box30?: number;
+  box31?: number;
+  box33?: number;
+  box34?: number;
+  box37?: number;
+  box38?: number;
+  box39?: number;
+  box42?: number;
+  box49?: number;
+  box50?: number;
+  box51?: number;
+  filename: string;
+  pdfPath: string;
+  fetchedAt: string;
 }
 
 export interface ExpenseCategory {

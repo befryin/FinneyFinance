@@ -474,9 +474,9 @@ export default function Holdings() {
   let totalCapitalInvested = 0;
   const filteredTx = allTransactions.filter(t => activeAccountIds.has(t.accountId));
   for (const tx of filteredTx) {
-    const typeLower = tx.type.toLowerCase();
+    const typeLower = (tx.type || '').toLowerCase();
     const isCAD = accountMap.get(tx.accountId)?.currency === 'CAD';
-    const ccy = tx.currency || (isCAD ? 'CAD' : 'USD');
+    const ccy = (tx.currency || (isCAD ? 'CAD' : 'USD')).toUpperCase();
     let val = tx.amount || 0;
     if (ccy !== homeCurrency) val = homeCurrency === 'CAD' ? val * (usdCadRate || 1) : val / (usdCadRate || 1);
 
@@ -526,188 +526,194 @@ export default function Holdings() {
   // Reconstructs starting holdings and cash balance from transaction history to properly
   // account for buys/sells/contributions and cash movements during the period.
   function periodChangeModifiedDietz(histMap: HistMap, p: PeriodKey) {
-    if (Object.keys(histMap).length === 0) return null;
+    try {
+      if (!histMap || Object.keys(histMap).length === 0) return null;
 
-    // Historical FX rate for the period start (fetched alongside other symbols)
-    const histFxRate = histMap['USDCAD=X'] ?? usdCadRate ?? 1;
+      // Historical FX rate for the period start (fetched alongside other symbols)
+      const histFxRate = histMap['USDCAD=X'] ?? usdCadRate ?? 1;
 
-    // Determine the start date for each period
-    const now = new Date();
-    let startDate: Date;
-    switch (p) {
-      case '1mo': startDate = new Date(now.getFullYear(), now.getMonth() - 1, now.getDate()); break;
-      case '3mo': startDate = new Date(now.getFullYear(), now.getMonth() - 3, now.getDate()); break;
-      case '6mo': startDate = new Date(now.getFullYear(), now.getMonth() - 6, now.getDate()); break;
-      case 'ytd': startDate = new Date(now.getFullYear(), 0, 1); break;
-      case '1y': startDate = new Date(now.getFullYear() - 1, now.getMonth(), now.getDate()); break;
-      case '3y': startDate = new Date(now.getFullYear() - 3, now.getMonth(), now.getDate()); break;
-      case '5y': startDate = new Date(now.getFullYear() - 5, now.getMonth(), now.getDate()); break;
-      default: startDate = new Date(now.getFullYear(), now.getMonth() - 3, now.getDate());
-    }
-    const startIso = startDate.toISOString().split('T')[0];
-    const totalDays = Math.max(1, Math.round((now.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24)));
-
-    // Reconstruct starting cash balance from current cash balance by unwinding cash flows in the period
-    const currentCash: Record<string, number> = { CAD: 0, USD: 0 };
-    for (const aId of Array.from(activeAccountIds)) {
-      const acct = accountMap.get(aId);
-      if (acct?.balances) {
-        currentCash.CAD += acct.balances['CAD'] || 0;
-        currentCash.USD += acct.balances['USD'] || 0;
+      // Determine the start date for each period
+      const now = new Date();
+      let startDate: Date;
+      switch (p) {
+        case '1mo': startDate = new Date(now.getFullYear(), now.getMonth() - 1, now.getDate()); break;
+        case '3mo': startDate = new Date(now.getFullYear(), now.getMonth() - 3, now.getDate()); break;
+        case '6mo': startDate = new Date(now.getFullYear(), now.getMonth() - 6, now.getDate()); break;
+        case 'ytd': startDate = new Date(now.getFullYear(), 0, 1); break;
+        case '1y': startDate = new Date(now.getFullYear() - 1, now.getMonth(), now.getDate()); break;
+        case '3y': startDate = new Date(now.getFullYear() - 3, now.getMonth(), now.getDate()); break;
+        case '5y': startDate = new Date(now.getFullYear() - 5, now.getMonth(), now.getDate()); break;
+        default: startDate = new Date(now.getFullYear(), now.getMonth() - 3, now.getDate());
       }
-    }
-    const startCash = { ...currentCash };
+      const startIso = startDate.toISOString().split('T')[0];
+      const totalDays = Math.max(1, Math.round((now.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24)));
 
-    // Build a map of security shares held at the START of the period
-    const startShares: Record<string, number> = {};
-    for (const r of rows) {
-      if (!r.sec?.symbol) continue;
-      startShares[r.sec.symbol] = r.shares;
-    }
-
-    const txsInPeriod = filteredTx.filter(t => t.date >= startIso);
-
-    // Track net external cash flows for Modified Dietz
-    let weightedCashFlows = 0;
-    let netCashFlows = 0;
-
-    const TX_CASH_IMPACT: Record<string, 'increase' | 'decrease' | 'none'> = {
-      buy: 'decrease',
-      withdrawal: 'decrease',
-      'transfer out': 'decrease',
-      fee: 'decrease',
-      tax: 'decrease',
-      sell: 'increase',
-      dividend: 'increase',
-      interest: 'increase',
-      deposit: 'increase',
-      contribution: 'increase',
-      'transfer in': 'increase',
-      'capital gain distribution': 'increase',
-      'stock lending': 'increase',
-      cash: 'increase',
-      'currency conversion': 'decrease',
-      'currency_conversion': 'decrease',
-      'return of capital': 'none',
-      distribution: 'none',
-      'reinvested dividend': 'none',
-      'stock split': 'none',
-      'reinvested capital gain': 'none',
-    };
-
-    for (const tx of txsInPeriod) {
-      const sec = tx.securityId ? securityMap.get(tx.securityId) : null;
-      const symbol = sec?.symbol;
-      const typeLower = tx.type.toLowerCase();
-      const txDate = new Date(tx.date);
-      const daysRemaining = Math.max(0, Math.round((now.getTime() - txDate.getTime()) / (1000 * 60 * 60 * 24)));
-      const weight = daysRemaining / totalDays;
-
-      // Unwind share changes to reconstruct starting shares
-      if (symbol) {
-        if (typeLower === 'buy' || typeLower === 'reinvested dividend') {
-          startShares[symbol] = (startShares[symbol] || 0) - (tx.shares || 0);
-        } else if (typeLower === 'sell') {
-          startShares[symbol] = (startShares[symbol] || 0) + Math.abs(tx.shares || 0);
-        } else if (typeLower === 'stock split' && tx.splitRatio) {
-          const currentShares = startShares[symbol] || 0;
-          startShares[symbol] = currentShares / tx.splitRatio;
+      // Reconstruct starting cash balance from current cash balance by unwinding cash flows in the period
+      const currentCash: Record<string, number> = { CAD: 0, USD: 0 };
+      for (const aId of Array.from(activeAccountIds)) {
+        const acct = accountMap.get(aId);
+        if (acct?.balances) {
+          currentCash.CAD += acct.balances['CAD'] || 0;
+          currentCash.USD += acct.balances['USD'] || 0;
         }
       }
+      const startCash = { ...currentCash };
 
-      // Unwind cash changes to reconstruct starting cash
-      const amt = Math.abs(tx.amount || 0);
-      const c = Math.abs(tx.commission || 0);
-      const ccy = tx.currency || 'USD';
-      
-      const impact = TX_CASH_IMPACT[typeLower] || 'none';
-      if (typeLower === 'currency_conversion' || typeLower === 'currency conversion') {
-        if (startCash[ccy] !== undefined) startCash[ccy] += (amt + c);
-        if (tx.targetCurrency && startCash[tx.targetCurrency] !== undefined) {
-          startCash[tx.targetCurrency] -= Math.abs(tx.targetAmount || 0);
+      // Build a map of security shares held at the START of the period
+      const startShares: Record<string, number> = {};
+      for (const r of rows) {
+        if (!r.sec?.symbol) continue;
+        startShares[r.sec.symbol] = r.shares;
+      }
+
+      const txsInPeriod = filteredTx.filter(t => t.date >= startIso);
+
+      // Track net external cash flows for Modified Dietz
+      let weightedCashFlows = 0;
+      let netCashFlows = 0;
+
+      const TX_CASH_IMPACT: Record<string, 'increase' | 'decrease' | 'none'> = {
+        buy: 'decrease',
+        withdrawal: 'decrease',
+        'transfer out': 'decrease',
+        fee: 'decrease',
+        tax: 'decrease',
+        sell: 'increase',
+        dividend: 'increase',
+        interest: 'increase',
+        deposit: 'increase',
+        contribution: 'increase',
+        'transfer in': 'increase',
+        'capital gain distribution': 'increase',
+        'stock lending': 'increase',
+        cash: 'increase',
+        'currency conversion': 'decrease',
+        'currency_conversion': 'decrease',
+        'return of capital': 'none',
+        distribution: 'none',
+        'reinvested dividend': 'none',
+        'stock split': 'none',
+        'reinvested capital gain': 'none',
+      };
+
+      for (const tx of txsInPeriod) {
+        const sec = tx.securityId ? securityMap.get(tx.securityId) : null;
+        const symbol = sec?.symbol;
+        const typeLower = (tx.type || '').toLowerCase();
+        const txDate = new Date(tx.date);
+        const daysRemaining = Math.max(0, Math.round((now.getTime() - txDate.getTime()) / (1000 * 60 * 60 * 24)));
+        const weight = daysRemaining / totalDays;
+
+        // Unwind share changes to reconstruct starting shares
+        if (symbol) {
+          if (typeLower === 'buy' || typeLower === 'reinvested dividend') {
+            startShares[symbol] = (startShares[symbol] || 0) - (tx.shares || 0);
+          } else if (typeLower === 'sell') {
+            startShares[symbol] = (startShares[symbol] || 0) + Math.abs(tx.shares || 0);
+          } else if (typeLower === 'stock split' && tx.splitRatio) {
+            const currentShares = startShares[symbol] || 0;
+            startShares[symbol] = currentShares / tx.splitRatio;
+          }
         }
-      } else {
-        if (impact === 'increase') {
-          if (startCash[ccy] !== undefined) startCash[ccy] -= (amt - c);
-        } else if (impact === 'decrease') {
+
+        // Unwind cash changes to reconstruct starting cash
+        const amt = Number(tx.amount) || 0;
+        const c = Number(tx.commission) || 0;
+        const ccy = (tx.currency || 'USD').toUpperCase();
+        const targetCcy = tx.targetCurrency ? tx.targetCurrency.toUpperCase() : undefined;
+        
+        const impact = TX_CASH_IMPACT[typeLower] || 'none';
+        if (typeLower === 'currency_conversion' || typeLower === 'currency conversion') {
           if (startCash[ccy] !== undefined) startCash[ccy] += (amt + c);
+          if (targetCcy && startCash[targetCcy] !== undefined) {
+            startCash[targetCcy] -= Math.abs(tx.targetAmount || 0);
+          }
         } else {
-          if (startCash[ccy] !== undefined) startCash[ccy] += c;
+          if (impact === 'increase') {
+            if (startCash[ccy] !== undefined) startCash[ccy] -= (amt - c);
+          } else if (impact === 'decrease') {
+            if (startCash[ccy] !== undefined) startCash[ccy] += (amt + c);
+          } else {
+            if (startCash[ccy] !== undefined) startCash[ccy] += c;
+          }
+        }
+
+        // Track external cash flows (contributions/withdrawals)
+        if (['contribution', 'transfer in', 'deposit'].includes(typeLower)) {
+          const val = Math.abs(tx.amount || 0);
+          let homeVal = val;
+          if (ccy !== homeCurrency) {
+            if (homeCurrency === 'CAD' && ccy === 'USD') homeVal *= (usdCadRate || 1);
+            else if (homeCurrency === 'USD' && ccy === 'CAD') homeVal /= (usdCadRate || 1);
+          }
+          netCashFlows += homeVal;
+          weightedCashFlows += homeVal * weight;
+        } else if (['withdrawal', 'transfer out'].includes(typeLower)) {
+          const val = Math.abs(tx.amount || 0);
+          let homeVal = val;
+          if (ccy !== homeCurrency) {
+            if (homeCurrency === 'CAD' && ccy === 'USD') homeVal *= (usdCadRate || 1);
+            else if (homeCurrency === 'USD' && ccy === 'CAD') homeVal /= (usdCadRate || 1);
+          }
+          netCashFlows -= homeVal;
+          weightedCashFlows -= homeVal * weight;
         }
       }
 
-      // Track external cash flows (contributions/withdrawals)
-      if (['contribution', 'transfer in', 'deposit'].includes(typeLower)) {
-        const val = Math.abs(tx.amount || 0);
-        let homeVal = val;
-        if (ccy !== homeCurrency) {
-          if (homeCurrency === 'CAD' && ccy === 'USD') homeVal *= (usdCadRate || 1);
-          else if (homeCurrency === 'USD' && ccy === 'CAD') homeVal /= (usdCadRate || 1);
+      // Compute starting portfolio value using historical prices, historical cash, and historical FX
+      let beginValue = 0;
+      let hasAnyPrice = false;
+      for (const [symbol, shares] of Object.entries(startShares)) {
+        if (shares <= 0.00001) continue;
+        if (symbol === 'USDCAD=X') continue; // skip FX pair itself
+        const hp = histMap[symbol];
+        if (hp !== null && hp !== undefined) {
+          let val = shares * hp;
+          // Use price.currency from cache for currency detection
+          const cached = priceMap.get(symbol);
+          const priceCcy = cached?.currency || 'USD';
+          // Use HISTORICAL FX rate for the beginning value
+          if (priceCcy !== homeCurrency) {
+            if (homeCurrency === 'CAD' && priceCcy === 'USD') val *= histFxRate;
+            else if (homeCurrency === 'USD' && priceCcy === 'CAD') val /= histFxRate;
+          }
+          beginValue += val;
+          hasAnyPrice = true;
         }
-        netCashFlows += homeVal;
-        weightedCashFlows += homeVal * weight;
-      } else if (['withdrawal', 'transfer out'].includes(typeLower)) {
-        const val = Math.abs(tx.amount || 0);
-        let homeVal = val;
-        if (ccy !== homeCurrency) {
-          if (homeCurrency === 'CAD' && ccy === 'USD') homeVal *= (usdCadRate || 1);
-          else if (homeCurrency === 'USD' && ccy === 'CAD') homeVal /= (usdCadRate || 1);
-        }
-        netCashFlows -= homeVal;
-        weightedCashFlows -= homeVal * weight;
       }
-    }
 
-    // Compute starting portfolio value using historical prices, historical cash, and historical FX
-    let beginValue = 0;
-    let hasAnyPrice = false;
-    for (const [symbol, shares] of Object.entries(startShares)) {
-      if (shares <= 0.00001) continue;
-      if (symbol === 'USDCAD=X') continue; // skip FX pair itself
-      const hp = histMap[symbol];
-      if (hp !== null && hp !== undefined) {
-        let val = shares * hp;
-        // Use price.currency from cache for currency detection
-        const cached = priceMap.get(symbol);
-        const priceCcy = cached?.currency || 'USD';
-        // Use HISTORICAL FX rate for the beginning value
-        if (priceCcy !== homeCurrency) {
-          if (homeCurrency === 'CAD' && priceCcy === 'USD') val *= histFxRate;
-          else if (homeCurrency === 'USD' && priceCcy === 'CAD') val /= histFxRate;
-        }
-        beginValue += val;
-        hasAnyPrice = true;
+      if (!hasAnyPrice) return null;
+
+      // Add starting cash to beginning value
+      let beginCash = 0;
+      if (homeCurrency === 'CAD') {
+        beginCash = startCash.CAD + startCash.USD * histFxRate;
+      } else {
+        beginCash = startCash.USD + startCash.CAD / histFxRate;
       }
+      beginValue += beginCash;
+
+      // Ending value = current total market value + current cash (already uses current FX)
+      const endSecuritiesValue = rows.reduce((s, r) => s + r.homeMarketValue, 0);
+      let endCash = 0;
+      if (homeCurrency === 'CAD') {
+        endCash = currentCash.CAD + currentCash.USD * usdCadRate;
+      } else {
+        endCash = currentCash.USD + currentCash.CAD / usdCadRate;
+      }
+      const endValue = endSecuritiesValue + endCash;
+
+      // Modified Dietz Return
+      const denominator = beginValue + weightedCashFlows;
+      if (denominator <= 0) return null;
+      const pct = ((endValue - beginValue - netCashFlows) / denominator) * 100;
+      const dollar = endValue - beginValue - netCashFlows;
+
+      return { dollar, pct };
+    } catch (err) {
+      console.error(`Error in periodChangeModifiedDietz for period ${p}:`, err);
+      return null;
     }
-
-    if (!hasAnyPrice) return null;
-
-    // Add starting cash to beginning value
-    let beginCash = 0;
-    if (homeCurrency === 'CAD') {
-      beginCash = startCash.CAD + startCash.USD * histFxRate;
-    } else {
-      beginCash = startCash.USD + startCash.CAD / histFxRate;
-    }
-    beginValue += beginCash;
-
-    // Ending value = current total market value + current cash (already uses current FX)
-    const endSecuritiesValue = rows.reduce((s, r) => s + r.homeMarketValue, 0);
-    let endCash = 0;
-    if (homeCurrency === 'CAD') {
-      endCash = currentCash.CAD + currentCash.USD * usdCadRate;
-    } else {
-      endCash = currentCash.USD + currentCash.CAD / usdCadRate;
-    }
-    const endValue = endSecuritiesValue + endCash;
-
-    // Modified Dietz Return
-    const denominator = beginValue + weightedCashFlows;
-    if (denominator <= 0) return null;
-    const pct = ((endValue - beginValue - netCashFlows) / denominator) * 100;
-    const dollar = endValue - beginValue - netCashFlows;
-
-    return { dollar, pct };
   }
 
   const changes: Record<string, { dollar?: number | null; pct?: number | null; loading: boolean }> = {};

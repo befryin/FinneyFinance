@@ -20,6 +20,34 @@ import { useLocation } from 'wouter';
 
 type Step = 'upload' | 'map' | 'preview' | 'done';
 
+function parseDateWithFormat(value: string, format: 'auto' | 'MM/DD/YYYY' | 'DD/MM/YYYY' | 'YYYY-MM-DD'): string | null {
+  if (!value) return null;
+  value = value.trim();
+
+  if (format === 'YYYY-MM-DD') {
+    const m = value.match(/^(\d{4})[-/](\d{2})[-/](\d{2})$/);
+    if (m) {
+      const isoStr = `${m[1]}-${m[2]}-${m[3]}`;
+      if (!isNaN(new Date(isoStr).getTime())) return isoStr;
+    }
+  } else if (format === 'MM/DD/YYYY') {
+    const m = value.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+    if (m) {
+      const isoStr = `${m[3]}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}`;
+      if (!isNaN(new Date(isoStr).getTime())) return isoStr;
+    }
+  } else if (format === 'DD/MM/YYYY') {
+    const m = value.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+    if (m) {
+      const isoStr = `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+      if (!isNaN(new Date(isoStr).getTime())) return isoStr;
+    }
+  }
+
+  return parseDate(value);
+}
+
+
 const EXPENSE_FIELDS = [
   { key: 'date', label: 'Date', required: true, patterns: ['date', 'time'] },
   { key: 'payee', label: 'Payee / Description', required: true, patterns: ['payee', 'description', 'name', 'title'] },
@@ -88,6 +116,17 @@ export default function ExpenseImport() {
   useEffect(() => { localStorage.setItem('finney_expense_templates', JSON.stringify(expenseTemplates)); }, [expenseTemplates]);
   const [templateNameForm, setTemplateNameForm] = useState('');
   const [showSaveTemplateDialog, setShowSaveTemplateDialog] = useState(false);
+  const [dateFormat, setDateFormat] = useState<'auto' | 'MM/DD/YYYY' | 'DD/MM/YYYY' | 'YYYY-MM-DD'>(() => {
+    try {
+      return (localStorage.getItem('finney_expense_date_format') as any) || 'auto';
+    } catch {
+      return 'auto';
+    }
+  });
+  useEffect(() => {
+    localStorage.setItem('finney_expense_date_format', dateFormat);
+  }, [dateFormat]);
+
 
   const accounts = useAccounts().data || [];
   const categories = useCategories().data || [];
@@ -438,7 +477,7 @@ export default function ExpenseImport() {
   async function applyMapping() {
     const txs: ParsedTransaction[] = rawRows.map(r => {
       const dateRaw = mapping.date ? r[mapping.date] : '';
-      const date = parseDate(dateRaw) || '';
+      const date = parseDateWithFormat(dateRaw, dateFormat) || '';
       const amountRaw = parseFloat((mapping.amount ? r[mapping.amount] : '0').replace(/[$,]/g, '')) || 0;
       const payee = mapping.payee ? r[mapping.payee] : 'Unknown Payee';
       const category = mapping.category ? r[mapping.category] : undefined;
@@ -731,6 +770,29 @@ export default function ExpenseImport() {
                 )}
               </div>
             ))}
+
+            <div className="flex items-center gap-4 border-t pt-3 mt-3">
+              <div className="w-48 flex items-center gap-1.5">
+                <span className="text-sm font-medium">Date Format</span>
+              </div>
+              <Select value={dateFormat} onValueChange={(v: any) => setDateFormat(v)}>
+                <SelectTrigger className="w-56"><SelectValue placeholder="Auto-detect" /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="auto">Auto-detect</SelectItem>
+                  <SelectItem value="MM/DD/YYYY">MM/DD/YYYY (e.g. 12/25/2026)</SelectItem>
+                  <SelectItem value="DD/MM/YYYY">DD/MM/YYYY (e.g. 25/12/2026)</SelectItem>
+                  <SelectItem value="YYYY-MM-DD">YYYY-MM-DD (e.g. 2026-12-25)</SelectItem>
+                </SelectContent>
+              </Select>
+              {mapping.date && rawRows[0] && (
+                <span className="text-xs text-muted-foreground italic">
+                  Parsed as:{' '}
+                  <span className="font-mono font-bold text-blue-600 dark:text-blue-400">
+                    {parseDateWithFormat(rawRows[0][mapping.date], dateFormat) || 'Invalid Date'}
+                  </span>
+                </span>
+              )}
+            </div>
           </div>
           <div className="flex items-center justify-between mt-6">
             <div className="flex gap-3">
@@ -1053,9 +1115,14 @@ export default function ExpenseImport() {
           </div>
           <p className="text-lg font-semibold">Import Complete</p>
           <p className="text-sm text-muted-foreground">Your everyday transactions have been added to the ledger.</p>
-          <Button onClick={() => { setStep('upload'); setParsed([]); }}>
-            Import Another File
-          </Button>
+          <div className="flex justify-center gap-3">
+            <Button onClick={() => { setStep('upload'); setParsed([]); }}>
+              Import Another File
+            </Button>
+            <Button variant="outline" onClick={() => setLocation(`/ledger?account=${selectedAccountId}`)}>
+              Go to Ledger
+            </Button>
+          </div>
         </div>
       )}
 

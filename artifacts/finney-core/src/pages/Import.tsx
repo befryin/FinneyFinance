@@ -522,28 +522,35 @@ export default function ImportPage() {
       const secBySymbol = new Map((securities || []).map(s => [((s as any).symbol || (s as any).symbol).toUpperCase(), s]));
       const validRows = processedRowsWithDuplicateStatus.filter((r: ParsedRow) => r.valid && selectedRowIndices.has(r.originalIndex));
       
-      const missingSymbols = new Map<string, string>(); // ticker -> secName
+      const missingSymbols = new Map<string, { name: string; currency?: 'CAD' | 'USD' }>(); // ticker -> info
       validRows.forEach((r: ParsedRow) => {
         if (r.symbol && !secBySymbol.has(r.symbol)) {
           if (!missingSymbols.has(r.symbol) || r.securityName) {
-             missingSymbols.set(r.symbol, r.securityName || '');
+             missingSymbols.set(r.symbol, {
+               name: r.securityName || '',
+               currency: r.currency
+             });
           }
         }
       });
       
       const newSecs: any[] = [];
-      for (const [symbol, csvSecName] of Array.from(missingSymbols.entries())) {
+      for (const [symbol, info] of Array.from(missingSymbols.entries())) {
         const isSynthetic = /_S\d{4}$/.test(symbol);
-        let finalName = csvSecName;
+        let finalName = info.name;
         if (!finalName) {
           finalName = isSynthetic ? `Synthetic Security (${symbol})` : `${symbol} (Auto-added)`;
         }
         const secType = isSynthetic ? 'Other' as const : 'Stock' as const;
+        
+        // Infer currency: use CSV currency if present, otherwise check for CAD exchange suffixes, else default to USD
+        const inferredCurrency = info.currency || (symbol.endsWith('.TO') || symbol.endsWith('.V') ? 'CAD' : 'USD');
+
         const newSec = {
           id: generateId(),
           symbol,
           name: finalName,
-          currency: 'CAD' as const,
+          currency: inferredCurrency,
           type: secType,
           assetClass: 'Equity' as const,
           assetAllocations: inferAssetAllocations(symbol, secType, assetCategories),

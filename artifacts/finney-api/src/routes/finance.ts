@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { db, portfolios, accounts, transactions, holdings, accountPermissions, transactionTypes, securities, assetCategories, appSettings, cdsTaxBreakdowns, ledgerTransactions } from "@workspace/db";
+import { db, portfolios, accounts, transactions, holdings, accountPermissions, transactionTypes, securities, assetCategories, appSettings, cdsTaxBreakdowns, ledgerTransactions, ledgerSplits } from "@workspace/db";
 import { eq, inArray, and, gt, ne, or } from "drizzle-orm";
 import { requireAuth, AuthRequest } from "../middlewares/auth";
 import { calculateHoldings } from "@workspace/finance-logic";
@@ -256,6 +256,47 @@ router.post("/accounts/:accountId/recalculate-holdings", async (req: AuthRequest
   await recalculateAccountHoldings(accountId as string);
   res.json({ success: true });
 });
+
+router.post("/accounts/:accountId/clear-transactions", async (req: AuthRequest, res) => {
+  const accountId = req.params.accountId as string;
+  const canEdit = await checkAccountAccess(req, accountId, "edit");
+  if (!canEdit) {
+    res.status(403).json({ error: "Forbidden" });
+    return;
+  }
+
+  try {
+    const acct = await db.select().from(accounts).where(eq(accounts.id, accountId)).get();
+    if (!acct) {
+      res.status(404).json({ error: "Account not found" });
+      return;
+    }
+
+    const isBanking = ["Checking", "Savings", "Credit Card", "Cash", "Line of Credit", "Expenses"].includes(acct.type);
+    if (isBanking) {
+      // Delete matching ledgerSplits using a subquery select of transactionIds
+      await db.delete(ledgerSplits).where(
+        inArray(
+          ledgerSplits.transactionId,
+          db.select({ id: ledgerTransactions.id })
+            .from(ledgerTransactions)
+            .where(eq(ledgerTransactions.accountId, accountId))
+        )
+      );
+      // Delete ledgerTransactions
+      await db.delete(ledgerTransactions).where(eq(ledgerTransactions.accountId, accountId));
+    } else {
+      await db.delete(transactions).where(eq(transactions.accountId, accountId));
+      await db.delete(holdings).where(eq(holdings.accountId, accountId));
+    }
+
+    res.json({ success: true });
+  } catch (err: any) {
+    logger.error(`Failed to clear transactions for account ${accountId}: ${err.message}`);
+    res.status(500).json({ error: err.message });
+  }
+});
+
 
 router.post("/transaction-types/:id/reassign-and-delete", async (req: AuthRequest, res) => {
   if (req.user?.role !== "admin") {
@@ -614,6 +655,9 @@ export async function fetchAndSaveFmpData(id: string): Promise<any> {
   }
   if (profile.website) {
     updateObj.homepageUrl = profile.website;
+  }
+  if (profile.currency) {
+    updateObj.currency = profile.currency;
   }
 
   if (Object.keys(updateObj).length > 0) {
@@ -1028,6 +1072,8 @@ export async function fetchAndSaveYahooData(id: string): Promise<any> {
     }
   }
 
+  const currency = data.price?.currency;
+
   const updateObj: any = {};
   if (computedAllocations.length > 0) updateObj.assetAllocations = JSON.stringify(computedAllocations);
   if (sectorWeightings.length > 0) updateObj.sectorWeightings = JSON.stringify(sectorWeightings);
@@ -1037,6 +1083,7 @@ export async function fetchAndSaveYahooData(id: string): Promise<any> {
   if (name) updateObj.name = name;
   if (summary) updateObj.summary = summary;
   if (homepageUrl) updateObj.homepageUrl = homepageUrl;
+  if (currency) updateObj.currency = currency;
 
   if (Object.keys(updateObj).length > 0) {
     await db.update(securities).set(updateObj).where(eq(securities.id, id));

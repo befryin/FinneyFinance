@@ -18,6 +18,7 @@ const PERIOD_TO_YAHOO_RANGE: Record<string, string> = {
   "1mo": "1mo",
   "3mo": "3mo",
   "6mo": "6mo",
+  "ytd": "ytd",
   "1y": "1y",
   "2y": "2y",
   "3y": "5y",   // fetch 5y, then find close nearest to 3y ago
@@ -31,6 +32,7 @@ const PERIOD_DAYS: Record<string, number> = {
   "1mo": 30,
   "3mo": 91,
   "6mo": 182,
+  "ytd": 0, // Not used directly for date math if yahooRange === period
   "1y": 365,
   "2y": 730,
   "3y": 1095,

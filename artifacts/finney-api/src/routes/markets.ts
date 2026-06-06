@@ -139,6 +139,7 @@ async function fetchNewsData(customFeeds?: { url: string, publisher: string }[])
         publisher: normalizePublisher(n.publisher),
         link: n.link,
         providerPublishTime: n.providerPublishTime,
+        snippet: n.summary || ''
       }));
       allNews.push(...yNews);
     }
@@ -157,7 +158,8 @@ async function fetchNewsData(customFeeds?: { url: string, publisher: string }[])
         link: item.link,
         providerPublishTime: item.isoDate
           ? Math.floor(new Date(item.isoDate).getTime() / 1000)
-          : Math.floor(Date.now() / 1000)
+          : Math.floor(Date.now() / 1000),
+        snippet: item.contentSnippet || item.content || ''
       }));
       allNews.push(...items);
     } catch (e) {
@@ -243,7 +245,8 @@ router.get("/news/:symbol", async (req, res) => {
       link: item.link,
       providerPublishTime: item.isoDate
         ? Math.floor(new Date(item.isoDate).getTime() / 1000)
-        : Math.floor(Date.now() / 1000)
+        : Math.floor(Date.now() / 1000),
+      snippet: item.contentSnippet || item.content || ''
     }));
 
     symbolNewsCache.set(symbol, { data: items, fetchedAt: now });

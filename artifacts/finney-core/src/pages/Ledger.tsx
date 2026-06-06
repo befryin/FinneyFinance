@@ -18,6 +18,8 @@ import { MathInput } from '@/components/MathInput';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Command, CommandInput, CommandList, CommandEmpty, CommandGroup, CommandItem } from '@/components/ui/command';
 import { cn } from '@/lib/utils';
+import { Checkbox } from '@/components/ui/checkbox';
+
 
 type SplitForm = { categoryId: string; amount: number; memo: string; accountId?: string };
 type TransactionForm = {
@@ -61,6 +63,16 @@ export default function Ledger() {
   // Sorting
   const [sortCol, setSortCol] = useState<'date' | 'account' | 'payee' | 'category' | 'amount'>('date');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
+
+  // Bulk Edit selection and form states
+  const [selectedTxIds, setSelectedTxIds] = useState<Set<string>>(new Set());
+  const [bulkFields, setBulkFields] = useState({ date: false, payee: false, category: false });
+  const [bulkValues, setBulkValues] = useState({ date: '', payee: '', categoryId: '' });
+  const [bulkCategoryOpen, setBulkCategoryOpen] = useState(false);
+  const [bulkPayeeOpen, setBulkPayeeOpen] = useState(false);
+  const [bulkPayeeSearch, setBulkPayeeSearch] = useState('');
+
+
 
   const accounts = useAccounts().data || [];
   const categories = useCategories().data || [];
@@ -246,11 +258,105 @@ export default function Ledger() {
     setPage(0);
   }, [sortCol]);
 
+  const toggleSelect = useCallback((id: string) => {
+    setSelectedTxIds(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+  }, []);
+
+  const toggleSelectAll = useCallback(() => {
+    const allFilteredIds = filteredTx.map(t => t.id);
+    const isAllSelected = allFilteredIds.length > 0 && allFilteredIds.every(id => selectedTxIds.has(id));
+    
+    setSelectedTxIds(prev => {
+      const next = new Set(prev);
+      if (isAllSelected) {
+        allFilteredIds.forEach(id => next.delete(id));
+      } else {
+        allFilteredIds.forEach(id => next.add(id));
+      }
+      return next;
+    });
+  }, [filteredTx, selectedTxIds]);
+
+  const handleBulkUpdate = async () => {
+    const idsToEdit = filteredTx.filter(t => selectedTxIds.has(t.id)).map(t => t.id);
+    if (idsToEdit.length === 0) return;
+
+    try {
+      const splitTxIds = transactions.filter(t => idsToEdit.includes(t.id) && t.isSplit).map(t => t.id);
+      
+      const updated = transactions
+        .filter(t => idsToEdit.includes(t.id))
+        .map(t => {
+          const item = { ...t };
+          if (bulkFields.date && bulkValues.date) {
+            item.date = bulkValues.date;
+          }
+          if (bulkFields.payee && bulkValues.payee.trim()) {
+            item.payee = bulkValues.payee.trim();
+          }
+          if (bulkFields.category) {
+            item.categoryId = bulkValues.categoryId === 'uncategorized' ? null : bulkValues.categoryId;
+            item.isSplit = false;
+            item.transferAccountId = undefined;
+          }
+          return item;
+        });
+
+      if (bulkFields.category && splitTxIds.length > 0) {
+        for (let i = 0; i < splitTxIds.length; i += 200) {
+          const chunk = splitTxIds.slice(i, i + 200);
+          await db.ledgerSplits.where('transactionId').anyOf(chunk).delete();
+        }
+      }
+
+      await db.ledgerTransactions.bulkPut(updated);
+      
+      toast({ title: `Successfully updated ${updated.length} transactions` });
+      await queryClient.invalidateQueries({ queryKey: ['ledgerTransactions'] });
+      await queryClient.invalidateQueries({ queryKey: ['ledgerSplits'] });
+      await queryClient.invalidateQueries({ queryKey: ['accounts'] });
+      
+      setSelectedTxIds(new Set());
+      setBulkFields({ date: false, payee: false, category: false });
+      setBulkValues({ date: '', payee: '', categoryId: '' });
+    } catch (err: any) {
+      console.error("Bulk update failed:", err);
+      toast({ title: 'Failed to bulk update transactions', description: err.message, variant: 'destructive' });
+    }
+  };
+
+
   function openNew() {
-    if (dialog.editing) {
+    const sortedTxs = [...transactions].sort((a, b) => {
+      const dateCompare = b.date.localeCompare(a.date);
+      if (dateCompare !== 0) return dateCompare;
+      return (b.createdAt || '').localeCompare(a.createdAt || '');
+    });
+    const mostRecent = sortedTxs[0];
+
+    if (mostRecent) {
+      const txSplits = splits.filter(s => s.transactionId === mostRecent.id);
+      setForm({
+        accountId: accountFilter !== 'all' ? accountFilter : mostRecent.accountId,
+        date: mostRecent.date,
+        payee: mostRecent.payee,
+        amount: mostRecent.amount,
+        categoryId: mostRecent.isSplit ? 'split' : (mostRecent.transferAccountId ? 'transfer' : (mostRecent.categoryId || '')),
+        transferAccountId: mostRecent.transferAccountId || '',
+        memo: mostRecent.memo || '',
+        status: mostRecent.status || 'cleared',
+        splits: txSplits.map(s => ({ categoryId: s.categoryId, amount: s.amount, memo: s.memo || '', accountId: s.accountId || undefined }))
+      });
+    } else {
       setForm({ ...defaultTxForm, accountId: accountFilter !== 'all' ? accountFilter : (bankingAccounts[0]?.id || '') });
-    } else if (!form.accountId) {
-      setForm(f => ({ ...f, accountId: accountFilter !== 'all' ? accountFilter : (bankingAccounts[0]?.id || '') }));
     }
     setDialog({ open: true });
   }
@@ -284,6 +390,7 @@ export default function Ledger() {
       
       await queryClient.invalidateQueries({ queryKey: ['ledgerTransactions'] });
       await queryClient.invalidateQueries({ queryKey: ['ledgerSplits'] });
+      await queryClient.invalidateQueries({ queryKey: ['accounts'] });
       toast({ title: 'Transaction deleted' });
     } catch (e: any) {
       toast({ title: 'Error deleting transaction', description: e.message, variant: 'destructive' });
@@ -371,6 +478,7 @@ export default function Ledger() {
       
       await queryClient.invalidateQueries({ queryKey: ['ledgerTransactions'] });
       await queryClient.invalidateQueries({ queryKey: ['ledgerSplits'] });
+      await queryClient.invalidateQueries({ queryKey: ['accounts'] });
       
       clearDraft();
       setDialog({ open: false });
@@ -385,7 +493,22 @@ export default function Ledger() {
     <div className="p-6 space-y-5 h-full flex flex-col">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold">Ledger</h1>
+          <div className="flex items-baseline gap-3">
+            <h1 className="text-2xl font-bold">Ledger</h1>
+            {selectedAccount && (
+              <span className="text-sm font-semibold text-muted-foreground bg-muted px-2.5 py-1 rounded-md border">
+                {selectedAccount.name}:{' '}
+                <span className="font-mono text-foreground font-bold">
+                  {(() => {
+                    const balance = (selectedAccount.balances?.['CAD'] || 0) + (selectedAccount.balances?.['USD'] || 0);
+                    const isExpense = selectedAccount.type === 'Expenses';
+                    const displayValue = isExpense ? Math.abs(balance) : balance;
+                    return formatCurrency(displayValue, selectedAccount.currency);
+                  })()}
+                </span>
+              </span>
+            )}
+          </div>
           <p className="text-muted-foreground text-sm">All transactions across your accounts</p>
         </div>
         <div className="flex gap-2">
@@ -397,20 +520,6 @@ export default function Ledger() {
           </Button>
         </div>
       </div>
-
-      {selectedAccount && selectedAccount.type !== 'Expenses' && (
-        <div className="bg-muted/40 border p-4 rounded-lg flex justify-between items-center shadow-sm">
-          <div>
-            <p className="text-xs text-muted-foreground uppercase font-bold tracking-wider mb-0.5">Total Account Value</p>
-            <h2 className="text-xl font-bold">
-              {formatCurrency(
-                (selectedAccount.balances?.['CAD'] || 0) + (selectedAccount.balances?.['USD'] || 0),
-                selectedAccount.currency
-              )}
-            </h2>
-          </div>
-        </div>
-      )}
 
       <div className="space-y-3 bg-card p-3 rounded-lg border shadow-sm">
         <div className="flex flex-wrap gap-3 items-center">
@@ -728,6 +837,204 @@ export default function Ledger() {
         </div>
       )}
 
+      {selectedTxIds.size > 0 && (
+        <div className="bg-blue-50/40 border border-blue-200 dark:border-blue-800/60 dark:bg-blue-950/10 p-4 rounded-lg flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-sm animate-in fade-in duration-200">
+          <div className="flex items-center gap-2">
+            <span className="font-semibold text-sm text-blue-800 dark:text-blue-300">
+              {filteredTx.filter(t => selectedTxIds.has(t.id)).length} of {selectedTxIds.size} selected transactions match active filters
+            </span>
+            <Button variant="ghost" size="sm" className="h-7 text-xs text-blue-600 dark:text-blue-400" onClick={() => setSelectedTxIds(new Set())}>
+              Clear selection
+            </Button>
+          </div>
+          
+          <div className="flex flex-wrap items-center gap-4 md:gap-6">
+            {/* Date Checkbox & Input */}
+            <div className="flex items-center gap-2">
+              <Checkbox 
+                id="bulk-edit-date" 
+                checked={bulkFields.date} 
+                onCheckedChange={(checked) => setBulkFields(prev => ({ ...prev, date: !!checked }))}
+              />
+              <Label htmlFor="bulk-edit-date" className="text-xs font-semibold text-muted-foreground select-none cursor-pointer">Date</Label>
+              {bulkFields.date && (
+                <Input 
+                  type="date" 
+                  className="h-8 text-xs w-[170px]" 
+                  value={bulkValues.date} 
+                  onChange={e => setBulkValues(prev => ({ ...prev, date: e.target.value }))}
+                />
+              )}
+            </div>
+
+            {/* Payee Checkbox & Popover Search */}
+            <div className="flex items-center gap-2">
+              <Checkbox 
+                id="bulk-edit-payee" 
+                checked={bulkFields.payee} 
+                onCheckedChange={(checked) => setBulkFields(prev => ({ ...prev, payee: !!checked }))}
+              />
+              <Label htmlFor="bulk-edit-payee" className="text-xs font-semibold text-muted-foreground select-none cursor-pointer">Payee</Label>
+              {bulkFields.payee && (
+                <Popover open={bulkPayeeOpen} onOpenChange={setBulkPayeeOpen}>
+                  <PopoverTrigger asChild>
+                    <Button
+                      variant="outline"
+                      role="combobox"
+                      aria-expanded={bulkPayeeOpen}
+                      className="w-[180px] h-8 justify-between text-left font-normal text-xs"
+                    >
+                      <span className="truncate">
+                        {bulkValues.payee || 'Select Payee'}
+                      </span>
+                      <ChevronsUpDown className="ml-2 h-3.5 w-3.5 shrink-0 opacity-50" />
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent className="w-[200px] p-0" align="start">
+                    <Command>
+                      <CommandInput 
+                        placeholder="Search payees..." 
+                        value={bulkPayeeSearch}
+                        onValueChange={setBulkPayeeSearch}
+                      />
+                      <CommandList>
+                        <CommandEmpty>No payee found.</CommandEmpty>
+                        <CommandGroup className="max-h-[300px] overflow-y-auto">
+                          {bulkPayeeSearch.trim() && !uniquePayees.includes(bulkPayeeSearch.trim()) && (
+                            <CommandItem
+                              value={bulkPayeeSearch.trim()}
+                              onSelect={() => {
+                                setBulkValues(prev => ({ ...prev, payee: bulkPayeeSearch.trim() }));
+                                setBulkPayeeOpen(false);
+                              }}
+                            >
+                              <Plus className="mr-2 h-4 w-4 text-primary" />
+                              Use custom: "{bulkPayeeSearch.trim()}"
+                            </CommandItem>
+                          )}
+                          {uniquePayees.map((p) => (
+                            <CommandItem
+                              key={p}
+                              value={p}
+                              onSelect={() => {
+                                setBulkValues(prev => ({ ...prev, payee: p }));
+                                setBulkPayeeOpen(false);
+                              }}
+                            >
+                              <Check
+                                className={cn(
+                                  "mr-2 h-4 w-4",
+                                  bulkValues.payee === p ? "opacity-100" : "opacity-0"
+                                )}
+                              />
+                              <span className="truncate">{p}</span>
+                            </CommandItem>
+                          ))}
+                        </CommandGroup>
+                      </CommandList>
+                    </Command>
+                  </PopoverContent>
+                </Popover>
+              )}
+            </div>
+
+            {/* Category Checkbox & Popover Search */}
+            <div className="flex items-center gap-2">
+              <Checkbox 
+                id="bulk-edit-category" 
+                checked={bulkFields.category} 
+                onCheckedChange={(checked) => setBulkFields(prev => ({ ...prev, category: !!checked }))}
+              />
+              <Label htmlFor="bulk-edit-category" className="text-xs font-semibold text-muted-foreground select-none cursor-pointer">Category</Label>
+              {bulkFields.category && (
+                <Popover open={bulkCategoryOpen} onOpenChange={setBulkCategoryOpen}>
+                  <PopoverTrigger asChild>
+                    <Button
+                      variant="outline"
+                      role="combobox"
+                      aria-expanded={bulkCategoryOpen}
+                      className="w-[180px] h-8 justify-between text-left font-normal text-xs"
+                    >
+                      <span className="truncate">
+                        {bulkValues.categoryId === 'uncategorized'
+                          ? 'Uncategorized'
+                          : categories.find(c => c.id === bulkValues.categoryId)
+                            ? (() => {
+                                const c = categories.find(c => c.id === bulkValues.categoryId)!;
+                                return c.group === c.name ? c.name : `${c.group}:${c.name}`;
+                              })()
+                            : 'Select Category'}
+                      </span>
+                      <ChevronsUpDown className="ml-2 h-3.5 w-3.5 shrink-0 opacity-50" />
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent className="w-[200px] p-0" align="start">
+                    <Command>
+                      <CommandInput placeholder="Search categories..." />
+                      <CommandList>
+                        <CommandEmpty>No category found.</CommandEmpty>
+                        <CommandGroup className="max-h-[300px] overflow-y-auto">
+                          <CommandItem
+                            value="uncategorized"
+                            onSelect={() => {
+                              setBulkValues(prev => ({ ...prev, categoryId: 'uncategorized' }));
+                              setBulkCategoryOpen(false);
+                            }}
+                          >
+                            <Check
+                              className={cn(
+                                "mr-2 h-4 w-4",
+                                bulkValues.categoryId === 'uncategorized' ? "opacity-100" : "opacity-0"
+                              )}
+                            />
+                            Uncategorized
+                          </CommandItem>
+                          {sortedCategoriesForDropdown.map((c) => (
+                            <CommandItem
+                              key={c.id}
+                              value={`${c.group}:${c.name}`}
+                              onSelect={() => {
+                                setBulkValues(prev => ({ ...prev, categoryId: c.id }));
+                                setBulkCategoryOpen(false);
+                              }}
+                            >
+                              <Check
+                                className={cn(
+                                  "mr-2 h-4 w-4",
+                                  bulkValues.categoryId === c.id ? "opacity-100" : "opacity-0"
+                                )}
+                              />
+                              <span className="truncate">
+                                {c.group === c.name ? c.name : `${c.group}:${c.name}`}
+                              </span>
+                            </CommandItem>
+                          ))}
+                        </CommandGroup>
+                      </CommandList>
+                    </Command>
+                  </PopoverContent>
+                </Popover>
+              )}
+            </div>
+
+            <Button 
+              size="sm" 
+              className="h-8 text-xs" 
+              disabled={
+                filteredTx.filter(t => selectedTxIds.has(t.id)).length === 0 ||
+                !Object.values(bulkFields).some(Boolean) ||
+                (bulkFields.date && !bulkValues.date) ||
+                (bulkFields.payee && !bulkValues.payee.trim()) ||
+                (bulkFields.category && !bulkValues.categoryId)
+              }
+              onClick={handleBulkUpdate}
+            >
+              Apply Bulk Changes
+            </Button>
+          </div>
+        </div>
+      )}
+
       {totalPages > 1 && (
         <div className="flex items-center justify-between">
           <p className="text-xs text-muted-foreground">Showing {page * PAGE_SIZE + 1}–{Math.min((page + 1) * PAGE_SIZE, filteredTx.length)} of {filteredTx.length}</p>
@@ -742,6 +1049,19 @@ export default function Ledger() {
         <table className="w-full text-sm text-left relative">
           <thead className="bg-muted/95 backdrop-blur supports-[backdrop-filter]:bg-muted/50 sticky top-0 z-20 shadow-sm text-muted-foreground font-medium">
             <tr>
+              <th className="px-4 py-3 w-[85px] select-none text-center">
+                <div className="flex items-center justify-center gap-2">
+                  <Checkbox 
+                    checked={
+                      filteredTx.length > 0 && 
+                      filteredTx.every(t => selectedTxIds.has(t.id))
+                    }
+                    onCheckedChange={toggleSelectAll}
+                    aria-label="Select all"
+                  />
+                  <span className="text-[10px] uppercase font-bold text-muted-foreground">Edit</span>
+                </div>
+              </th>
               <th className="px-4 py-3 cursor-pointer hover:bg-muted select-none group" onClick={() => handleSort('date')}>
                 <div className="flex items-center gap-1">
                   Date
@@ -798,7 +1118,7 @@ export default function Ledger() {
           <tbody className="divide-y divide-border">
             {paginatedTx.length === 0 ? (
               <tr>
-                <td colSpan={6} className="px-4 py-16 text-center text-muted-foreground">
+                <td colSpan={7} className="px-4 py-16 text-center text-muted-foreground">
                   <ReceiptText className="h-8 w-8 mx-auto mb-2 opacity-40" />
                   No transactions found.
                 </td>
@@ -821,6 +1141,25 @@ export default function Ledger() {
 
               return (
                 <tr key={t.id} className="hover:bg-muted/30 transition-colors group">
+                  <td className="px-4 py-3 text-center">
+                    <div className="flex items-center justify-center gap-2">
+                      <Checkbox 
+                        checked={selectedTxIds.has(t.id)} 
+                        onCheckedChange={() => toggleSelect(t.id)}
+                        aria-label="Select row"
+                      />
+                      <Button variant="ghost" size="icon" className="h-7 w-7 opacity-0 group-hover:opacity-100 transition-opacity" onClick={() => {
+                          if ((t as any).isSplitItem) {
+                             const parent = transactions.find(x => x.id === (t as any).originalTransactionId);
+                             if (parent) openEdit(parent);
+                          } else {
+                             openEdit(t);
+                          }
+                        }}>
+                        <Pencil className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                  </td>
                   <td className="px-4 py-3 whitespace-nowrap">{t.date}</td>
                   <td className="px-4 py-3">{acc?.name || 'Unknown'}</td>
                   <td className="px-4 py-3 font-medium">
@@ -842,21 +1181,9 @@ export default function Ledger() {
                     {formatCurrency(t.amount, acc?.currency || 'CAD')}
                   </td>
                   <td className="px-4 py-3 text-right">
-                    <div className="flex justify-end gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                      <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => {
-                          if ((t as any).isSplitItem) {
-                             const parent = transactions.find(x => x.id === (t as any).originalTransactionId);
-                             if (parent) openEdit(parent);
-                          } else {
-                             openEdit(t);
-                          }
-                        }}>
-                        <Pencil className="h-3.5 w-3.5" />
-                      </Button>
-                      <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive" onClick={() => remove(t)}>
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
-                    </div>
+                    <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive opacity-0 group-hover:opacity-100 transition-opacity" onClick={() => remove(t)}>
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </Button>
                   </td>
                 </tr>
               );

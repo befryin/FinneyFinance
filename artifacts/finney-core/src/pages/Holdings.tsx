@@ -1,16 +1,16 @@
 import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useAppSettings, useAssetCategories } from '../hooks/useFinanceData';
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import { useRefreshTimer } from '../hooks/useRefreshTimer';
 import { useQueryClient } from '@tanstack/react-query';
 import { db } from '@/lib/db';
 import { formatCurrency, formatPercent, formatNumber } from '@/lib/csvUtils';
-import { refreshAllPrices } from '@/lib/marketData';
+import { refreshAllPrices, fetchHistoricalPrices } from '@/lib/marketData';
 import { RefreshCw, TrendingUp, TrendingDown, Link2, Info, Globe, ChevronUp, ChevronDown, ArrowUpDown } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Badge } from '@/components/ui/badge';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet';
-import { ExternalLink, Newspaper, LineChart, Edit, Eye, EyeOff, History, Coins, DollarSign } from 'lucide-react';
+import { ExternalLink, Newspaper, LineChart, Edit, Eye, EyeOff, History, Coins, DollarSign, AlertTriangle } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Link } from 'wouter';
 import { format, formatDistanceToNow } from 'date-fns';
@@ -18,6 +18,14 @@ import { EditSecurityDialog } from '@/components/EditSecurityDialog';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { PieChart, Pie, Cell, ResponsiveContainer } from 'recharts';
 import { useToast } from '@/hooks/use-toast';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+
+type PeriodKey = '1mo' | '3mo' | '6mo' | 'ytd' | '1y' | '3y' | '5y';
+type HistMap = Record<string, number | null>;
+type AssetGroup = 'sector' | 'country' | 'type';
+
+const ALL_PERIODS: PeriodKey[] = ['1mo', '3mo', '6mo', 'ytd', '1y', '3y', '5y'];
 
 function mapExchangeToGoogle(yahooExch: string | undefined): string {
   if (!yahooExch || yahooExch === 'Unknown' || yahooExch === 'None') return '';
@@ -259,6 +267,15 @@ export default function Holdings() {
   const [sortCol, setSortCol] = useState<string>('symbol');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
 
+  const [showMissingSymbolsModal, setShowMissingSymbolsModal] = useState(false);
+  const [missingSymbolValues, setMissingSymbolValues] = useState<Record<string, string>>({});
+
+  // Historical prices state
+  const [histPrices, setHistPrices] = useState<Record<PeriodKey, HistMap>>(
+    () => Object.fromEntries(ALL_PERIODS.map(p => [p, {}])) as Record<PeriodKey, HistMap>
+  );
+  const [histLoading, setHistLoading] = useState(false);
+
   function toggleSort(col: string) {
     if (sortCol === col) {
       setSortDir(d => d === 'asc' ? 'desc' : 'asc');
@@ -275,6 +292,7 @@ export default function Holdings() {
   const pricesQuery = usePrices();
   const appSettingsQuery = useAppSettings();
   const assetCategoriesQuery = useAssetCategories();
+  const allTransactionsQuery = useTransactions('all');
 
   const portfolios = portfoliosQuery.data || [];
   const accounts = accountsQuery.data || [];
@@ -283,9 +301,10 @@ export default function Holdings() {
   const prices = pricesQuery.data || [];
   const appSettings = appSettingsQuery.data || {} as any;
   const assetCategories = assetCategoriesQuery.data || [];
+  const allTransactions = allTransactionsQuery.data || [];
   const homeCurrency = appSettings.homeCurrency || 'CAD';
 
-  const isLoading = portfoliosQuery.isLoading || accountsQuery.isLoading || holdingsQuery.isLoading || securitiesQuery.isLoading || pricesQuery.isLoading || appSettingsQuery.isLoading || assetCategoriesQuery.isLoading;
+  const isLoading = portfoliosQuery.isLoading || accountsQuery.isLoading || holdingsQuery.isLoading || securitiesQuery.isLoading || pricesQuery.isLoading || appSettingsQuery.isLoading || assetCategoriesQuery.isLoading || allTransactionsQuery.isLoading;
 
   const priceMap = new Map((prices || []).map(p => [p.symbol, p]));
   const securityMap = new Map((securities || []).map(s => [s.id, s]));
@@ -297,6 +316,11 @@ export default function Holdings() {
     return true;
   });
   const filteredAccountIds = new Set(filteredAccounts.map(a => a.id));
+  const activeAccountIds = new Set(
+    accountFilter === 'all' 
+      ? filteredAccounts.map(a => a.id) 
+      : [accountFilter]
+  );
 
   const baseHoldings = (holdings || []).filter(h => {
     if (!filteredAccountIds.has(h.accountId)) return false;
@@ -317,12 +341,11 @@ export default function Holdings() {
     const avgCost = Number(h.averageCost) || 0;
     let bookValue = (h.bookValue != null && !isNaN(Number(h.bookValue))) ? Number(h.bookValue) : shares * avgCost;
 
-    // bookValue is in account's native currency — convert to home currency
+    // bookValue is in security's currency — convert to home currency
     let homeBookValue = bookValue;
-    if (acct) {
-      if (homeCurrency === 'CAD' && acct.currency === 'USD') homeBookValue *= rate;
-      else if (homeCurrency === 'USD' && acct.currency === 'CAD') homeBookValue /= rate;
-    }
+    const bookCcy = sec?.currency || acct?.currency || 'CAD';
+    if (homeCurrency === 'CAD' && bookCcy === 'USD') homeBookValue *= rate;
+    else if (homeCurrency === 'USD' && bookCcy === 'CAD') homeBookValue /= rate;
 
     let marketValue = bookValue;
     let homeMarketValue = homeBookValue;
@@ -436,6 +459,262 @@ export default function Holdings() {
   const totalMarket = rows.reduce((s, r) => s + r.homeMarketValue, 0);
   const totalBook = rows.reduce((s, r) => s + r.homeBookValue, 0);
   const totalGain = totalMarket - totalBook;
+
+  const missingSymbolsToFix = useMemo(() => {
+    const missing = new Map<string, any>();
+    for (const r of rows) {
+      if (r.shares > 0.00001 && r.sec && !r.sec.symbol) {
+        missing.set(r.sec.id, r.sec);
+      }
+    }
+    return Array.from(missing.values());
+  }, [rows]);
+
+  // Calculate Total Capital Invested
+  let totalCapitalInvested = 0;
+  const filteredTx = allTransactions.filter(t => activeAccountIds.has(t.accountId));
+  for (const tx of filteredTx) {
+    const typeLower = tx.type.toLowerCase();
+    const isCAD = accountMap.get(tx.accountId)?.currency === 'CAD';
+    const ccy = tx.currency || (isCAD ? 'CAD' : 'USD');
+    let val = tx.amount || 0;
+    if (ccy !== homeCurrency) val = homeCurrency === 'CAD' ? val * (usdCadRate || 1) : val / (usdCadRate || 1);
+
+    if (['contribution', 'transfer in', 'deposit'].includes(typeLower)) {
+      totalCapitalInvested += Math.abs(val);
+    } else if (['withdrawal', 'transfer out'].includes(typeLower)) {
+      totalCapitalInvested -= Math.abs(val);
+    } else if (typeLower === 'cash') {
+      totalCapitalInvested += val;
+    }
+  }
+
+  // Load Historical Prices — include symbols from past holdings (sold-off positions)
+  // so Modified Dietz can value the starting portfolio correctly
+  const symbolList = useMemo(() => {
+    const syms = new Set(rows.map(r => r.sec?.symbol).filter(Boolean) as string[]);
+    // Add symbols from recent transactions (securities that may have been held at period start)
+    for (const tx of filteredTx) {
+      if (tx.securityId) {
+        const sec = securityMap.get(tx.securityId);
+        if (sec?.symbol) syms.add(sec.symbol);
+      }
+    }
+    return Array.from(syms).join(',');
+  }, [rows, filteredTx, securityMap]);
+  const loadHistoricalPrices = useCallback(async (symbols: string[]) => {
+    if (symbols.length === 0) return;
+    setHistLoading(true);
+    const results = await Promise.all(
+      ALL_PERIODS.map(async (p) => [p, await fetchHistoricalPrices(symbols, p)] as const)
+    );
+    setHistPrices(Object.fromEntries(results) as Record<PeriodKey, HistMap>);
+    setHistLoading(false);
+  }, []);
+
+  useEffect(() => {
+    const symbols = symbolList ? symbolList.split(',') : [];
+    if (symbols.length > 0 && !symbols.includes('USDCAD=X')) symbols.push('USDCAD=X');
+    void loadHistoricalPrices(symbols);
+  }, [symbolList, loadHistoricalPrices]);
+
+  // Modified Dietz return for current account holdings
+  // Reconstructs starting holdings from transaction history to properly
+  // account for buys/sells/contributions that occurred during the period.
+  // Uses historical FX rate for beginning value and current FX for ending value
+  // Modified Dietz return for current account holdings
+  // Reconstructs starting holdings and cash balance from transaction history to properly
+  // account for buys/sells/contributions and cash movements during the period.
+  function periodChangeModifiedDietz(histMap: HistMap, p: PeriodKey) {
+    if (Object.keys(histMap).length === 0) return null;
+
+    // Historical FX rate for the period start (fetched alongside other symbols)
+    const histFxRate = histMap['USDCAD=X'] ?? usdCadRate ?? 1;
+
+    // Determine the start date for each period
+    const now = new Date();
+    let startDate: Date;
+    switch (p) {
+      case '1mo': startDate = new Date(now.getFullYear(), now.getMonth() - 1, now.getDate()); break;
+      case '3mo': startDate = new Date(now.getFullYear(), now.getMonth() - 3, now.getDate()); break;
+      case '6mo': startDate = new Date(now.getFullYear(), now.getMonth() - 6, now.getDate()); break;
+      case 'ytd': startDate = new Date(now.getFullYear(), 0, 1); break;
+      case '1y': startDate = new Date(now.getFullYear() - 1, now.getMonth(), now.getDate()); break;
+      case '3y': startDate = new Date(now.getFullYear() - 3, now.getMonth(), now.getDate()); break;
+      case '5y': startDate = new Date(now.getFullYear() - 5, now.getMonth(), now.getDate()); break;
+      default: startDate = new Date(now.getFullYear(), now.getMonth() - 3, now.getDate());
+    }
+    const startIso = startDate.toISOString().split('T')[0];
+    const totalDays = Math.max(1, Math.round((now.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24)));
+
+    // Reconstruct starting cash balance from current cash balance by unwinding cash flows in the period
+    const currentCash: Record<string, number> = { CAD: 0, USD: 0 };
+    for (const aId of Array.from(activeAccountIds)) {
+      const acct = accountMap.get(aId);
+      if (acct?.balances) {
+        currentCash.CAD += acct.balances['CAD'] || 0;
+        currentCash.USD += acct.balances['USD'] || 0;
+      }
+    }
+    const startCash = { ...currentCash };
+
+    // Build a map of security shares held at the START of the period
+    const startShares: Record<string, number> = {};
+    for (const r of rows) {
+      if (!r.sec?.symbol) continue;
+      startShares[r.sec.symbol] = r.shares;
+    }
+
+    const txsInPeriod = filteredTx.filter(t => t.date >= startIso);
+
+    // Track net external cash flows for Modified Dietz
+    let weightedCashFlows = 0;
+    let netCashFlows = 0;
+
+    const TX_CASH_IMPACT: Record<string, 'increase' | 'decrease' | 'none'> = {
+      buy: 'decrease',
+      withdrawal: 'decrease',
+      'transfer out': 'decrease',
+      fee: 'decrease',
+      tax: 'decrease',
+      sell: 'increase',
+      dividend: 'increase',
+      interest: 'increase',
+      deposit: 'increase',
+      contribution: 'increase',
+      'transfer in': 'increase',
+      'capital gain distribution': 'increase',
+      'stock lending': 'increase',
+      cash: 'increase',
+      'currency conversion': 'decrease',
+      'currency_conversion': 'decrease',
+      'return of capital': 'none',
+      distribution: 'none',
+      'reinvested dividend': 'none',
+      'stock split': 'none',
+      'reinvested capital gain': 'none',
+    };
+
+    for (const tx of txsInPeriod) {
+      const sec = tx.securityId ? securityMap.get(tx.securityId) : null;
+      const symbol = sec?.symbol;
+      const typeLower = tx.type.toLowerCase();
+      const txDate = new Date(tx.date);
+      const daysRemaining = Math.max(0, Math.round((now.getTime() - txDate.getTime()) / (1000 * 60 * 60 * 24)));
+      const weight = daysRemaining / totalDays;
+
+      // Unwind share changes to reconstruct starting shares
+      if (symbol) {
+        if (typeLower === 'buy' || typeLower === 'reinvested dividend') {
+          startShares[symbol] = (startShares[symbol] || 0) - (tx.shares || 0);
+        } else if (typeLower === 'sell') {
+          startShares[symbol] = (startShares[symbol] || 0) + Math.abs(tx.shares || 0);
+        } else if (typeLower === 'stock split' && tx.splitRatio) {
+          const currentShares = startShares[symbol] || 0;
+          startShares[symbol] = currentShares / tx.splitRatio;
+        }
+      }
+
+      // Unwind cash changes to reconstruct starting cash
+      const amt = Math.abs(tx.amount || 0);
+      const c = Math.abs(tx.commission || 0);
+      const ccy = tx.currency || 'USD';
+      
+      const impact = TX_CASH_IMPACT[typeLower] || 'none';
+      if (typeLower === 'currency_conversion' || typeLower === 'currency conversion') {
+        if (startCash[ccy] !== undefined) startCash[ccy] += (amt + c);
+        if (tx.targetCurrency && startCash[tx.targetCurrency] !== undefined) {
+          startCash[tx.targetCurrency] -= Math.abs(tx.targetAmount || 0);
+        }
+      } else {
+        if (impact === 'increase') {
+          if (startCash[ccy] !== undefined) startCash[ccy] -= (amt - c);
+        } else if (impact === 'decrease') {
+          if (startCash[ccy] !== undefined) startCash[ccy] += (amt + c);
+        } else {
+          if (startCash[ccy] !== undefined) startCash[ccy] += c;
+        }
+      }
+
+      // Track external cash flows (contributions/withdrawals)
+      if (['contribution', 'transfer in', 'deposit'].includes(typeLower)) {
+        const val = Math.abs(tx.amount || 0);
+        let homeVal = val;
+        if (ccy !== homeCurrency) {
+          if (homeCurrency === 'CAD' && ccy === 'USD') homeVal *= (usdCadRate || 1);
+          else if (homeCurrency === 'USD' && ccy === 'CAD') homeVal /= (usdCadRate || 1);
+        }
+        netCashFlows += homeVal;
+        weightedCashFlows += homeVal * weight;
+      } else if (['withdrawal', 'transfer out'].includes(typeLower)) {
+        const val = Math.abs(tx.amount || 0);
+        let homeVal = val;
+        if (ccy !== homeCurrency) {
+          if (homeCurrency === 'CAD' && ccy === 'USD') homeVal *= (usdCadRate || 1);
+          else if (homeCurrency === 'USD' && ccy === 'CAD') homeVal /= (usdCadRate || 1);
+        }
+        netCashFlows -= homeVal;
+        weightedCashFlows -= homeVal * weight;
+      }
+    }
+
+    // Compute starting portfolio value using historical prices, historical cash, and historical FX
+    let beginValue = 0;
+    let hasAnyPrice = false;
+    for (const [symbol, shares] of Object.entries(startShares)) {
+      if (shares <= 0.00001) continue;
+      if (symbol === 'USDCAD=X') continue; // skip FX pair itself
+      const hp = histMap[symbol];
+      if (hp !== null && hp !== undefined) {
+        let val = shares * hp;
+        // Use price.currency from cache for currency detection
+        const cached = priceMap.get(symbol);
+        const priceCcy = cached?.currency || 'USD';
+        // Use HISTORICAL FX rate for the beginning value
+        if (priceCcy !== homeCurrency) {
+          if (homeCurrency === 'CAD' && priceCcy === 'USD') val *= histFxRate;
+          else if (homeCurrency === 'USD' && priceCcy === 'CAD') val /= histFxRate;
+        }
+        beginValue += val;
+        hasAnyPrice = true;
+      }
+    }
+
+    if (!hasAnyPrice) return null;
+
+    // Add starting cash to beginning value
+    let beginCash = 0;
+    if (homeCurrency === 'CAD') {
+      beginCash = startCash.CAD + startCash.USD * histFxRate;
+    } else {
+      beginCash = startCash.USD + startCash.CAD / histFxRate;
+    }
+    beginValue += beginCash;
+
+    // Ending value = current total market value + current cash (already uses current FX)
+    const endSecuritiesValue = rows.reduce((s, r) => s + r.homeMarketValue, 0);
+    let endCash = 0;
+    if (homeCurrency === 'CAD') {
+      endCash = currentCash.CAD + currentCash.USD * usdCadRate;
+    } else {
+      endCash = currentCash.USD + currentCash.CAD / usdCadRate;
+    }
+    const endValue = endSecuritiesValue + endCash;
+
+    // Modified Dietz Return
+    const denominator = beginValue + weightedCashFlows;
+    if (denominator <= 0) return null;
+    const pct = ((endValue - beginValue - netCashFlows) / denominator) * 100;
+    const dollar = endValue - beginValue - netCashFlows;
+
+    return { dollar, pct };
+  }
+
+  const changes: Record<string, { dollar?: number | null; pct?: number | null; loading: boolean }> = {};
+  for (const p of ALL_PERIODS) {
+    const pc = periodChangeModifiedDietz(histPrices[p], p);
+    changes[p] = { dollar: pc?.dollar, pct: pc?.pct, loading: histLoading };
+  }
 
   const categoryBreakdown = (() => {
     const breakdown: Record<string, number> = {};
@@ -841,7 +1120,14 @@ export default function Holdings() {
             )}>{formatCurrency(totalMarket, homeCurrency)}</p>
           </div>
           <div>
-            <p className="text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1">Book Value</p>
+            <p className="text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1 flex items-center gap-1">Capital Invested <span className="text-[9px] lowercase opacity-70">(net deposits)</span></p>
+            <p className={cn(
+              "text-2xl font-extrabold tracking-tight num transition-all duration-300",
+              isBlurred && "filter blur-md select-none pointer-events-none"
+            )}>{formatCurrency(totalCapitalInvested, homeCurrency)}</p>
+          </div>
+          <div>
+            <p className="text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1 flex items-center gap-1">Book Value <span className="text-[9px] lowercase opacity-70">(inc. reinvestments)</span></p>
             <p className={cn(
               "text-2xl font-extrabold tracking-tight num transition-all duration-300",
               isBlurred && "filter blur-md select-none pointer-events-none"
@@ -906,6 +1192,61 @@ export default function Holdings() {
               No asset allocation data
             </div>
           )}
+        </div>
+      </div>
+
+      {/* Period Change Cards for Current Holdings */}
+      <div className="mb-4">
+        <div className="flex flex-wrap items-center justify-between mb-3 gap-2">
+          <h2 className="text-xs font-bold text-muted-foreground uppercase tracking-widest">Current Holdings Performance</h2>
+          {missingSymbolsToFix.length > 0 && (
+            <Button variant="ghost" size="sm" className="text-amber-500 hover:text-amber-600 h-7" onClick={() => setShowMissingSymbolsModal(true)}>
+              <AlertTriangle className="h-3.5 w-3.5 mr-1.5" />
+              {missingSymbolsToFix.length} Missing Symbol{missingSymbolsToFix.length !== 1 ? 's' : ''}
+            </Button>
+          )}
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-4">
+          {([
+            { label: '1 Month', key: '1mo' },
+            { label: '3 Months', key: '3mo' },
+            { label: '6 Months', key: '6mo' },
+            { label: 'YTD', key: 'ytd' },
+            { label: '1 Year', key: '1y' },
+            { label: '3 Years', key: '3y' },
+            { label: '5 Years', key: '5y' }
+          ] as const).map(({ label, key }) => {
+            const val = changes[key];
+            if (!val || val.loading) {
+              return (
+                <div key={key} className="p-3 rounded-lg border bg-card/30 flex flex-col items-center justify-center min-h-[72px]">
+                  <div className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest mb-1">{label}</div>
+                  <RefreshCw className="h-3.5 w-3.5 animate-spin text-muted-foreground/50" />
+                </div>
+              );
+            }
+            if (val.pct === null || val.pct === undefined) {
+              return (
+                <div key={key} className="p-3 rounded-lg border bg-card/30 flex flex-col items-center justify-center min-h-[72px]">
+                  <div className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest mb-1">{label}</div>
+                  <span className="text-xs text-muted-foreground/60 font-medium">N/A</span>
+                </div>
+              );
+            }
+            const isPos = val.pct >= 0;
+            return (
+              <div key={key} className="p-3 rounded-lg border bg-card/60 flex flex-col items-center justify-center shadow-sm min-h-[72px]">
+                <div className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest mb-1">{label}</div>
+                <div className={cn("text-base font-bold flex items-center gap-1", isPos ? "text-emerald-500" : "text-rose-500")}>
+                  {isPos ? <TrendingUp className="h-3.5 w-3.5" /> : <TrendingDown className="h-3.5 w-3.5" />}
+                  {formatPercent(val.pct)}
+                </div>
+                <div className={cn("text-[10px] font-medium opacity-80", isPos ? "text-emerald-500" : "text-rose-500")}>
+                  {isPos ? '+' : ''}{formatCurrency(val.dollar || 0, homeCurrency as any)}
+                </div>
+              </div>
+            );
+          })}
         </div>
       </div>
 
@@ -1082,11 +1423,11 @@ export default function Holdings() {
                     {renderAssetClassBadges(h.sec)}
                   </td>
                   <td className="px-3 py-2 text-right font-mono text-xs">{formatNumber(h.shares, 4)}</td>
-                  <td className="px-3 py-2 text-right font-mono text-xs">{formatCurrency(h.averageCost, h.acct?.currency as 'CAD' | 'USD')}</td>
+                  <td className="px-3 py-2 text-right font-mono text-xs">{formatCurrency(h.averageCost, (h.sec?.currency || h.acct?.currency) as 'CAD' | 'USD')}</td>
                   <td className="px-3 py-2 text-right font-mono text-xs">
                     <div className={cn("transition-all duration-300", isBlurred && "filter blur-md select-none pointer-events-none")}>
-                      <div>{formatCurrency(h.bookValue, h.acct?.currency as 'CAD' | 'USD')}</div>
-                      {(h.acct?.currency !== homeCurrency) && (
+                      <div>{formatCurrency(h.bookValue, (h.sec?.currency || h.acct?.currency) as 'CAD' | 'USD')}</div>
+                      {((h.sec?.currency || h.acct?.currency) !== homeCurrency) && (
                         <div className="text-[9px] text-muted-foreground font-normal">{formatCurrency(h.homeBookValue, homeCurrency)}</div>
                       )}
                     </div>
@@ -1713,6 +2054,50 @@ export default function Holdings() {
           }
         }}
       />
+
+      <Dialog open={showMissingSymbolsModal} onOpenChange={setShowMissingSymbolsModal}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Missing Ticker Symbols</DialogTitle>
+            <DialogDescription>
+              Some of your current holdings don't have ticker symbols. To accurately calculate historical returns, please provide the Yahoo Finance symbols for these assets.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="max-h-[60vh] overflow-y-auto space-y-3 py-2 pr-2">
+            {missingSymbolsToFix.map(sec => (
+              <div key={sec.id} className="flex flex-col gap-1.5 p-3 rounded-lg border bg-muted/30">
+                <p className="text-sm font-medium">{sec.name}</p>
+                <div className="flex gap-2">
+                  <Input 
+                    placeholder="e.g. AAPL, XEQT.TO" 
+                    value={missingSymbolValues[sec.id] || ''}
+                    onChange={e => setMissingSymbolValues({...missingSymbolValues, [sec.id]: e.target.value.toUpperCase()})}
+                    className="h-8"
+                  />
+                  <Button 
+                    size="sm" 
+                    disabled={!missingSymbolValues[sec.id]?.trim()}
+                    onClick={async () => {
+                      const symbol = missingSymbolValues[sec.id]?.trim();
+                      if (symbol) {
+                        await db.securities.update(sec.id, { symbol });
+                        setMissingSymbolValues(prev => {
+                          const next = { ...prev };
+                          delete next[sec.id];
+                          return next;
+                        });
+                        queryClient.invalidateQueries({ queryKey: ['securities'] });
+                      }
+                    }}
+                  >
+                    Save
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

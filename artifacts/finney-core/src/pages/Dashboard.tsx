@@ -5,36 +5,24 @@ import { db } from '@/lib/db';
 import { formatCurrency, formatPercent } from '@/lib/csvUtils';
 import { calculateDollarGainLoss, buildXirrFlows, buildXirrFlowsForPeriod, xirr } from '@workspace/finance-logic';
 import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer, Legend } from 'recharts';
-import { TrendingUp, TrendingDown, RefreshCw, Calendar, ArrowRightLeft, Eye, EyeOff } from 'lucide-react';
+import { TrendingUp, TrendingDown, RefreshCw, Calendar, ArrowRightLeft, Eye, EyeOff, AlertTriangle } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
+import { useQueryClient } from '@tanstack/react-query';
 import { refreshAllPrices, fetchQuotes, fetchHistoricalPrices } from '@/lib/marketData';
 import { cn } from '@/lib/utils';
 import { BenchmarkChart } from '@/components/BenchmarkChart';
 
 const CHART_COLORS = ['#10b981', '#3b82f6', '#f59e0b', '#8b5cf6', '#ef4444', '#06b6d4', '#ec4899'];
 
-type PeriodKey = '1mo' | '3mo' | '6mo' | '1y' | '3y' | '5y' | '10y' | '20y';
-type HistMap = Record<string, number | null>;
-
-const ALL_PERIODS: PeriodKey[] = ['1mo', '3mo', '6mo', '1y', '3y', '5y', '10y', '20y'];
-const PERIOD_DAYS: Record<PeriodKey, number> = {
-  '1mo': 30,
-  '3mo': 91,
-  '6mo': 182,
-  '1y': 365,
-  '3y': 1095,
-  '5y': 1825,
-  '10y': 3650,
-  '20y': 7300,
-};
-
 export default function Dashboard() {
   const { timeAgo, updateRefreshTime } = useRefreshTimer();
   const [refreshing, setRefreshing] = useState(false);
   const [selectedPortfolioId, setSelectedPortfolioId] = useState<string | null>('all');
+  const [selectedAccountId, setSelectedAccountId] = useState<string | null>('all');
   const [isBlurred, setIsBlurred] = useState(() => {
     const remember = localStorage.getItem('finney_remember_blur_state') === 'true';
     if (remember) {
@@ -62,11 +50,7 @@ export default function Dashboard() {
   const [fxAmount, setFxAmount] = useState('');
   const [fxDirection, setFxDirection] = useState<'CAD_TO_USD' | 'USD_TO_CAD'>('CAD_TO_USD');
 
-  // Historical prices state
-  const [histPrices, setHistPrices] = useState<Record<PeriodKey, HistMap>>(
-    () => Object.fromEntries(ALL_PERIODS.map(p => [p, {}])) as Record<PeriodKey, HistMap>
-  );
-  const [histLoading, setHistLoading] = useState(false);
+  const queryClient = useQueryClient();
 
   const portfoliosQuery = usePortfolios();
   const accountsQuery = useAccounts();
@@ -110,9 +94,15 @@ export default function Dashboard() {
   const securityMap = new Map((securities || []).map(s => [s.id, s]));
   const accountMap = new Map((accounts || []).map(a => [a.id, a]));
 
-  const filteredAccounts = (accounts || []).filter(a =>
-    selectedPortfolioId === 'all' || a.portfolioId === selectedPortfolioId
-  );
+  const accountsForPortfolio = (accounts || []).filter(a => {
+    if (selectedPortfolioId !== 'all') {
+      return a.portfolioId === selectedPortfolioId;
+    }
+    return !['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit', 'Expenses'].includes(a.type as string);
+  });
+  const filteredAccounts = selectedAccountId === 'all'
+    ? accountsForPortfolio
+    : accountsForPortfolio.filter(a => a.id === selectedAccountId);
   const filteredAccountIds = new Set(filteredAccounts.map(a => a.id));
   const filteredHoldings = (holdings || []).filter(h => filteredAccountIds.has(h.accountId));
 
@@ -149,26 +139,46 @@ export default function Dashboard() {
       dayChange = rawDayChange;
     }
     
-    const gain = marketValue - bookVal;
-    const gainPct = bookVal > 0 ? (gain / bookVal) * 100 : 0;
+    const bookCcy = sec?.currency || acct?.currency || 'CAD';
+    
+    // Convert book value to account currency first for gain calculation
+    let acctBookVal = bookVal;
+    if (acct) {
+      if (acct.currency === 'CAD' && bookCcy === 'USD') {
+        acctBookVal *= (usdCadRate || 1);
+      } else if (acct.currency === 'USD' && bookCcy === 'CAD') {
+        acctBookVal /= (usdCadRate || 1);
+      }
+    }
+    const gain = marketValue - acctBookVal;
+    const gainPct = acctBookVal > 0 ? (gain / acctBookVal) * 100 : 0;
     
     // Add to totals, converting everything to homeCurrency
-      let baseBook = bookVal;
-      let baseMarket = marketValue;
-      let baseDayChange = dayChange;
-      
-      if (acct?.currency !== homeCurrency) {
-        const rate = usdCadRate || 1;
-        if (homeCurrency === 'CAD' && acct?.currency === 'USD') {
-          baseBook *= rate; baseMarket *= rate; baseDayChange *= rate;
-        } else if (homeCurrency === 'USD' && acct?.currency === 'CAD') {
-          baseBook /= rate; baseMarket /= rate; baseDayChange /= rate;
-        }
+    let baseBook = bookVal;
+    let baseMarket = marketValue;
+    let baseDayChange = dayChange;
+    
+    const rate = usdCadRate || 1;
+    
+    if (bookCcy !== homeCurrency) {
+      if (homeCurrency === 'CAD' && bookCcy === 'USD') {
+        baseBook *= rate;
+      } else if (homeCurrency === 'USD' && bookCcy === 'CAD') {
+        baseBook /= rate;
       }
-      
-      totalBookValue += baseBook;
-      totalMarketValue += baseMarket;
-      todayChange += baseDayChange;
+    }
+    
+    if (acct?.currency !== homeCurrency) {
+      if (homeCurrency === 'CAD' && acct?.currency === 'USD') {
+        baseMarket *= rate; baseDayChange *= rate;
+      } else if (homeCurrency === 'USD' && acct?.currency === 'CAD') {
+        baseMarket /= rate; baseDayChange /= rate;
+      }
+    }
+    
+    totalBookValue += baseBook;
+    totalMarketValue += baseMarket;
+    todayChange += baseDayChange;
     
     return { ...h, sec, price, marketValue, gain, gainPct, dayChange, dayChangePct };
   });
@@ -197,92 +207,34 @@ export default function Dashboard() {
   const xirrFlows = buildXirrFlows(filteredTx, totalPortfolioValue);
   const mwr = xirr(xirrFlows);
 
-  // Fetch historical prices whenever the tickers in view change
-  const symbolList = holdingDetails.map(h => h.sec?.symbol).filter(Boolean).join(',');
-
   // Stable positions array for BenchmarkChart (avoids re-render loops)
-  const sharesKey = filteredHoldings.map(h => h.shares).join(',');
   const positions = useMemo(() =>
     holdingDetails
       .filter(h => h.sec?.symbol && h.shares > 0)
       .map(h => ({ symbol: h.sec!.symbol, shares: h.shares })),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [symbolList, sharesKey]
+    [holdingDetails]
   );
-  const loadHistoricalPrices = useCallback(async (symbols: string[]) => {
-    if (symbols.length === 0) return;
-    setHistLoading(true);
-    const results = await Promise.all(
-      ALL_PERIODS.map(async (p) => [p, await fetchHistoricalPrices(symbols, p)] as const)
-    );
-    setHistPrices(Object.fromEntries(results) as Record<PeriodKey, HistMap>);
-    setHistLoading(false);
-  }, []);
-
-  useEffect(() => {
-    const symbols = symbolList ? symbolList.split(',') : [];
-    void loadHistoricalPrices(symbols);
-  }, [symbolList, loadHistoricalPrices]);
-
-  // Compute dollar change for a historical period
-  function periodChange(histMap: HistMap): { dollar: number; pct: number; histValue: number } | null {
-    if (Object.keys(histMap).length === 0) return null;
-    let histValue = cashTotal; // cash unchanged
-    let hasPrices = false;
-    for (const h of filteredHoldings) {
-      const sec = securityMap.get(h.securityId);
-      const shares = Number(h.shares) || 0;
-      const avgCost = Number(h.averageCost) || 0;
-      const bv = (h.bookValue !== null && h.bookValue !== undefined && !isNaN(Number(h.bookValue))) ? Number(h.bookValue) : (shares * avgCost);
-      if (!sec) { histValue += bv; continue; }
-      const hp = histMap[sec.symbol];
-      const acct = accountMap.get(h.accountId);
-      if (hp !== null && hp !== undefined) {
-        let val = shares * hp;
-        // Convert to account currency
-        const priceCcy = sec.currency; // Approximate past currency
-        if (priceCcy === 'USD' && acct?.currency === 'CAD') val *= (usdCadRate || 1);
-        const rate = usdCadRate || 1;
-        if (acct?.currency !== homeCurrency) {
-          if (homeCurrency === 'CAD' && acct?.currency === 'USD') val *= rate;
-          else if (homeCurrency === 'USD' && acct?.currency === 'CAD') val /= rate;
-        }
-        histValue += val;
-        hasPrices = true;
-      } else {
-        let fallback = bv;
-        const rate = usdCadRate || 1;
-        if (acct?.currency !== homeCurrency) {
-          if (homeCurrency === 'CAD' && acct?.currency === 'USD') fallback *= rate;
-          else if (homeCurrency === 'USD' && acct?.currency === 'CAD') fallback /= rate;
-        }
-        histValue += fallback;
-      }
-    }
-    if (!hasPrices) return null;
-    const dollar = totalPortfolioValue - histValue;
-    const pct = histValue > 0 ? (dollar / histValue) * 100 : 0;
-    return { dollar, pct, histValue };
-  }
 
   const todayChangePct = (totalPortfolioValue - todayChange) > 0
     ? (todayChange / (totalPortfolioValue - todayChange)) * 100
     : 0;
 
-  // Build changes with per-period XIRR
-  const changes: Record<string, { dollar?: number | null; pct?: number | null; xirrPct?: number | null; loading: boolean }> = {
-    '1d': { dollar: todayChange, pct: todayChangePct, loading: false },
-  };
-  for (const p of ALL_PERIODS) {
-    const pc = periodChange(histPrices[p]);
-    let xirrPct: number | null = null;
-    if (pc && pc.histValue > 0) {
-      const startDate = new Date(Date.now() - PERIOD_DAYS[p] * 24 * 60 * 60 * 1000);
-      const flows = buildXirrFlowsForPeriod(filteredTx as any, startDate, pc.histValue, totalPortfolioValue);
-      xirrPct = xirr(flows);
-      if (xirrPct !== null) xirrPct = xirrPct * 100;
+  // Calculate Total Capital Invested
+  let totalCapitalInvested = 0;
+  for (const tx of filteredTx) {
+    const typeLower = tx.type.toLowerCase();
+    const isCAD = accountMap.get(tx.accountId)?.currency === 'CAD';
+    const ccy = tx.currency || (isCAD ? 'CAD' : 'USD');
+    let val = tx.amount || 0;
+    if (ccy !== homeCurrency) val = homeCurrency === 'CAD' ? val * (usdCadRate || 1) : val / (usdCadRate || 1);
+
+    if (['contribution', 'transfer in', 'deposit'].includes(typeLower)) {
+      totalCapitalInvested += Math.abs(val);
+    } else if (['withdrawal', 'transfer out'].includes(typeLower)) {
+      totalCapitalInvested -= Math.abs(val);
+    } else if (typeLower === 'cash') {
+      totalCapitalInvested += val;
     }
-    changes[p] = { dollar: pc?.dollar, pct: pc?.pct, xirrPct, loading: histLoading };
   }
 
   // Asset allocation by assetClass / assetAllocations
@@ -328,9 +280,6 @@ export default function Dashboard() {
       const qs = await fetchQuotes(['USDCAD=X']);
       const q = qs.find(x => x.symbol === 'USDCAD=X');
       if (q) setUsdCadRate(q.price);
-      // Reload historical
-      const symbols = symbolList ? symbolList.split(',') : [];
-      await loadHistoricalPrices(symbols);
     } finally {
       setRefreshing(false);
     }
@@ -377,32 +326,31 @@ export default function Dashboard() {
           </button>
         </div>
         <div className="flex items-center gap-3">
-          <div className="flex gap-1 flex-wrap">
-            {(portfolios || []).map(p => (
-              <button
-                key={p.id}
-                onClick={() => setSelectedPortfolioId(p.id)}
-                className={cn(
-                  'px-3 py-1.5 rounded-md text-sm font-medium transition-colors',
-                  selectedPortfolioId === p.id
-                    ? 'bg-primary text-primary-foreground'
-                    : 'bg-muted text-muted-foreground hover:bg-muted/80'
-                )}
-              >
-                {p.name}
-              </button>
-            ))}
-            <button
-              onClick={() => setSelectedPortfolioId('all')}
-              className={cn(
-                'px-3 py-1.5 rounded-md text-sm font-medium transition-colors',
-                selectedPortfolioId === 'all'
-                  ? 'bg-primary text-primary-foreground'
-                  : 'bg-muted text-muted-foreground hover:bg-muted/80'
-              )}
+          <div className="flex gap-2 flex-wrap">
+            <select
+              value={selectedPortfolioId || 'all'}
+              onChange={(e) => {
+                setSelectedPortfolioId(e.target.value);
+                setSelectedAccountId('all');
+              }}
+              className="bg-background border border-border text-foreground text-sm rounded-md focus:ring-primary focus:border-primary block p-1.5"
             >
-              All
-            </button>
+              <option value="all">All Portfolios</option>
+              {(portfolios || []).map(p => (
+                <option key={p.id} value={p.id}>{p.name}</option>
+              ))}
+            </select>
+            
+            <select
+              value={selectedAccountId || 'all'}
+              onChange={(e) => setSelectedAccountId(e.target.value)}
+              className="bg-background border border-border text-foreground text-sm rounded-md focus:ring-primary focus:border-primary block p-1.5 max-w-[200px]"
+            >
+              <option value="all">All Accounts</option>
+              {(accountsForPortfolio || []).map(a => (
+                <option key={a.id} value={a.id}>{a.name}</option>
+              ))}
+            </select>
           </div>
           <Button variant="outline" size="sm" onClick={handleRefreshPrices} disabled={refreshing}>
             <RefreshCw className={cn('h-3.5 w-3.5 mr-1.5', refreshing && 'animate-spin')} />
@@ -438,6 +386,16 @@ export default function Dashboard() {
               isBlurred && "filter blur-md select-none pointer-events-none"
             )}>{formatCurrency(totalBookValue, homeCurrency as "CAD" | "USD")}</p>
             <p className="text-xs text-muted-foreground mt-2 font-medium">Adjusted cost base</p>
+          </CardContent>
+        </Card>
+        <Card className="glass-card hover:scale-[1.02] hover:-translate-y-1 transition-all duration-300">
+          <CardContent className="p-5">
+            <p className="text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1">Capital Invested</p>
+            <p className={cn(
+              "text-2xl font-extrabold tracking-tight num transition-all duration-300",
+              isBlurred && "filter blur-md select-none pointer-events-none"
+            )}>{formatCurrency(totalCapitalInvested, homeCurrency as "CAD" | "USD")}</p>
+            <p className="text-xs text-muted-foreground mt-2 font-medium">Net contributions</p>
           </CardContent>
         </Card>
         <Card className={cn("glass-card hover:scale-[1.02] hover:-translate-y-1 transition-all duration-300", totalGain >= 0 ? "bg-gradient-to-br from-emerald-500/5 to-emerald-600/5 border-emerald-500/20" : "bg-gradient-to-br from-rose-500/5 to-rose-600/5 border-rose-500/20")}>
@@ -485,64 +443,6 @@ export default function Dashboard() {
         </Card>
       </div>
 
-      {/* Period Change Cards */}
-      <div>
-        <h2 className="text-xs font-bold text-muted-foreground uppercase tracking-widest mb-4">Portfolio Performance</h2>
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-9 gap-4">
-          {([
-            { label: '1 Day', key: '1d' },
-            { label: '1 Month', key: '1mo' },
-            { label: '3 Months', key: '3mo' },
-            { label: '6 Months', key: '6mo' },
-            { label: '1 Year', key: '1y' },
-            { label: '3 Years', key: '3y' },
-            { label: '5 Years', key: '5y' },
-            { label: '10 Years', key: '10y' },
-            { label: '20 Years', key: '20y' },
-          ] as const).map(({ label, key }) => {
-            const c = changes[key];
-            const loading = key !== '1d' && histLoading;
-            const hasData = c && c.dollar !== undefined && c.dollar !== null;
-            const dollar = hasData ? (c.dollar as number) : 0;
-            const pct = hasData ? (c.pct as number) : 0;
-            const isPositive = dollar >= 0;
-            return (
-              <Card key={key} className={cn("glass-card hover:scale-[1.02] hover:-translate-y-1 transition-all duration-300", hasData && isPositive ? "bg-gradient-to-br from-emerald-500/5 to-emerald-600/5 border-emerald-500/20" : hasData && !isPositive ? "bg-gradient-to-br from-rose-500/5 to-rose-600/5 border-rose-500/20" : "")}>
-                <CardContent className="p-4 flex flex-col justify-between h-full min-h-[110px]">
-                  <div>
-                    <p className="text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1">{label}</p>
-                    {loading ? (
-                      <div className="mt-2 space-y-2">
-                        <div className="h-7 w-24 bg-muted animate-pulse rounded" />
-                        <div className="h-4 w-16 bg-muted animate-pulse rounded" />
-                      </div>
-                    ) : hasData ? (
-                      <>
-                        <p className={cn('text-xl font-extrabold tracking-tight num', isPositive ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400')}>
-                          {isPositive ? '+' : ''}{formatCurrency(dollar, homeCurrency as "CAD" | "USD")}
-                        </p>
-                        <div className="flex flex-col gap-1.5 mt-2">
-                          <div className={cn("inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold num w-fit", isPositive ? "bg-emerald-500/20 text-emerald-700 dark:text-emerald-400" : "bg-rose-500/20 text-rose-700 dark:text-rose-400")}>
-                            {isPositive ? <TrendingUp className="h-2.5 w-2.5 flex-shrink-0" /> : <TrendingDown className="h-2.5 w-2.5 flex-shrink-0" />}
-                            {isPositive ? '+' : ''}{formatPercent(pct)}
-                          </div>
-                          {key !== '1d' && c.xirrPct !== null && c.xirrPct !== undefined && !isNaN(c.xirrPct) && (
-                            <span className="text-[9px] text-muted-foreground font-semibold uppercase tracking-wider">
-                              XIRR: {c.xirrPct >= 0 ? '+' : ''}{formatPercent(c.xirrPct)}
-                            </span>
-                          )}
-                        </div>
-                      </>
-                    ) : (
-                      <p className="text-xl font-extrabold mt-1 text-muted-foreground/50 tracking-tight">—</p>
-                    )}
-                  </div>
-                </CardContent>
-              </Card>
-            );
-          })}
-        </div>
-      </div>
 
       {/* Benchmark Comparison Chart */}
       <BenchmarkChart positions={positions} cashTotal={cashTotal} />

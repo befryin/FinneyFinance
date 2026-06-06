@@ -680,17 +680,10 @@ export default function SettingsPage() {
       } else if (clearScope.type === 'account' && clearScope.id) {
         const acct = accounts.find(a => a.id === clearScope.id);
         const isBanking = acct && ['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit', 'Expenses'].includes(acct.type);
+        await apiFetch(`/finance/accounts/${clearScope.id}/clear-transactions`, { method: 'POST' });
         if (isBanking) {
-          const txs = await db.ledgerTransactions.where('accountId').equals(clearScope.id).toArray();
-          const txIds = txs.map((t: any) => t.id);
-          if (txIds.length > 0) {
-            await db.ledgerSplits.where('transactionId').anyOf(txIds).delete();
-          }
-          await db.ledgerTransactions.where('accountId').equals(clearScope.id).delete();
           toast({ title: 'Banking transactions cleared' });
         } else {
-          await db.transactions.where('accountId').equals(clearScope.id).delete();
-          await db.holdings.where('accountId').equals(clearScope.id).delete();
           toast({ title: 'Account transactions cleared' });
         }
       }

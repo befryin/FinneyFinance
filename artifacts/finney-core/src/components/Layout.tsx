@@ -2,7 +2,7 @@ import { Link, useLocation } from 'wouter';
 import {
   LayoutDashboard, Briefcase, TrendingUp, List, Upload, Download,
   PieChart, BarChart3, Wallet, Settings, ChevronRight, ChevronLeft, Calculator,
-  Landmark, ReceiptText, Tags, LogOut, LayoutGrid, DollarSign, ClipboardList
+  Landmark, ReceiptText, Tags, LogOut, LayoutGrid, DollarSign, ClipboardList, Home
 } from 'lucide-react';
 // Version is injected via Vite define
 import { useState, useEffect } from 'react';
@@ -11,7 +11,7 @@ import { APP_NAME } from '@/config';
 import { useAuth } from '@/contexts/AuthContext';
 
 const OVERVIEW_NAV_ITEMS = [
-  { path: '/', label: 'Overview', icon: LayoutDashboard },
+  { path: '/', label: 'Home', icon: Home },
 ];
 
 const INVESTMENT_NAV_ITEMS = [
@@ -77,7 +77,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           <div>
             {!isSidebarCollapsed && (
               <button onClick={() => toggleSection('overview')} className="w-full flex items-center justify-between px-3 mb-3 group">
-                <span className="text-[11px] font-bold text-sidebar-foreground/40 uppercase tracking-widest whitespace-nowrap overflow-hidden group-hover:text-sidebar-foreground/70 transition-colors">Overview</span>
+                <span className="text-[11px] font-bold text-sidebar-foreground/40 uppercase tracking-widest whitespace-nowrap overflow-hidden group-hover:text-sidebar-foreground/70 transition-colors">Home</span>
                 <ChevronRight className={cn("h-3.5 w-3.5 text-sidebar-foreground/40 group-hover:text-sidebar-foreground/70 transition-transform", !collapsedSections['overview'] ? "rotate-90" : "")} />
               </button>
             )}

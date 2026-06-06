@@ -11,6 +11,7 @@ export type NewsItem = {
   publisher: string;
   link: string;
   providerPublishTime: number;
+  snippet?: string;
 };
 
 export function MarketNews({ refreshTrigger = 0 }: { refreshTrigger?: number }) {
@@ -138,15 +139,18 @@ export function MarketNews({ refreshTrigger = 0 }: { refreshTrigger?: number }) 
                   <button
                     key={item.uuid}
                     onClick={() => setActiveLink(item.link)}
-                    className="w-full text-left block p-4 hover:bg-muted/50 transition-colors"
+                    className="w-full text-left block p-4 hover:bg-muted/50 transition-colors group"
                   >
-                    <div className="text-sm font-medium leading-tight mb-2 line-clamp-3">
-                      {item.title}
-                    </div>
-                    <div className="flex items-center justify-between text-[11px] text-muted-foreground font-medium uppercase tracking-wider">
-                      <span>{item.publisher}</span>
+                    <div className="flex items-center justify-between text-[10px] text-muted-foreground font-medium uppercase tracking-wider mb-1.5">
+                      <span className="text-primary/80 font-bold">{item.publisher}</span>
                       <span>{timeString}</span>
                     </div>
+                    <div className="text-sm font-semibold leading-snug mb-1.5 line-clamp-2 group-hover:text-primary transition-colors">
+                      {item.title}
+                    </div>
+                    {item.snippet && (
+                      <div className="text-xs text-muted-foreground line-clamp-2 leading-relaxed" dangerouslySetInnerHTML={{ __html: item.snippet.substring(0, 150) + (item.snippet.length > 150 ? '...' : '') }} />
+                    )}
                   </button>
                 );
               })}

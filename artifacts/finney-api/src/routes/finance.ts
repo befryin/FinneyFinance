@@ -1401,4 +1401,50 @@ router.post("/accounts/:accountId/apply-cds-ledger", async (req: AuthRequest, re
   }
 });
 
+router.post("/import-tddi/process", async (req: AuthRequest, res) => {
+  const { directory } = req.body;
+  if (!directory) {
+    res.status(400).json({ error: "Missing directory path" });
+    return;
+  }
+
+  const resolvedDir = path.resolve(directory);
+  if (!fs.existsSync(resolvedDir)) {
+    res.status(400).json({ error: `Directory not found: ${directory}` });
+    return;
+  }
+
+  res.setHeader("Content-Type", "application/json-stream");
+  res.setHeader("Cache-Control", "no-cache");
+  res.setHeader("Connection", "keep-alive");
+
+  logger.info(`Starting TD Statement PDF parse process in dir ${resolvedDir}`);
+
+  const { spawn } = require("child_process");
+  const readline = require("readline");
+  const scriptPath = path.join(process.cwd(), "scripts", "parse_tddi.py");
+
+  const pyProcess = spawn("python", [scriptPath, resolvedDir]);
+
+  const rl = readline.createInterface({
+    input: pyProcess.stdout,
+    terminal: false
+  });
+
+  rl.on("line", (line: string) => {
+    res.write(line + "\n");
+  });
+
+  pyProcess.stderr.on("data", (data: any) => {
+    logger.error(`TDDI Parser Python Stderr: ${data.toString()}`);
+  });
+
+  pyProcess.on("close", (code: number) => {
+    logger.info(`TDDI Parser Python process exited with code ${code}`);
+    res.end();
+  });
+});
+
+
 export default router;
+

@@ -1,7 +1,7 @@
 import { useState, useCallback, useRef, useEffect, useMemo } from 'react';
 import { db, type Transaction } from '@/lib/db';
 import { parseCSV, parseDate, type ColumnMapping } from '@/lib/csvUtils';
-import { Upload, ChevronRight, ChevronLeft, ChevronsLeft, ChevronsRight, Check, AlertCircle, Wand2 } from 'lucide-react';
+import { Upload, ChevronRight, ChevronLeft, ChevronsLeft, ChevronsRight, Check, AlertCircle, Wand2, RefreshCw, Terminal } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -40,7 +40,9 @@ const APP_FIELDS = [
   { key: 'splitRatio', label: 'Split Ratio (e.g. 2 for 2:1)', required: false },
 ] as const;
 
-type Step = 'upload' | 'map' | 'map-actions' | 'resolve-symbols' | 'preview' | 'done';
+
+
+type Step = 'upload' | 'associate' | 'map' | 'map-actions' | 'resolve-symbols' | 'preview' | 'done';
 
 type ParsedRow = {
   originalIndex: number;
@@ -85,6 +87,16 @@ export default function ImportPage() {
   const [importing, setImporting] = useState(false);
   const [autoMapCash, setAutoMapCash] = useState(true);
   const [commissionIncludedInAmount, setCommissionIncludedInAmount] = useState(false);
+
+  // TDDI states
+  const [importSource, setImportSource] = useState<'csv' | 'tddi'>('csv');
+  const [pdfDirectory, setPdfDirectory] = useState('');
+  const [isScanning, setIsScanning] = useState(false);
+  const [scanLogs, setScanLogs] = useState<string[]>([]);
+  const [scannedStatements, setScannedStatements] = useState<any[]>([]);
+  const [tddiParsedTransactions, setTddiParsedTransactions] = useState<Record<string, ParsedRow[]>>({});
+  const [existingTransactionsMap, setExistingTransactionsMap] = useState<Record<string, Transaction[]>>({});
+  const [activeAccountTabId, setActiveAccountTabId] = useState<string>('');
 
   // Resolution state
   const [symbolResolutions, setSymbolResolutions] = useState<Record<string, string>>(() => {
@@ -299,6 +311,379 @@ export default function ImportPage() {
     }));
     setShowSaveTemplateDialog(false);
     toast({ title: 'Template saved' });
+  }
+
+  async function runTddiScan() {
+    if (!pdfDirectory.trim()) {
+      toast({ title: 'Directory path required', variant: 'destructive' });
+      return;
+    }
+    setIsScanning(true);
+    setScanLogs([]);
+    setScannedStatements([]);
+    try {
+      const response = await fetch(`/api/finance/import-tddi/process`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ directory: pdfDirectory.trim() }),
+      });
+
+      if (!response.ok) {
+        const errJson = await response.json();
+        throw new Error(errJson.error || 'Failed to start scanning');
+      }
+
+      const reader = response.body?.getReader();
+      if (!reader) throw new Error('No stream reader available');
+
+      const decoder = new TextDecoder();
+      let buffer = '';
+      const statements: any[] = [];
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() || '';
+
+        for (const line of lines) {
+          if (!line.trim()) continue;
+          try {
+            const data = JSON.parse(line);
+            if (data.status === 'processing') {
+              setScanLogs(prev => [...prev, `[Processing] Parsing ${data.filename}...`]);
+            } else if (data.status === 'completed') {
+              let autoAccountId = '';
+              if (data.accountNumber) {
+                const found = accounts.find(a => 
+                  a.name.replace(/[^a-zA-Z0-9]/g, '').toLowerCase().includes(data.accountNumber.toLowerCase()) || 
+                  (a.institution && a.institution.toLowerCase().includes(data.accountNumber.toLowerCase()))
+                );
+                if (found) {
+                  autoAccountId = found.id;
+                }
+              }
+              if (!autoAccountId && accounts.length > 0) {
+                const investAccs = accounts.filter(a => !['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit', 'Expenses'].includes(a.type as string));
+                if (investAccs.length === 1) {
+                  autoAccountId = investAccs[0].id;
+                }
+              }
+
+              statements.push({
+                ...data,
+                associatedAccountId: autoAccountId,
+                selected: true
+              });
+              setScanLogs(prev => [
+                ...prev,
+                `[Success] Extracted ${data.transactions.length} transactions from ${data.filename} (Acct: ${data.accountNumber || 'Unknown'}, Year: ${data.year || 'Unknown'}).`
+              ]);
+            } else if (data.status === 'error') {
+              setScanLogs(prev => [
+                ...prev,
+                `[Error] Failed parsing ${data.filename || ''}: ${data.error}`
+              ]);
+            } else if (data.status === 'done') {
+              setScanLogs(prev => [...prev, `[Done] Completed processing all PDFs.`]);
+            }
+          } catch (e) {
+            setScanLogs(prev => [...prev, line]);
+          }
+        }
+      }
+      
+      setScannedStatements(statements);
+      if (statements.length > 0) {
+        toast({ title: `Scanned ${statements.length} statements successfully` });
+        setStep('associate');
+      } else {
+        toast({ title: 'No statements parsed successfully', variant: 'destructive' });
+      }
+    } catch (err: any) {
+      toast({ title: 'Error: ' + err.message, variant: 'destructive' });
+      setScanLogs(prev => [...prev, `[Exception] ${err.message}`]);
+    } finally {
+      setIsScanning(false);
+    }
+  }
+
+
+
+  async function loadTddiPreview() {
+    setImporting(true);
+    try {
+      const map: Record<string, Transaction[]> = {};
+      for (const stmt of scannedStatements) {
+        if (stmt.selected && stmt.associatedAccountId && !map[stmt.associatedAccountId]) {
+          const txs = await apiFetch(`/finance/accounts/${stmt.associatedAccountId}/transactions`);
+          map[stmt.associatedAccountId] = txs;
+        }
+      }
+      setExistingTransactionsMap(map);
+
+      const initialParsed: Record<string, ParsedRow[]> = {};
+      let globalIndex = 0;
+      const secBySymbol = new Map((securities || []).map(s => [s.symbol.toUpperCase(), s]));
+
+      scannedStatements.forEach(stmt => {
+        if (!stmt.selected || !stmt.associatedAccountId) return;
+        const accId = stmt.associatedAccountId;
+        if (!initialParsed[accId]) {
+          initialParsed[accId] = [];
+        }
+
+        stmt.transactions.forEach((tx: any) => {
+          globalIndex++;
+          const date = tx.date;
+          const rawType = tx.activity;
+
+          let typeStr = rawType;
+          if (rawType === 'ReInvDiv') typeStr = 'Reinvested Dividend';
+          else if (rawType === 'Div') typeStr = 'Dividend';
+          else if (rawType === 'IntInc') typeStr = 'Interest';
+          else if (rawType === 'Cash') {
+            typeStr = tx.amount >= 0 ? 'Contribution' : 'Withdrawal';
+          }
+
+          const symbol = tx.description ? tx.description.trim().toUpperCase() : '';
+          const isSecurityTx = ['Buy', 'Sell', 'Dividend', 'Reinvested Dividend', 'Return of Capital', 'Capital Gain Distribution', 'Stock Lending'].includes(typeStr);
+
+          let securityName = '';
+          if (symbol) {
+            const sec = secBySymbol.get(symbol);
+            if (sec) {
+              securityName = sec.name;
+            }
+          }
+
+          const amount = Math.abs(tx.amount || 0);
+          const shares = tx.quantity || undefined;
+          const price = tx.price || undefined;
+          const commission = tx.commission || undefined;
+
+          let error: string | undefined;
+          if (!date) error = 'Invalid date';
+          if (!amount && amount !== 0) error = 'Invalid amount';
+
+          const row: ParsedRow = {
+            originalIndex: globalIndex,
+            date,
+            type: typeStr,
+            amount,
+            symbol: isSecurityTx ? symbol : undefined,
+            securityName: isSecurityTx ? securityName : undefined,
+            shares,
+            price,
+            commission,
+            currency: 'CAD',
+            valid: !error,
+            error
+          };
+
+          initialParsed[accId].push(row);
+        });
+      });
+
+      const finalParsed: Record<string, ParsedRow[]> = {};
+      const uniqueAccIds = Object.keys(initialParsed);
+      
+      uniqueAccIds.forEach(accId => {
+        const rows = initialParsed[accId];
+        const accTxs = map[accId] || [];
+
+        const amountMap = new Map<number, Transaction[]>();
+        accTxs.forEach(t => {
+          const key = Math.abs(t.amount);
+          let list = amountMap.get(key);
+          if (!list) {
+            list = [];
+            amountMap.set(key, list);
+          }
+          list.push(t);
+        });
+
+        finalParsed[accId] = rows.map(r => {
+          if (!r.valid) return { ...r, isDuplicate: false };
+
+          const resolvedSym = r.symbol ? r.symbol.toUpperCase() : undefined;
+          const sec = resolvedSym ? securities.find(s => s.symbol.toUpperCase() === resolvedSym) : undefined;
+          const secId = sec?.id || null;
+
+          const candidates = amountMap.get(Math.abs(r.amount)) || [];
+          const dup = candidates.find(t => {
+            const days = getDaysDiff(t.date, r.date || '');
+            if (days > 1.05) return false;
+            if (t.type.toLowerCase() !== r.type.toLowerCase()) return false;
+            if (t.securityId !== secId) return false;
+
+            const tShares = t.shares || 0;
+            const rShares = r.shares || 0;
+            if (Math.abs(tShares - rShares) > 0.00001) return false;
+
+            return true;
+          });
+
+          return {
+            ...r,
+            isDuplicate: !!dup,
+            duplicateOf: dup ? `${dup.date} - ${dup.type} ${dup.shares || 0} shares (${dup.amount})` : undefined
+          };
+        });
+      });
+
+      setTddiParsedTransactions(finalParsed);
+
+      const initialSelected = new Set<number>();
+      Object.keys(finalParsed).forEach(accId => {
+        finalParsed[accId].forEach(r => {
+          if (r.valid && !r.isDuplicate) {
+            initialSelected.add(r.originalIndex);
+          }
+        });
+      });
+      setSelectedRowIndices(initialSelected);
+
+      if (uniqueAccIds.length > 0) {
+        setActiveAccountTabId(uniqueAccIds[0]);
+      }
+
+      setStep('preview');
+    } catch (err: any) {
+      console.error(err);
+      toast({ title: 'Error loading preview', description: err.message, variant: 'destructive' });
+    } finally {
+      setImporting(false);
+    }
+  }
+
+  async function doTddiImport(targetAccountId?: string) {
+    try {
+      setImporting(true);
+      setImportProgress(0);
+      await new Promise(r => setTimeout(r, 10));
+
+      const secBySymbol = new Map((securities || []).map(s => [s.symbol.toUpperCase(), s]));
+      const accountsToImport = targetAccountId ? [targetAccountId] : uniqueAssociatedAccountIds;
+      const allRowsToImport: { accountId: string; row: ParsedRow }[] = [];
+      
+      accountsToImport.forEach(accId => {
+        const rows = tddiParsedTransactions[accId] || [];
+        rows.forEach(r => {
+          if (r.valid && selectedRowIndices.has(r.originalIndex)) {
+            allRowsToImport.push({ accountId: accId, row: r });
+          }
+        });
+      });
+
+      if (allRowsToImport.length === 0) {
+        toast({ title: 'No transactions selected for import', variant: 'destructive' });
+        setImporting(false);
+        return;
+      }
+
+      const missingSymbols = new Map<string, { name: string; currency?: 'CAD' | 'USD' }>();
+      allRowsToImport.forEach(({ row: r }) => {
+        if (r.symbol && !secBySymbol.has(r.symbol)) {
+          if (!missingSymbols.has(r.symbol) || r.securityName) {
+            missingSymbols.set(r.symbol, {
+              name: r.securityName || '',
+              currency: r.currency
+            });
+          }
+        }
+      });
+
+      const newSecs: any[] = [];
+      for (const [symbol, info] of Array.from(missingSymbols.entries())) {
+        const isSynthetic = /_S\d{4}$/.test(symbol);
+        let finalName = info.name;
+        if (!finalName) {
+          finalName = isSynthetic ? `Synthetic Security (${symbol})` : `${symbol} (Auto-added)`;
+        }
+        const secType = isSynthetic ? 'Other' as const : 'Stock' as const;
+        const inferredCurrency = info.currency || (symbol.endsWith('.TO') || symbol.endsWith('.V') ? 'CAD' : 'USD');
+
+        const newSec = {
+          id: generateId(),
+          symbol,
+          name: finalName,
+          currency: inferredCurrency,
+          type: secType,
+          assetClass: 'Equity' as const,
+          assetAllocations: inferAssetAllocations(symbol, secType, assetCategories),
+          exchange: isSynthetic ? 'None' : 'Unknown',
+          createdAt: new Date().toISOString(),
+        };
+        newSecs.push(newSec);
+        secBySymbol.set(symbol, newSec as any);
+      }
+
+      if (newSecs.length > 0) {
+        await db.securities.bulkAdd(newSecs);
+      }
+
+      const txs: any[] = allRowsToImport.map(({ accountId, row: r }) => {
+        const sec = r.symbol ? secBySymbol.get(r.symbol) : undefined;
+        return {
+          id: generateId(),
+          accountId,
+          securityId: sec?.id || null,
+          date: r.date!,
+          type: r.type,
+          shares: r.shares ?? null,
+          pricePerShare: r.price ?? null,
+          amount: r.amount,
+          commission: r.commission ?? null,
+          currency: r.currency || sec?.currency || 'CAD',
+          description: r.notes || null,
+          approved: true,
+          createdAt: new Date().toISOString(),
+        };
+      });
+
+      const chunkSize = 250;
+      for (let i = 0; i < txs.length; i += chunkSize) {
+        const chunk = txs.slice(i, i + chunkSize);
+        await db.transactions.bulkAdd(chunk);
+        setImportProgress(Math.round(((i + chunk.length) / txs.length) * 100));
+        await new Promise(r => setTimeout(r, 10));
+      }
+
+      for (const accId of accountsToImport) {
+        try {
+          await apiFetch(`/finance/accounts/${accId}/recalculate-holdings`, { method: 'POST' });
+        } catch (err) {
+          console.error(`Holdings recalculation failed for account ${accId}:`, err);
+        }
+      }
+
+      queryClient.invalidateQueries({ queryKey: ["securities"] }).catch(console.error);
+      for (const accId of accountsToImport) {
+        queryClient.invalidateQueries({ queryKey: ["transactions", accId] }).catch(console.error);
+      }
+      queryClient.invalidateQueries({ queryKey: ["holdings"] }).catch(console.error);
+
+      setImporting(false);
+      setImportProgress(null);
+      setStep('done');
+      toast({ title: `Imported ${txs.length} transactions across ${accountsToImport.length} accounts` });
+    } catch (err: any) {
+      console.error('Import failed', err);
+      toast({ title: 'Import failed', description: err.message || 'An error occurred during import', variant: 'destructive' });
+      setImporting(false);
+      setImportProgress(null);
+    }
+  }
+
+  function handleTabChange(val: string) {
+    setActiveAccountTabId(val);
+    setPreviewPage(0);
+    setFilterTab('all');
   }
 
   const onDrop = useCallback(async (e: React.DragEvent) => {
@@ -622,14 +1007,35 @@ export default function ImportPage() {
     }
   }
 
-  const STEPS: { key: string; label: string }[] = [
-    { key: 'upload', label: 'Upload' },
-    { key: 'map', label: 'Map Columns' },
-    { key: 'map-actions', label: 'Map Actions' },
-    { key: 'resolve-symbols', label: 'Resolve Tickers' },
-    { key: 'preview', label: 'Preview' },
-    { key: 'done', label: 'Complete' },
-  ];
+  const STEPS = useMemo(() => {
+    if (importSource === 'csv') {
+      return [
+        { key: 'upload', label: 'Upload' },
+        { key: 'map', label: 'Map Columns' },
+        { key: 'map-actions', label: 'Map Actions' },
+        { key: 'resolve-symbols', label: 'Resolve Tickers' },
+        { key: 'preview', label: 'Preview' },
+        { key: 'done', label: 'Complete' },
+      ];
+    } else {
+      return [
+        { key: 'upload', label: 'Scan statements' },
+        { key: 'associate', label: 'Associate Accounts' },
+        { key: 'preview', label: 'Preview' },
+        { key: 'done', label: 'Complete' },
+      ];
+    }
+  }, [importSource]);
+
+  const uniqueAssociatedAccountIds = useMemo(() => {
+    const ids = new Set<string>();
+    scannedStatements.forEach(s => {
+      if (s.selected && s.associatedAccountId) {
+        ids.add(s.associatedAccountId);
+      }
+    });
+    return Array.from(ids);
+  }, [scannedStatements]);
 
   const searchedParsed = useMemo(() => {
     let rows = [...processedRowsWithDuplicateStatus];
@@ -680,6 +1086,72 @@ export default function ImportPage() {
     }
     return sortedParsed;
   }, [sortedParsed, filterTab]);
+
+  const displayedTddiRows = useMemo(() => {
+    if (importSource !== 'tddi') return [];
+    let list = [...(tddiParsedTransactions[activeAccountTabId] || [])];
+    
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase().trim();
+      list = list.filter(r => {
+        const symbolMatch = r.symbol?.toLowerCase().includes(q) || false;
+        const typeMatch = r.type?.toLowerCase().includes(q) || false;
+        const amountMatch = r.amount?.toString().includes(q) || false;
+        const dateMatch = r.date?.toLowerCase().includes(q) || false;
+        const sharesMatch = r.shares?.toString().includes(q) || false;
+        return symbolMatch || typeMatch || amountMatch || dateMatch || sharesMatch;
+      });
+    }
+
+    if (sortConfig) {
+      const { key, direction } = sortConfig;
+      list.sort((a, b) => {
+        let valA = a[key] as any;
+        let valB = b[key] as any;
+        if (typeof valA === 'string' && typeof valB === 'string') {
+          return direction === 'asc' ? valA.localeCompare(valB) : valB.localeCompare(valA);
+        }
+        if (typeof valA === 'number' && typeof valB === 'number') {
+          return direction === 'asc' ? valA - valB : valB - valA;
+        }
+        return 0;
+      });
+    }
+
+    if (filterTab === 'errors') {
+      return list.filter(r => !r.valid);
+    } else if (filterTab === 'duplicates') {
+      return list.filter(r => r.isDuplicate);
+    }
+    return list;
+  }, [tddiParsedTransactions, activeAccountTabId, searchQuery, sortConfig, filterTab, importSource]);
+
+  const activeDuplicateCount = useMemo(() => {
+    return (tddiParsedTransactions[activeAccountTabId] || []).filter(r => r.isDuplicate).length;
+  }, [tddiParsedTransactions, activeAccountTabId]);
+
+  const activeErrorCount = useMemo(() => {
+    return (tddiParsedTransactions[activeAccountTabId] || []).filter(r => !r.valid).length;
+  }, [tddiParsedTransactions, activeAccountTabId]);
+
+  const activeAllCount = useMemo(() => {
+    return (tddiParsedTransactions[activeAccountTabId] || []).length;
+  }, [tddiParsedTransactions, activeAccountTabId]);
+
+  const selectableDisplayedTddiRows = useMemo(() => {
+    if (filterTab === 'errors') {
+      return displayedTddiRows;
+    }
+    if (filterTab === 'duplicates') {
+      return displayedTddiRows;
+    }
+    return displayedTddiRows.filter(r => r.valid);
+  }, [displayedTddiRows, filterTab]);
+
+  const allDisplayedTddiSelected = useMemo(() => {
+    if (selectableDisplayedTddiRows.length === 0) return false;
+    return selectableDisplayedTddiRows.every(r => selectedRowIndices.has(r.originalIndex));
+  }, [selectableDisplayedTddiRows, selectedRowIndices]);
 
   const selectableDisplayedRows = useMemo(() => {
     if (filterTab === 'errors') {
@@ -791,36 +1263,179 @@ export default function ImportPage() {
                 <TabsTrigger value="banking">Banking Import</TabsTrigger>
               </TabsList>
             </Tabs>
-            <div className="space-y-1.5 max-w-md">
-              <Label className="font-semibold text-primary">Import into account</Label>
-              <div className="flex items-center gap-2 px-3 py-2 rounded-lg border-2 border-primary/50 bg-primary/5">
-                <Select value={selectedAccountId} onValueChange={setSelectedAccountId}>
-                  <SelectTrigger data-testid="select-import-account" className="border-primary/30 font-medium"><SelectValue placeholder="Select account" /></SelectTrigger>
-                  <SelectContent>
-                    {(accounts || []).filter(a => importMode === 'investment' ? !['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit', 'Expenses'].includes(a.type as string) : ['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit', 'Expenses'].includes(a.type as string)).map(a => <SelectItem key={a.id} value={a.id}>{a.name} ({a.type})</SelectItem>)}
-                  </SelectContent>
-                </Select>
-                {importMode === 'investment' && (
-                  <Button variant="outline" size="sm" onClick={() => setShowCreateDialog(true)}>
-                    New Portfolio
-                  </Button>
-                )}
-              </div>
+            
+            {/* Toggle between CSV and TD statements */}
+            <div className="flex gap-2 p-1 border rounded-lg max-w-xl bg-muted/20">
+              <button
+                type="button"
+                className={cn("flex-1 py-1.5 px-3 rounded-md text-xs font-semibold transition-all", importSource === 'csv' ? "bg-white text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}
+                onClick={() => setImportSource('csv')}
+              >
+                CSV File Upload
+              </button>
+              <button
+                type="button"
+                className={cn("flex-1 py-1.5 px-3 rounded-md text-xs font-semibold transition-all", importSource === 'tddi' ? "bg-white text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}
+                onClick={() => setImportSource('tddi')}
+              >
+                TD Statements Scan
+              </button>
             </div>
+            
+            {importSource === 'csv' && (
+              <div className="space-y-1.5 max-w-md pt-2">
+                <Label className="font-semibold text-primary">Import into account</Label>
+                <div className="flex items-center gap-2 px-3 py-2 rounded-lg border-2 border-primary/50 bg-primary/5">
+                  <Select value={selectedAccountId} onValueChange={setSelectedAccountId}>
+                    <SelectTrigger data-testid="select-import-account" className="border-primary/30 font-medium"><SelectValue placeholder="Select account" /></SelectTrigger>
+                    <SelectContent>
+                      {(accounts || []).filter(a => importMode === 'investment' ? !['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit', 'Expenses'].includes(a.type as string) : ['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit', 'Expenses'].includes(a.type as string)).map(a => <SelectItem key={a.id} value={a.id}>{a.name} ({a.type})</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                  {importMode === 'investment' && (
+                    <Button variant="outline" size="sm" onClick={() => setShowCreateDialog(true)}>
+                      New Portfolio
+                    </Button>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
-          <div
-            onDragOver={e => { e.preventDefault(); setDragging(true); }}
-            onDragLeave={() => setDragging(false)}
-            onDrop={onDrop}
-            data-testid="dropzone-csv"
-            className={cn('border-2 border-dashed rounded-xl p-16 text-center transition-colors cursor-pointer', dragging ? 'border-primary bg-primary/5' : 'border-border hover:border-primary/50 hover:bg-muted/30')}
-            onClick={() => document.getElementById('csv-upload')?.click()}
-          >
-            <Upload className="h-8 w-8 mx-auto mb-3 text-muted-foreground" />
-            <p className="font-medium">Drop your CSV file here</p>
-            <p className="text-sm text-muted-foreground mt-1">or click to browse</p>
-            <input id="csv-upload" type="file" accept=".csv" className="hidden" data-testid="input-csv-file"
-              onChange={e => { if (e.target.files?.[0]) handleFile(e.target.files[0]); }} />
+
+          {importSource === 'csv' ? (
+            <div
+              onDragOver={e => { e.preventDefault(); setDragging(true); }}
+              onDragLeave={() => setDragging(false)}
+              onDrop={onDrop}
+              data-testid="dropzone-csv"
+              className={cn('border-2 border-dashed rounded-xl p-16 text-center transition-colors cursor-pointer', dragging ? 'border-primary bg-primary/5' : 'border-border hover:border-primary/50 hover:bg-muted/30')}
+              onClick={() => document.getElementById('csv-upload')?.click()}
+            >
+              <Upload className="h-8 w-8 mx-auto mb-3 text-muted-foreground" />
+              <p className="font-medium">Drop your CSV file here</p>
+              <p className="text-sm text-muted-foreground mt-1">or click to browse</p>
+              <input id="csv-upload" type="file" accept=".csv" className="hidden" data-testid="input-csv-file"
+                onChange={e => { if (e.target.files?.[0]) handleFile(e.target.files[0]); }} />
+            </div>
+          ) : (
+            <div className="space-y-6">
+              <div className="space-y-4 max-w-xl">
+                <div className="space-y-1.5">
+                  <Label className="font-semibold text-primary">PDF Directory Search Path</Label>
+                  <Input
+                    placeholder="e.g. /path/to/statements"
+                    value={pdfDirectory}
+                    onChange={e => setPdfDirectory(e.target.value)}
+                    className="bg-background border-primary/30 font-mono"
+                  />
+                  <p className="text-[11px] text-muted-foreground">
+                    Specify the absolute directory path containing your TD Direct Investing statement PDFs.
+                  </p>
+                </div>
+                <Button onClick={runTddiScan} disabled={isScanning || !pdfDirectory.trim()}>
+                  {isScanning ? (
+                    <>
+                      <RefreshCw className="h-4 w-4 mr-1.5 animate-spin" />
+                      Scanning Statements...
+                    </>
+                  ) : (
+                    <>
+                      <Upload className="h-4 w-4 mr-1.5" />
+                      Scan & Parse Statements
+                    </>
+                  )}
+                </Button>
+              </div>
+
+              {(isScanning || scanLogs.length > 0) && (
+                <div className="space-y-2 max-w-3xl">
+                  <Label className="text-xs font-semibold flex items-center gap-1.5">
+                    <Terminal className="h-4 w-4 text-primary" /> Live Progress Terminal Logs
+                  </Label>
+                  <div className="bg-zinc-950 text-zinc-100 font-mono p-4 rounded-lg text-xs space-y-1 h-48 overflow-y-auto border border-zinc-800 shadow-inner">
+                    {scanLogs.map((log, idx) => (
+                      <div key={idx} className={cn(
+                        log.startsWith('[Success]') && 'text-emerald-400',
+                        log.startsWith('[Error]') && 'text-rose-400',
+                        log.startsWith('[Processing]') && 'text-sky-300',
+                        log.startsWith('[Exception]') && 'text-yellow-400 font-bold'
+                      )}>
+                        {log}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Step 1.5: Associate Accounts */}
+      {step === 'associate' && (
+        <div className="space-y-6">
+          <div>
+            <h3 className="font-semibold text-lg">Associate Statement Files to Accounts</h3>
+            <p className="text-sm text-muted-foreground">
+              Map each parsed statement to its corresponding Finney portfolio account.
+            </p>
+          </div>
+          <div className="rounded-lg border border-border overflow-hidden bg-card">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="bg-muted/50 border-b border-border">
+                  <th className="w-12 text-center p-3 text-xs font-medium text-muted-foreground">Import</th>
+                  <th className="text-left p-3 text-xs font-medium text-muted-foreground">Statement File</th>
+                  <th className="text-left p-3 text-xs font-medium text-muted-foreground">Detected Account</th>
+                  <th className="text-left p-3 text-xs font-medium text-muted-foreground">Year</th>
+                  <th className="text-left p-3 text-xs font-medium text-muted-foreground">Transactions</th>
+                  <th className="text-left p-3 text-xs font-medium text-muted-foreground w-64">Finney Account</th>
+                </tr>
+              </thead>
+              <tbody>
+                {scannedStatements.map((stmt, idx) => (
+                  <tr key={idx} className="border-b border-border hover:bg-muted/10">
+                    <td className="text-center p-3">
+                      <Checkbox checked={stmt.selected} onCheckedChange={(c) => {
+                        setScannedStatements(prev => {
+                          const next = [...prev];
+                          next[idx] = { ...next[idx], selected: !!c };
+                          return next;
+                        });
+                      }} />
+                    </td>
+                    <td className="p-3 font-medium text-xs font-mono">{stmt.filename}</td>
+                    <td className="p-3 text-xs">{stmt.accountNumber || <span className="text-muted-foreground italic">Not detected</span>}</td>
+                    <td className="p-3 text-xs">{stmt.year || <span className="text-muted-foreground italic">Not detected</span>}</td>
+                    <td className="p-3 text-xs font-semibold">{stmt.transactions?.length || 0}</td>
+                    <td className="p-3">
+                      <Select value={stmt.associatedAccountId} onValueChange={(val) => {
+                        setScannedStatements(prev => {
+                          const next = [...prev];
+                          next[idx] = { ...next[idx], associatedAccountId: val };
+                          return next;
+                        });
+                      }}>
+                        <SelectTrigger className="h-8 text-xs">
+                          <SelectValue placeholder="Select Account" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {(accounts || [])
+                            .filter(a => !['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit', 'Expenses'].includes(a.type as string))
+                            .map(a => <SelectItem key={a.id} value={a.id}>{a.name} ({a.type})</SelectItem>)}
+                        </SelectContent>
+                      </Select>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="flex gap-3 justify-end pt-4 border-t">
+            <Button variant="outline" onClick={() => setStep('upload')}>Back</Button>
+            <Button onClick={loadTddiPreview} disabled={scannedStatements.filter(s => s.selected && s.associatedAccountId).length === 0}>
+              Load Preview ({scannedStatements.filter(s => s.selected && s.associatedAccountId).length} Associated)
+            </Button>
           </div>
         </div>
       )}
@@ -1001,7 +1616,7 @@ export default function ImportPage() {
       )}
 
       {/* Step 3: Preview */}
-      {step === 'preview' && (
+      {step === 'preview' && importSource === 'csv' && (
         <div className="space-y-4">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-4">
@@ -1321,6 +1936,252 @@ export default function ImportPage() {
         </div>
       )}
 
+      {step === 'preview' && importSource === 'tddi' && (
+        <div className="space-y-4">
+          <Tabs value={activeAccountTabId} onValueChange={handleTabChange} className="w-full">
+            <TabsList className="mb-2">
+              {uniqueAssociatedAccountIds.map(accId => {
+                const acc = accounts.find(a => a.id === accId);
+                const count = (tddiParsedTransactions[accId] || []).length;
+                return (
+                  <TabsTrigger key={accId} value={accId}>
+                    {acc ? acc.name : 'Unknown Account'} ({count})
+                  </TabsTrigger>
+                );
+              })}
+            </TabsList>
+          </Tabs>
+
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-4">
+              <Tabs value={filterTab} onValueChange={(v) => setFilterTab(v as any)}>
+                <TabsList className="h-8">
+                  <TabsTrigger value="all" className="text-xs px-2.5 h-7">All ({activeAllCount})</TabsTrigger>
+                  {activeErrorCount > 0 && (
+                    <TabsTrigger value="errors" className="text-xs px-2.5 h-7 data-[state=active]:bg-rose-100 data-[state=active]:text-rose-800 bg-rose-50/50 text-rose-700">
+                      Errors ({activeErrorCount})
+                    </TabsTrigger>
+                  )}
+                  {activeDuplicateCount > 0 && (
+                    <TabsTrigger value="duplicates" className="text-xs px-2.5 h-7 data-[state=active]:bg-amber-100 data-[state=active]:text-amber-800 bg-amber-50/50 text-amber-700">
+                      Duplicates ({activeDuplicateCount})
+                    </TabsTrigger>
+                  )}
+                </TabsList>
+              </Tabs>
+              <Input
+                placeholder="Search ticker, type..."
+                value={searchQuery}
+                onChange={e => setSearchQuery(e.target.value)}
+                className="h-8 w-64 text-xs bg-background"
+              />
+            </div>
+            
+            <div className="flex items-center gap-2">
+              {filterTab === 'errors' && (
+                <Button 
+                  variant="ghost" 
+                  size="sm" 
+                  className="h-8 text-rose-600 hover:text-rose-700 hover:bg-rose-50 border border-rose-200" 
+                  onClick={() => {
+                    const errorsToDelete = new Set(
+                      (tddiParsedTransactions[activeAccountTabId] || []).filter(r => !r.valid && selectedRowIndices.has(r.originalIndex)).map(r => r.originalIndex)
+                    );
+                    setTddiParsedTransactions(prev => ({
+                      ...prev,
+                      [activeAccountTabId]: (prev[activeAccountTabId] || []).filter(r => !errorsToDelete.has(r.originalIndex))
+                    }));
+                    setSelectedRowIndices(prev => {
+                      const next = new Set(prev);
+                      errorsToDelete.forEach(idx => next.delete(idx));
+                      return next;
+                    });
+                  }}
+                >
+                  Delete Selected Errors
+                </Button>
+              )}
+              {filterTab === 'duplicates' && (
+                <Button 
+                  variant="ghost" 
+                  size="sm" 
+                  className="h-8 text-amber-600 hover:text-amber-700 hover:bg-amber-50 border border-amber-200"
+                  onClick={() => {
+                    const duplicatesToDelete = new Set(
+                      (tddiParsedTransactions[activeAccountTabId] || []).filter(r => r.isDuplicate && selectedRowIndices.has(r.originalIndex)).map(r => r.originalIndex)
+                    );
+                    setTddiParsedTransactions(prev => ({
+                      ...prev,
+                      [activeAccountTabId]: (prev[activeAccountTabId] || []).filter(r => !duplicatesToDelete.has(r.originalIndex))
+                    }));
+                    setSelectedRowIndices(prev => {
+                      const next = new Set(prev);
+                      duplicatesToDelete.forEach(idx => next.delete(idx));
+                      return next;
+                    });
+                  }}
+                >
+                  Delete Selected Duplicates
+                </Button>
+              )}
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-border overflow-hidden">
+            <div className="overflow-x-auto max-h-[400px]">
+              <table className="w-full text-xs">
+                <thead className="sticky top-0 bg-muted/80">
+                  <tr className="border-b border-border">
+                    <th className="w-10 px-3 py-2 text-center">
+                      <Checkbox 
+                        checked={allDisplayedTddiSelected}
+                        onCheckedChange={(checked) => {
+                          const next = new Set(selectedRowIndices);
+                          if (checked) {
+                            selectableDisplayedTddiRows.forEach((r) => {
+                              next.add(r.originalIndex);
+                            });
+                          } else {
+                            selectableDisplayedTddiRows.forEach((r) => {
+                              next.delete(r.originalIndex);
+                            });
+                          }
+                          setSelectedRowIndices(next);
+                        }}
+                      />
+                    </th>
+                    <th className="text-left px-3 py-2 font-medium text-muted-foreground w-12">Row</th>
+                    <th className="text-left px-3 py-2 font-medium text-muted-foreground w-28">Status</th>
+                    <th className="text-left px-3 py-2 font-medium text-muted-foreground">Date</th>
+                    <th className="text-left px-3 py-2 font-medium text-muted-foreground">Type</th>
+                    <th className="text-left px-3 py-2 font-medium text-muted-foreground">Ticker</th>
+                    <th className="text-left px-3 py-2 font-medium text-muted-foreground">Security</th>
+                    <th className="text-right px-3 py-2 font-medium text-muted-foreground">Shares</th>
+                    <th className="text-right px-3 py-2 font-medium text-muted-foreground">Amount</th>
+                    <th className="text-right px-3 py-2 font-medium text-muted-foreground">Commission</th>
+                    <th className="text-center px-3 py-2 font-medium text-muted-foreground">Currency</th>
+                    <th className="px-3 py-2"></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {displayedTddiRows.slice(previewPage * PREVIEW_PAGE_SIZE, (previewPage + 1) * PREVIEW_PAGE_SIZE).map((r, rowIndex) => (
+                    <tr key={r.originalIndex} className={cn('border-b border-border last:border-0 hover:bg-muted/30', !r.valid && 'bg-rose-50')}>
+                      <td className="w-10 px-3 py-1.5 text-center">
+                        <Checkbox 
+                          disabled={!r.valid && filterTab !== 'errors'}
+                          checked={selectedRowIndices.has(r.originalIndex)}
+                          onCheckedChange={(checked) => {
+                            const next = new Set(selectedRowIndices);
+                            if (checked) {
+                              next.add(r.originalIndex);
+                            } else {
+                              next.delete(r.originalIndex);
+                            }
+                            setSelectedRowIndices(next);
+                          }}
+                        />
+                      </td>
+                      <td className="px-3 py-1.5 font-mono text-muted-foreground">{r.originalIndex}</td>
+                      <td className="px-3 py-1.5">
+                        {!r.valid ? (
+                          <div className="flex items-center gap-1 text-rose-500 font-medium">
+                            <AlertCircle className="h-3.5 w-3.5" aria-label={r.error} />
+                            <span>Error</span>
+                          </div>
+                        ) : r.isDuplicate ? (
+                          <div className="space-y-0.5">
+                            <Badge variant="outline" className="border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-50 text-[10px] py-0 px-1">
+                              Potential Duplicate
+                            </Badge>
+                            {r.duplicateOf && (
+                              <div className="text-[9px] text-amber-600 font-mono truncate max-w-[120px]" title={r.duplicateOf}>
+                                Matches: {r.duplicateOf}
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <Badge variant="outline" className="border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-50 text-[10px] py-0 px-1">
+                            New
+                          </Badge>
+                        )}
+                      </td>
+                      <td className="px-3 py-1.5 font-mono">{r.date || <span className="text-rose-500">invalid</span>}</td>
+                      <td className="px-3 py-1.5">{r.type}</td>
+                      <td className="px-3 py-1.5 font-mono">{r.symbol || <span className="text-muted-foreground">—</span>}</td>
+                      <td className="px-3 py-1.5 truncate max-w-[120px]" title={r.securityName}>
+                        {r.securityName || <span className="text-muted-foreground">—</span>}
+                      </td>
+                      <td className="px-3 py-1.5 text-right font-mono">{r.shares ?? '—'}</td>
+                      <td className="px-3 py-1.5 text-right font-mono">{r.amount}</td>
+                      <td className="px-3 py-1.5 text-right font-mono">{r.commission ?? '—'}</td>
+                      <td className="px-3 py-1.5 text-center font-mono">{r.currency}</td>
+                      <td className="px-3 py-1.5 text-right flex justify-end gap-1">
+                        <Button variant="ghost" size="sm" className="h-6 px-2 text-xs" onClick={() => { setResolveRowIdx(r.originalIndex); setResolveData(r); }}>Resolve</Button>
+                        <Button 
+                          variant="ghost" 
+                          size="sm" 
+                          className="h-6 px-2 text-xs text-rose-500 hover:text-rose-600 hover:bg-rose-50" 
+                          onClick={() => {
+                            setSelectedRowIndices(prev => {
+                              const next = new Set(prev);
+                              next.delete(r.originalIndex);
+                              return next;
+                            });
+                            setTddiParsedTransactions(prev => ({
+                              ...prev,
+                              [activeAccountTabId]: (prev[activeAccountTabId] || []).filter(x => x.originalIndex !== r.originalIndex)
+                            }));
+                          }}
+                        >
+                          Delete
+                        </Button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {displayedTddiRows.length > PREVIEW_PAGE_SIZE && (
+            <div className="flex items-center justify-between border-t border-border pt-4">
+              <span className="text-xs text-muted-foreground">
+                Showing {previewPage * PREVIEW_PAGE_SIZE + 1} to {Math.min((previewPage + 1) * PREVIEW_PAGE_SIZE, displayedTddiRows.length)} of {displayedTddiRows.length} transactions
+              </span>
+              <div className="flex gap-1">
+                <Button variant="outline" size="sm" className="h-8" onClick={() => setPreviewPage(0)} disabled={previewPage === 0}><ChevronLeft className="h-4 w-4 mr-0.5" /> First</Button>
+                <Button variant="outline" size="sm" className="h-8" onClick={() => setPreviewPage(p => Math.max(0, p - 1))} disabled={previewPage === 0}>Previous</Button>
+                <Button variant="outline" size="sm" className="h-8" onClick={() => setPreviewPage(p => p + 1)} disabled={(previewPage + 1) * PREVIEW_PAGE_SIZE >= displayedTddiRows.length}>Next</Button>
+              </div>
+            </div>
+          )}
+
+          {importing && importProgress !== null && (
+            <div className="space-y-1.5 max-w-md">
+              <div className="flex justify-between text-xs font-semibold">
+                <span>Importing transactions...</span>
+                <span>{importProgress}%</span>
+              </div>
+              <Progress value={importProgress} className="h-2" />
+            </div>
+          )}
+
+          <div className="flex justify-between pt-4 border-t">
+            <Button variant="outline" onClick={() => setStep('associate')} disabled={importing}>Back</Button>
+            <div className="flex gap-3">
+              <Button variant="outline" onClick={() => doTddiImport(activeAccountTabId)} disabled={importing}>
+                Import {accounts.find(a => a.id === activeAccountTabId)?.name || 'Active Account'} Only
+              </Button>
+              <Button onClick={() => doTddiImport()} disabled={importing}>
+                Import All Accounts
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+
+
       {/* Step 4: Done */}
       {step === 'done' && (
         <div className="text-center py-12 space-y-4">
@@ -1328,9 +2189,11 @@ export default function ImportPage() {
             <Check className="h-7 w-7 text-emerald-600" />
           </div>
           <p className="text-lg font-semibold">Import Complete</p>
-          <p className="text-sm text-muted-foreground">Your transactions have been added successfully.</p>
+          <p className="text-sm text-muted-foreground">
+            Your transactions have been added successfully.
+          </p>
           <div className="flex justify-center gap-3">
-            <Button onClick={() => { setStep('upload'); setHeaders([]); setRawRows([]); setParsed([]); }} data-testid="button-import-again">
+            <Button onClick={() => { setStep('upload'); setHeaders([]); setRawRows([]); setParsed([]); setScannedStatements([]); }} data-testid="button-import-again">
               Import Another File
             </Button>
             {selectedAccountId && (
@@ -1341,6 +2204,8 @@ export default function ImportPage() {
           </div>
         </div>
       )}
+
+
 
       {/* Create Portfolio/Account Dialog */}
       <Dialog open={showCreateDialog} onOpenChange={setShowCreateDialog}>
@@ -1418,17 +2283,35 @@ export default function ImportPage() {
             <Button variant="outline" onClick={() => setResolveRowIdx(null)}>Cancel</Button>
             <Button onClick={() => {
               if (resolveRowIdx !== null) {
-                const newParsed = [...parsed];
-                const targetIdx = newParsed.findIndex(r => r.originalIndex === resolveRowIdx);
-                if (targetIdx !== -1) {
-                  const updated = { ...newParsed[targetIdx], ...resolveData };
-                  let err;
-                  if (!parseDate(updated.date || '')) err = 'Invalid date';
-                  else if (!updated.amount && updated.amount !== 0) err = 'Invalid amount';
-                  updated.valid = !err;
-                  updated.error = err;
-                  newParsed[targetIdx] = updated as ParsedRow;
-                  setParsed(newParsed);
+                if (importSource === 'csv') {
+                  const newParsed = [...parsed];
+                  const targetIdx = newParsed.findIndex(r => r.originalIndex === resolveRowIdx);
+                  if (targetIdx !== -1) {
+                    const updated = { ...newParsed[targetIdx], ...resolveData };
+                    let err;
+                    if (!parseDate(updated.date || '')) err = 'Invalid date';
+                    else if (!updated.amount && updated.amount !== 0) err = 'Invalid amount';
+                    updated.valid = !err;
+                    updated.error = err;
+                    newParsed[targetIdx] = updated as ParsedRow;
+                    setParsed(newParsed);
+                  }
+                } else {
+                  const list = [...(tddiParsedTransactions[activeAccountTabId] || [])];
+                  const targetIdx = list.findIndex(r => r.originalIndex === resolveRowIdx);
+                  if (targetIdx !== -1) {
+                    const updated = { ...list[targetIdx], ...resolveData };
+                    let err;
+                    if (!parseDate(updated.date || '')) err = 'Invalid date';
+                    else if (!updated.amount && updated.amount !== 0) err = 'Invalid amount';
+                    updated.valid = !err;
+                    updated.error = err;
+                    list[targetIdx] = updated as ParsedRow;
+                    setTddiParsedTransactions(prev => ({
+                      ...prev,
+                      [activeAccountTabId]: list
+                    }));
+                  }
                 }
               }
               setResolveRowIdx(null);

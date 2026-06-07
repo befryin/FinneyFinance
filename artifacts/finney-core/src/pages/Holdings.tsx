@@ -313,7 +313,8 @@ export default function Holdings() {
 
   const filteredAccounts = (accounts || []).filter(a => {
     if (portfolioFilter !== 'all' && a.portfolioId !== portfolioFilter) return false;
-    return true;
+    const isBanking = ["Checking", "Savings", "Credit Card", "Cash", "Line of Credit", "Expenses"].includes(a.type);
+    return !isBanking;
   });
   const filteredAccountIds = new Set(filteredAccounts.map(a => a.id));
   const activeAccountIds = new Set(
@@ -518,6 +519,37 @@ export default function Holdings() {
     void loadHistoricalPrices(symbols);
   }, [symbolList, loadHistoricalPrices]);
 
+  function getEstimatedPriceFromTransactions(symbol: string, targetDateIso: string): number | null {
+    const sec = Array.from(securityMap.values()).find(s => s.symbol === symbol);
+    if (!sec) return null;
+    
+    const txs = allTransactions.filter(t => t.securityId === sec.id);
+    if (txs.length === 0) return null;
+    
+    let bestPrice = null;
+    let minDiff = Infinity;
+    const targetTime = new Date(targetDateIso).getTime();
+    
+    for (const tx of txs) {
+      let p = tx.pricePerShare ?? tx.price;
+      if (p == null || p <= 0) {
+        if (tx.amount && tx.shares && tx.shares !== 0) {
+          p = Math.abs(tx.amount) / Math.abs(tx.shares);
+        }
+      }
+      if (p == null || p <= 0) continue;
+      
+      const txTime = new Date(tx.date).getTime();
+      const diff = Math.abs(txTime - targetTime);
+      if (diff < minDiff) {
+        minDiff = diff;
+        bestPrice = Number(p);
+      }
+    }
+    
+    return bestPrice;
+  }
+
   // Modified Dietz return for current account holdings
   // Reconstructs starting holdings from transaction history to properly
   // account for buys/sells/contributions that occurred during the period.
@@ -527,10 +559,10 @@ export default function Holdings() {
   // account for buys/sells/contributions and cash movements during the period.
   function periodChangeModifiedDietz(histMap: HistMap, p: PeriodKey) {
     try {
-      if (!histMap || Object.keys(histMap).length === 0) return null;
+      const histMapSafe = histMap || {};
 
       // Historical FX rate for the period start (fetched alongside other symbols)
-      const histFxRate = histMap['USDCAD=X'] ?? usdCadRate ?? 1;
+      const histFxRate = histMapSafe['USDCAD=X'] ?? usdCadRate ?? 1;
 
       // Determine the start date for each period
       const now = new Date();
@@ -639,7 +671,7 @@ export default function Holdings() {
         }
 
         // Track external cash flows (contributions/withdrawals)
-        if (['contribution', 'transfer in', 'deposit'].includes(typeLower)) {
+        if (['contribution', 'transfer in', 'deposit', 'cash'].includes(typeLower)) {
           const val = Math.abs(tx.amount || 0);
           let homeVal = val;
           if (ccy !== homeCurrency) {
@@ -666,7 +698,33 @@ export default function Holdings() {
       for (const [symbol, shares] of Object.entries(startShares)) {
         if (shares <= 0.00001) continue;
         if (symbol === 'USDCAD=X') continue; // skip FX pair itself
-        const hp = histMap[symbol];
+        let hp = histMapSafe[symbol];
+        
+        // Fallback hierarchy for starting price:
+        if (hp === null || hp === undefined) {
+          // 1. Try to get price from the transaction closest to startIso
+          const txPrice = getEstimatedPriceFromTransactions(symbol, startIso);
+          if (txPrice !== null && txPrice > 0) {
+            hp = txPrice;
+          }
+        }
+        
+        if (hp === null || hp === undefined) {
+          // 2. Try current live price cache
+          const cached = priceMap.get(symbol);
+          if (cached && cached.price > 0) {
+            hp = Number(cached.price);
+          }
+        }
+
+        if (hp === null || hp === undefined) {
+          // 3. Fallback to average cost in current holdings (if present)
+          const currentHolding = rows.find(r => r.sec?.symbol === symbol);
+          if (currentHolding && currentHolding.averageCost > 0) {
+            hp = Number(currentHolding.averageCost);
+          }
+        }
+
         if (hp !== null && hp !== undefined) {
           let val = shares * hp;
           // Use price.currency from cache for currency detection
@@ -682,7 +740,11 @@ export default function Holdings() {
         }
       }
 
-      if (!hasAnyPrice) return null;
+      const hasStartSecurities = Object.keys(startShares).some(s => s !== 'USDCAD=X' && startShares[s] > 0.00001);
+      if (hasStartSecurities && !hasAnyPrice) {
+        console.log(`DIETZ_DEBUG [${p}]: returning null because hasStartSecurities=true and hasAnyPrice=false`);
+        return null;
+      }
 
       // Add starting cash to beginning value
       let beginCash = 0;
@@ -704,10 +766,27 @@ export default function Holdings() {
       const endValue = endSecuritiesValue + endCash;
 
       // Modified Dietz Return
-      const denominator = beginValue + weightedCashFlows;
-      if (denominator <= 0) return null;
+      let denominator = beginValue + weightedCashFlows;
+      
+      // Fix for newly funded portfolios: If the portfolio was empty at the start,
+      // using weighted cash flows can lead to wildly inflated returns or N/A (if funded today).
+      // Instead, use the total net cash flows as the cost basis.
+      if (beginValue === 0 && netCashFlows > 0) {
+         denominator = netCashFlows;
+      }
+
+      if (denominator <= 0) {
+        console.log(`DIETZ_DEBUG [${p}]: returning null because denominator (${denominator}) <= 0`);
+        return null;
+      }
       const pct = ((endValue - beginValue - netCashFlows) / denominator) * 100;
       const dollar = endValue - beginValue - netCashFlows;
+
+      console.log(`DIETZ_DEBUG [${p}]:`, {
+        denominator, hasStartSecurities, hasAnyPrice, 
+        histMapKeys: Object.keys(histMapSafe), pct, beginValue, 
+        weightedCashFlows, netCashFlows, endValue, beginCash, endCash
+      });
 
       return { dollar, pct };
     } catch (err) {
@@ -1233,9 +1312,9 @@ export default function Holdings() {
             }
             if (val.pct === null || val.pct === undefined) {
               return (
-                <div key={key} className="p-3 rounded-lg border bg-card/30 flex flex-col items-center justify-center min-h-[72px]">
+                <div key={key} className="p-3 rounded-lg border bg-card/30 flex flex-col items-center justify-center min-h-[72px] text-center">
                   <div className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest mb-1">{label}</div>
-                  <span className="text-xs text-muted-foreground/60 font-medium">N/A</span>
+                  <span className="text-xs text-muted-foreground/60 font-medium">N/A <br/><span className="text-[9px]">(Check console)</span></span>
                 </div>
               );
             }

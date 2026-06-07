@@ -17,7 +17,7 @@ export function calculateModifiedDietz(
   if (totalDays <= 0) return 0;
 
   for (const t of transactions) {
-    if (t.type === 'Contribution' || t.type === 'Transfer In') {
+    if (t.type === 'Contribution' || t.type === 'Transfer In' || t.type === 'Deposit' || t.type === 'Cash') {
       netCashFlows += t.amount;
       const tDate = new Date(t.date).getTime();
       const weight = Math.max(0, (end - tDate) / (1000 * 60 * 60 * 24)) / totalDays;
@@ -77,7 +77,7 @@ export function buildXirrFlows(
   const flows: Array<{ date: Date; amount: number }> = [];
 
   for (const t of transactions) {
-    if (t.type === 'Contribution' || t.type === 'Transfer In') {
+    if (t.type === 'Contribution' || t.type === 'Transfer In' || t.type === 'Deposit' || t.type === 'Cash') {
       flows.push({ date: new Date(t.date), amount: -Math.abs(t.amount) });
     } else if (t.type === 'Buy') {
       flows.push({ date: new Date(t.date), amount: -Math.abs(t.amount) });
@@ -124,7 +124,7 @@ export function buildXirrFlowsForPeriod(
     const tMs = new Date(t.date).getTime();
     if (tMs < startMs || tMs > now) continue;
 
-    if (t.type === 'Contribution' || t.type === 'Transfer In') {
+    if (t.type === 'Contribution' || t.type === 'Transfer In' || t.type === 'Deposit' || t.type === 'Cash') {
       flows.push({ date: new Date(t.date), amount: -Math.abs(t.amount) });
     } else if (t.type === 'Withdrawal' || t.type === 'Transfer Out') {
       flows.push({ date: new Date(t.date), amount: Math.abs(t.amount) });

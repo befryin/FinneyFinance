@@ -76,7 +76,7 @@ export default function Reports() {
       let normalizedType = t.type;
       if (typeLower === 'buy') normalizedType = 'Buy';
       else if (typeLower === 'sell') normalizedType = 'Sell';
-      else if (typeLower === 'contribution') normalizedType = 'Contribution';
+      else if (typeLower === 'contribution' || typeLower === 'deposit' || typeLower === 'cash') normalizedType = 'Contribution';
       else if (typeLower === 'withdrawal') normalizedType = 'Withdrawal';
       else if (typeLower === 'dividend') normalizedType = 'Dividend';
       else if (typeLower === 'interest') normalizedType = 'Interest';
@@ -120,9 +120,11 @@ export default function Reports() {
   const secMap = securityMap;
   const acctMap = accountMap;
 
-  const filteredAccounts = (accounts || []).filter(a =>
-    portfolioFilter === 'all' || a.portfolioId === portfolioFilter
-  );
+  const filteredAccounts = (accounts || []).filter(a => {
+    if (portfolioFilter !== 'all' && a.portfolioId !== portfolioFilter) return false;
+    const isBanking = ["Checking", "Savings", "Credit Card", "Cash", "Line of Credit", "Expenses"].includes(a.type);
+    return !isBanking;
+  });
 
   // Validate active account filter under selected portfolio
   const activeAccountFilter = useMemo(() => {

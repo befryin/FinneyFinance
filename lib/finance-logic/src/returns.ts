@@ -31,7 +31,12 @@ export function calculateModifiedDietz(
   }
 
   const adjustedStart = startValue + timeWeightedCashFlows;
-  if (adjustedStart === 0) return 0;
+  if (adjustedStart === 0) {
+    if (netCashFlows !== 0) {
+      return ((endValue - startValue - netCashFlows) / netCashFlows) * 100;
+    }
+    return 0;
+  }
 
   return ((endValue - startValue - netCashFlows) / adjustedStart) * 100;
 }

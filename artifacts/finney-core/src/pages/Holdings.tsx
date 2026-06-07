@@ -598,7 +598,7 @@ export default function Holdings() {
         startShares[r.sec.symbol] = r.shares;
       }
 
-      const txsInPeriod = filteredTx.filter(t => t.date >= startIso);
+      const txsInPeriod = filteredTx.filter(t => t.date >= startIso).sort((a, b) => b.date.localeCompare(a.date));
 
       // Track net external cash flows for Modified Dietz
       let weightedCashFlows = 0;
@@ -675,8 +675,10 @@ export default function Holdings() {
           const val = Math.abs(tx.amount || 0);
           let homeVal = val;
           if (ccy !== homeCurrency) {
-            if (homeCurrency === 'CAD' && ccy === 'USD') homeVal *= (usdCadRate || 1);
-            else if (homeCurrency === 'USD' && ccy === 'CAD') homeVal /= (usdCadRate || 1);
+            // Interpolate fx rate between historical and current based on weight
+            const approxFx = (usdCadRate || 1) + (histFxRate - (usdCadRate || 1)) * weight;
+            if (homeCurrency === 'CAD' && ccy === 'USD') homeVal *= approxFx;
+            else if (homeCurrency === 'USD' && ccy === 'CAD') homeVal /= approxFx;
           }
           netCashFlows += homeVal;
           weightedCashFlows += homeVal * weight;
@@ -684,8 +686,9 @@ export default function Holdings() {
           const val = Math.abs(tx.amount || 0);
           let homeVal = val;
           if (ccy !== homeCurrency) {
-            if (homeCurrency === 'CAD' && ccy === 'USD') homeVal *= (usdCadRate || 1);
-            else if (homeCurrency === 'USD' && ccy === 'CAD') homeVal /= (usdCadRate || 1);
+            const approxFx = (usdCadRate || 1) + (histFxRate - (usdCadRate || 1)) * weight;
+            if (homeCurrency === 'CAD' && ccy === 'USD') homeVal *= approxFx;
+            else if (homeCurrency === 'USD' && ccy === 'CAD') homeVal /= approxFx;
           }
           netCashFlows -= homeVal;
           weightedCashFlows -= homeVal * weight;
@@ -727,9 +730,11 @@ export default function Holdings() {
 
         if (hp !== null && hp !== undefined) {
           let val = shares * hp;
-          // Use price.currency from cache for currency detection
           const cached = priceMap.get(symbol);
-          const priceCcy = cached?.currency || 'USD';
+          const sec = Array.from(securityMap.values()).find(s => s.symbol === symbol);
+          // Prefer cached live price currency, then security currency, fallback to USD
+          const priceCcy = cached?.currency || sec?.currency || 'USD';
+          
           // Use HISTORICAL FX rate for the beginning value
           if (priceCcy !== homeCurrency) {
             if (homeCurrency === 'CAD' && priceCcy === 'USD') val *= histFxRate;
@@ -768,16 +773,13 @@ export default function Holdings() {
       // Modified Dietz Return
       let denominator = beginValue + weightedCashFlows;
       
-      // Fix for newly funded portfolios: If the portfolio was empty at the start,
-      // using weighted cash flows can lead to wildly inflated returns or N/A (if funded today).
-      // Instead, use the total net cash flows as the cost basis.
-      if (beginValue === 0 && netCashFlows > 0) {
+      if (denominator === 0 && netCashFlows !== 0) {
          denominator = netCashFlows;
       }
 
       if (denominator <= 0) {
-        console.log(`DIETZ_DEBUG [${p}]: returning null because denominator (${denominator}) <= 0`);
-        return null;
+        console.log(`DIETZ_DEBUG [${p}]: returning 0% because denominator (${denominator}) <= 0`);
+        return { dollar: endValue - beginValue - netCashFlows, pct: 0 };
       }
       const pct = ((endValue - beginValue - netCashFlows) / denominator) * 100;
       const dollar = endValue - beginValue - netCashFlows;

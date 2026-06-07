@@ -1,0 +1,2109 @@
+﻿import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useAppSettings, useAssetCategories } from '../hooks/useFinanceData';
+import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useRefreshTimer } from '../hooks/useRefreshTimer';
+import { useQueryClient } from '@tanstack/react-query';
+import { db } from '@/lib/db';
+import { formatCurrency, formatPercent, formatNumber } from '@/lib/csvUtils';
+import { refreshAllPrices, fetchHistoricalPrices } from '@/lib/marketData';
+import { RefreshCw, TrendingUp, TrendingDown, Link2, Info, Globe, ChevronUp, ChevronDown, ArrowUpDown } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Badge } from '@/components/ui/badge';
+import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet';
+import { ExternalLink, Newspaper, LineChart, Edit, Eye, EyeOff, History, Coins, DollarSign, AlertTriangle } from 'lucide-react';
+import { cn } from '@/lib/utils';
+import { Link } from 'wouter';
+import { format, formatDistanceToNow } from 'date-fns';
+import { EditSecurityDialog } from '@/components/EditSecurityDialog';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { PieChart, Pie, Cell, ResponsiveContainer } from 'recharts';
+import { useToast } from '@/hooks/use-toast';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+
+type PeriodKey = '1mo' | '3mo' | '6mo' | 'ytd' | '1y' | '3y' | '5y';
+type HistMap = Record<string, number | null>;
+type AssetGroup = 'sector' | 'country' | 'type';
+
+const ALL_PERIODS: PeriodKey[] = ['1mo', '3mo', '6mo', 'ytd', '1y', '3y', '5y'];
+
+function mapExchangeToGoogle(yahooExch: string | undefined): string {
+  if (!yahooExch || yahooExch === 'Unknown' || yahooExch === 'None') return '';
+  const exch = yahooExch.toUpperCase();
+  if (exch === 'NYSEARCA' || exch === 'ARCA' || exch === 'PCX') return 'NYSEARCA';
+  if (exch === 'NASDAQ' || exch === 'NMS' || exch === 'NASDAQGS' || exch === 'NCM' || exch === 'NGM') return 'NASDAQ';
+  if (exch === 'NYSE' || exch === 'NYQ') return 'NYSE';
+  if (exch === 'TORONTO' || exch === 'TOR' || exch === 'TSX' || exch === 'TSE') return 'TSE';
+  if (exch === 'TORONTO VENTURE' || exch === 'VAN' || exch === 'TSXV' || exch === 'CVE') return 'CVE';
+  if (exch === 'NEO') return 'NEO';
+  if (exch === 'CNSX' || exch === 'CSE') return 'CNSX';
+  return exch;
+}
+
+function renderFormattedJson(json: any) {
+  if (json == null) return null;
+  const jsonString = JSON.stringify(json, null, 2);
+  
+  const formatted = jsonString
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/("(\\u[a-zA-Z0-9]{4}|\\[^u]|[^\\"])*"(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d*)?(?:[eE][+\-]?\d+)?)/g, (match) => {
+      let cls = 'text-amber-600 dark:text-amber-400 font-mono'; // number
+      if (/^"/.test(match)) {
+        if (/:$/.test(match)) {
+          cls = 'text-blue-600 dark:text-blue-400 font-semibold font-mono'; // key
+        } else {
+          cls = 'text-emerald-600 dark:text-emerald-400 font-mono'; // string
+        }
+      } else if (/true|false/.test(match)) {
+        cls = 'text-purple-600 dark:text-purple-400 font-semibold font-mono'; // boolean
+      } else if (/null/.test(match)) {
+        cls = 'text-muted-foreground/60 font-mono'; // null
+      }
+      return `<span class="${cls}">${match}</span>`;
+    });
+    
+  return (
+    <pre 
+      className="text-[11px] font-mono p-4 bg-muted/60 border rounded-lg max-h-[350px] overflow-auto select-all custom-scrollbar leading-relaxed"
+      dangerouslySetInnerHTML={{ __html: formatted }}
+    />
+  );
+}
+
+function renderFmpTable(endpoint: string, data: any) {
+  if (data == null) return <p className="p-3 text-xs text-muted-foreground">No data returned</p>;
+  
+  if (data.error) {
+    return (
+      <div className="p-4 text-xs text-destructive font-semibold">
+        Error: {data.error}
+      </div>
+    );
+  }
+  if (data["Error Message"]) {
+    return (
+      <div className="p-4 text-xs text-destructive font-semibold">
+        Error: {data["Error Message"]}
+      </div>
+    );
+  }
+
+  const isArray = Array.isArray(data);
+  
+  // If array is empty
+  if (isArray && data.length === 0) {
+    return <p className="p-3 text-xs text-muted-foreground">Empty list returned</p>;
+  }
+
+  // Determine view based on endpoint
+  if (endpoint === 'sector-weightings') {
+    const list = isArray ? data : [];
+    return (
+      <table className="min-w-full divide-y divide-border text-xs">
+        <thead>
+          <tr className="bg-muted/40">
+            <th className="px-3 py-2 text-left font-semibold text-muted-foreground">Sector</th>
+            <th className="px-3 py-2 text-right font-semibold text-muted-foreground">Weight</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-border">
+          {list.map((row: any, i: number) => (
+            <tr key={i} className="hover:bg-muted/30">
+              <td className="px-3 py-2 font-medium">{row.sector || 'Unknown'}</td>
+              <td className="px-3 py-2 text-right font-mono">{row.weightPercentage || '0%'}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    );
+  }
+
+  if (endpoint === 'country-weightings') {
+    const list = isArray ? data : [];
+    return (
+      <table className="min-w-full divide-y divide-border text-xs">
+        <thead>
+          <tr className="bg-muted/40">
+            <th className="px-3 py-2 text-left font-semibold text-muted-foreground">Country</th>
+            <th className="px-3 py-2 text-right font-semibold text-muted-foreground">Weight</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-border">
+          {list.map((row: any, i: number) => (
+            <tr key={i} className="hover:bg-muted/30">
+              <td className="px-3 py-2 font-medium">{row.country || 'Unknown'}</td>
+              <td className="px-3 py-2 text-right font-mono">{row.weightPercentage || '0%'}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    );
+  }
+
+  if (endpoint === 'holdings') {
+    const list = isArray ? data : [];
+    return (
+      <table className="min-w-full divide-y divide-border text-xs">
+        <thead>
+          <tr className="bg-muted/40">
+            <th className="px-3 py-2 text-left font-semibold text-muted-foreground">Asset</th>
+            <th className="px-3 py-2 text-left font-semibold text-muted-foreground">Name</th>
+            <th className="px-3 py-2 text-right font-semibold text-muted-foreground">Weight</th>
+            <th className="px-3 py-2 text-right font-semibold text-muted-foreground">Shares</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-border">
+          {list.map((row: any, i: number) => (
+            <tr key={i} className="hover:bg-muted/30">
+              <td className="px-3 py-2 font-mono font-medium">{row.asset || 'N/A'}</td>
+              <td className="px-3 py-2 text-muted-foreground truncate max-w-[200px]" title={row.name}>{row.name || 'N/A'}</td>
+              <td className="px-3 py-2 text-right font-mono">
+                {typeof row.weightPercentage === 'number' 
+                  ? `${row.weightPercentage.toFixed(2)}%` 
+                  : row.weightPercentage || '0%'}
+              </td>
+              <td className="px-3 py-2 text-right font-mono">
+                {row.sharesNumber ? Number(row.sharesNumber).toLocaleString() : '-'}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    );
+  }
+
+  // Default key-value renderer for object/profile/info/etc.
+  const item = isArray ? data[0] : data;
+  if (!item || typeof item !== 'object') {
+    return <p className="p-3 text-xs text-muted-foreground">Invalid data format: {typeof item}</p>;
+  }
+
+  return (
+    <table className="min-w-full divide-y divide-border text-xs">
+      <thead>
+        <tr className="bg-muted/40">
+          <th className="px-3 py-2 text-left font-semibold text-muted-foreground w-1/3">Field</th>
+          <th className="px-3 py-2 text-left font-semibold text-muted-foreground w-2/3">Value</th>
+        </tr>
+      </thead>
+      <tbody className="divide-y divide-border">
+        {Object.entries(item).map(([key, val]: [string, any], i: number) => {
+          if (val === null || val === undefined) return null;
+          if (typeof val === 'object') return null; // Skip arrays or nested objects
+          
+          const formattedKey = key
+            .replace(/([A-Z])/g, ' $1')
+            .replace(/^./, (str) => str.toUpperCase());
+            
+          let displayVal = String(val);
+          if (typeof val === 'number') {
+            if (key.toLowerCase().includes('mktcap') || key.toLowerCase().includes('marketcap')) {
+              displayVal = val.toLocaleString();
+            } else if (key.toLowerCase().includes('price') || key.toLowerCase().includes('dividend')) {
+              displayVal = `$${val.toFixed(2)}`;
+            } else if (key.toLowerCase().includes('volume') || key.toLowerCase().includes('avgvol')) {
+              displayVal = val.toLocaleString();
+            }
+          }
+
+          return (
+            <tr key={i} className="hover:bg-muted/30">
+              <td className="px-3 py-1.5 font-medium text-muted-foreground">{formattedKey}</td>
+              <td className="px-3 py-1.5 font-mono break-all">{displayVal}</td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
+
+export default function Holdings() {
+  const { timeAgo, updateRefreshTime } = useRefreshTimer();
+  const [refreshing, setRefreshing] = useState(false);
+  const { toast } = useToast();
+  const [portfolioFilter, setPortfolioFilter] = useState<string>('all');
+  const [accountFilter, setAccountFilter] = useState<string>('all');
+  const [consolidated, setConsolidated] = useState(false);
+  const [isBlurred, setIsBlurred] = useState(() => {
+    const remember = localStorage.getItem('finney_remember_blur_state') === 'true';
+    if (remember) {
+      const saved = localStorage.getItem('finney_hide_holdings_values');
+      return saved !== 'false';
+    }
+    return true;
+  });
+
+  const toggleBlur = () => {
+    setIsBlurred(prev => {
+      const nextVal = !prev;
+      const remember = localStorage.getItem('finney_remember_blur_state') === 'true';
+      if (remember) {
+        localStorage.setItem('finney_hide_holdings_values', String(nextVal));
+      } else {
+        localStorage.removeItem('finney_hide_holdings_values');
+      }
+      return nextVal;
+    });
+  };
+  
+  const [selectedSecurity, setSelectedSecurity] = useState<{ symbol: string, name: string } | null>(null);
+  const [editSecurityOpen, setEditSecurityOpen] = useState(false);
+  const [panelWidth, setPanelWidth] = useState(600);
+  const [googleExchange, setGoogleExchange] = useState('');
+  const [symbolNews, setSymbolNews] = useState<any[]>([]);
+  const [loadingNews, setLoadingNews] = useState(false);
+  const [cacheVersion, setCacheVersion] = useState(0);
+  const [refreshingProfile, setRefreshingProfile] = useState(false);
+  const [selectedEndpoint, setSelectedEndpoint] = useState<string>('');
+  const [rawFmpData, setRawFmpData] = useState<any>(null);
+  const [loadingRawData, setLoadingRawData] = useState<boolean>(false);
+  const [activeSource, setActiveSource] = useState<'yahoo' | 'fmp'>('yahoo');
+  const [rawYahooData, setRawYahooData] = useState<any>(null);
+  const [loadingYahooData, setLoadingYahooData] = useState<boolean>(false);
+  const queryClient = useQueryClient();
+  const [sortCol, setSortCol] = useState<string>('symbol');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
+
+  const [showMissingSymbolsModal, setShowMissingSymbolsModal] = useState(false);
+  const [missingSymbolValues, setMissingSymbolValues] = useState<Record<string, string>>({});
+
+  // Historical prices state
+  const [histPrices, setHistPrices] = useState<Record<PeriodKey, HistMap>>(
+    () => Object.fromEntries(ALL_PERIODS.map(p => [p, {}])) as Record<PeriodKey, HistMap>
+  );
+  const [histLoading, setHistLoading] = useState(false);
+
+  function toggleSort(col: string) {
+    if (sortCol === col) {
+      setSortDir(d => d === 'asc' ? 'desc' : 'asc');
+    } else {
+      setSortCol(col);
+      setSortDir('asc');
+    }
+  }
+
+  const portfoliosQuery = usePortfolios();
+  const accountsQuery = useAccounts();
+  const holdingsQuery = useHoldings();
+  const securitiesQuery = useSecurities();
+  const pricesQuery = usePrices();
+  const appSettingsQuery = useAppSettings();
+  const assetCategoriesQuery = useAssetCategories();
+  const allTransactionsQuery = useTransactions('all');
+
+  const portfolios = portfoliosQuery.data || [];
+  const accounts = accountsQuery.data || [];
+  const holdings = holdingsQuery.data || [];
+  const securities = securitiesQuery.data || [];
+  const prices = pricesQuery.data || [];
+  const appSettings = appSettingsQuery.data || {} as any;
+  const assetCategories = assetCategoriesQuery.data || [];
+  const allTransactions = allTransactionsQuery.data || [];
+  const homeCurrency = appSettings.homeCurrency || 'CAD';
+
+  const isLoading = portfoliosQuery.isLoading || accountsQuery.isLoading || holdingsQuery.isLoading || securitiesQuery.isLoading || pricesQuery.isLoading || appSettingsQuery.isLoading || assetCategoriesQuery.isLoading || allTransactionsQuery.isLoading;
+
+  const priceMap = new Map((prices || []).map(p => [p.symbol, p]));
+  const securityMap = new Map((securities || []).map(s => [s.id, s]));
+  const accountMap = new Map((accounts || []).map(a => [a.id, a]));
+  const portfolioMap = new Map((portfolios || []).map(p => [p.id, p]));
+
+  const filteredAccounts = (accounts || []).filter(a => {
+    if (portfolioFilter !== 'all' && a.portfolioId !== portfolioFilter) return false;
+    return true;
+  });
+  const filteredAccountIds = new Set(filteredAccounts.map(a => a.id));
+  const activeAccountIds = new Set(
+    accountFilter === 'all' 
+      ? filteredAccounts.map(a => a.id) 
+      : [accountFilter]
+  );
+
+  const baseHoldings = (holdings || []).filter(h => {
+    if (!filteredAccountIds.has(h.accountId)) return false;
+    if (accountFilter !== 'all' && h.accountId !== accountFilter) return false;
+    return true;
+  });
+
+  const usdCadRate = priceMap.get('USDCAD=X')?.price || 1;
+
+  const enriched = baseHoldings.map(h => {
+    const sec = securityMap.get(h.securityId);
+    const acct = accountMap.get(h.accountId);
+    const portfolio = acct ? portfolioMap.get(acct.portfolioId) : null;
+    const price = sec ? priceMap.get(sec.symbol) : null;
+    const rate = usdCadRate || 1;
+    
+    const shares = Number(h.shares) || 0;
+    const avgCost = Number(h.averageCost) || 0;
+    let bookValue = (h.bookValue != null && !isNaN(Number(h.bookValue))) ? Number(h.bookValue) : shares * avgCost;
+
+    // bookValue is in security's currency ΓÇö convert to home currency
+    let homeBookValue = bookValue;
+    const bookCcy = sec?.currency || acct?.currency || 'CAD';
+    if (homeCurrency === 'CAD' && bookCcy === 'USD') homeBookValue *= rate;
+    else if (homeCurrency === 'USD' && bookCcy === 'CAD') homeBookValue /= rate;
+
+    let marketValue = bookValue;
+    let homeMarketValue = homeBookValue;
+    
+    if (price && sec && acct) {
+      const priceCcy = price.currency || sec.currency;
+      let rawMV = shares * price.price;
+      marketValue = rawMV; // Native currency
+
+      homeMarketValue = rawMV;
+      if (homeCurrency === 'CAD' && priceCcy === 'USD') homeMarketValue *= rate;
+      else if (homeCurrency === 'USD' && priceCcy === 'CAD') homeMarketValue /= rate;
+    }
+    
+    const gain = homeMarketValue - homeBookValue;
+    const gainPct = homeBookValue > 0 ? (gain / homeBookValue) * 100 : 0;
+    return { ...h, bookValue, homeBookValue, sec, acct, portfolio, price, marketValue, homeMarketValue, gain, gainPct };
+  });
+
+  let rows = enriched;
+  if (consolidated) {
+    const map = new Map<string, typeof enriched[0]>();
+    for (const h of enriched) {
+      const key = h.securityId;
+      const existing = map.get(key);
+      if (existing) {
+        existing.shares += h.shares;
+        existing.bookValue += h.bookValue;
+        existing.homeBookValue += h.homeBookValue;
+        existing.marketValue += h.marketValue;
+        existing.homeMarketValue += h.homeMarketValue;
+        existing.gain += h.gain;
+        existing.gainPct = existing.homeBookValue > 0 ? (existing.gain / existing.homeBookValue) * 100 : 0;
+      } else {
+        map.set(key, { ...h });
+      }
+    }
+    rows = Array.from(map.values());
+  }
+
+  const sortedRows = useMemo(() => {
+    return [...rows].sort((a, b) => {
+      let valA: any;
+      let valB: any;
+      
+      switch (sortCol) {
+        case 'account':
+          valA = a.acct?.name || '';
+          valB = b.acct?.name || '';
+          break;
+        case 'security':
+          valA = a.sec?.name || '';
+          valB = b.sec?.name || '';
+          break;
+        case 'symbol':
+          valA = a.sec?.symbol || '';
+          valB = b.sec?.symbol || '';
+          break;
+        case 'assetClass':
+          valA = a.sec?.assetClass || '';
+          valB = b.sec?.assetClass || '';
+          break;
+        case 'shares':
+          valA = a.shares;
+          valB = b.shares;
+          break;
+        case 'avgCost':
+          valA = a.averageCost;
+          valB = b.averageCost;
+          break;
+        case 'bookValue':
+          valA = a.homeBookValue;
+          valB = b.homeBookValue;
+          break;
+        case 'mktPrice':
+          valA = a.price?.price ?? 0;
+          valB = b.price?.price ?? 0;
+          break;
+        case 'mktValue':
+          valA = a.homeMarketValue;
+          valB = b.homeMarketValue;
+          break;
+        case 'gain':
+          valA = a.gain;
+          valB = b.gain;
+          break;
+        case 'gainPct':
+          valA = a.gainPct;
+          valB = b.gainPct;
+          break;
+        case 'dayChg':
+          valA = a.price?.changePct ?? 0;
+          valB = b.price?.changePct ?? 0;
+          break;
+        default:
+          valA = a.sec?.symbol || '';
+          valB = b.sec?.symbol || '';
+      }
+      
+      if (typeof valA === 'string' && typeof valB === 'string') {
+        return sortDir === 'asc' ? valA.localeCompare(valB) : valB.localeCompare(valA);
+      }
+      
+      // Numbers or other types
+      if (valA < valB) return sortDir === 'asc' ? -1 : 1;
+      if (valA > valB) return sortDir === 'asc' ? 1 : -1;
+      return 0;
+    });
+  }, [rows, sortCol, sortDir]);
+
+  const totalMarket = rows.reduce((s, r) => s + r.homeMarketValue, 0);
+  const totalBook = rows.reduce((s, r) => s + r.homeBookValue, 0);
+  const totalGain = totalMarket - totalBook;
+
+  const missingSymbolsToFix = useMemo(() => {
+    const missing = new Map<string, any>();
+    for (const r of rows) {
+      if (r.shares > 0.00001 && r.sec && !r.sec.symbol) {
+        missing.set(r.sec.id, r.sec);
+      }
+    }
+    return Array.from(missing.values());
+  }, [rows]);
+
+  // Calculate Total Capital Invested
+  let totalCapitalInvested = 0;
+  const filteredTx = allTransactions.filter(t => activeAccountIds.has(t.accountId));
+  for (const tx of filteredTx) {
+    const typeLower = (tx.type || '').toLowerCase();
+    const isCAD = accountMap.get(tx.accountId)?.currency === 'CAD';
+    const ccy = (tx.currency || (isCAD ? 'CAD' : 'USD')).toUpperCase();
+    let val = tx.amount || 0;
+    if (ccy !== homeCurrency) val = homeCurrency === 'CAD' ? val * (usdCadRate || 1) : val / (usdCadRate || 1);
+
+    if (['contribution', 'transfer in', 'deposit'].includes(typeLower)) {
+      totalCapitalInvested += Math.abs(val);
+    } else if (['withdrawal', 'transfer out'].includes(typeLower)) {
+      totalCapitalInvested -= Math.abs(val);
+    } else if (typeLower === 'cash') {
+      totalCapitalInvested += val;
+    }
+  }
+
+  // Load Historical Prices ΓÇö include symbols from past holdings (sold-off positions)
+  // so Modified Dietz can value the starting portfolio correctly
+  const symbolList = useMemo(() => {
+    const syms = new Set(rows.map(r => r.sec?.symbol).filter(Boolean) as string[]);
+    // Add symbols from recent transactions (securities that may have been held at period start)
+    for (const tx of filteredTx) {
+      if (tx.securityId) {
+        const sec = securityMap.get(tx.securityId);
+        if (sec?.symbol) syms.add(sec.symbol);
+      }
+    }
+    return Array.from(syms).join(',');
+  }, [rows, filteredTx, securityMap]);
+  const loadHistoricalPrices = useCallback(async (symbols: string[]) => {
+    if (symbols.length === 0) return;
+    setHistLoading(true);
+    const results = await Promise.all(
+      ALL_PERIODS.map(async (p) => [p, await fetchHistoricalPrices(symbols, p)] as const)
+    );
+    setHistPrices(Object.fromEntries(results) as Record<PeriodKey, HistMap>);
+    setHistLoading(false);
+  }, []);
+
+  useEffect(() => {
+    const symbols = symbolList ? symbolList.split(',') : [];
+    if (symbols.length > 0 && !symbols.includes('USDCAD=X')) symbols.push('USDCAD=X');
+    void loadHistoricalPrices(symbols);
+  }, [symbolList, loadHistoricalPrices]);
+
+  // Modified Dietz return for current account holdings
+  // Reconstructs starting holdings from transaction history to properly
+  // account for buys/sells/contributions that occurred during the period.
+  // Uses historical FX rate for beginning value and current FX for ending value
+  // Modified Dietz return for current account holdings
+  // Reconstructs starting holdings and cash balance from transaction history to properly
+  // account for buys/sells/contributions and cash movements during the period.
+  function periodChangeModifiedDietz(histMap: HistMap, p: PeriodKey) {
+    try {
+      if (!histMap || Object.keys(histMap).length === 0) return null;
+
+      // Historical FX rate for the period start (fetched alongside other symbols)
+      const histFxRate = histMap['USDCAD=X'] ?? usdCadRate ?? 1;
+
+      // Determine the start date for each period
+      const now = new Date();
+      let startDate: Date;
+      switch (p) {
+        case '1mo': startDate = new Date(now.getFullYear(), now.getMonth() - 1, now.getDate()); break;
+        case '3mo': startDate = new Date(now.getFullYear(), now.getMonth() - 3, now.getDate()); break;
+        case '6mo': startDate = new Date(now.getFullYear(), now.getMonth() - 6, now.getDate()); break;
+        case 'ytd': startDate = new Date(now.getFullYear(), 0, 1); break;
+        case '1y': startDate = new Date(now.getFullYear() - 1, now.getMonth(), now.getDate()); break;
+        case '3y': startDate = new Date(now.getFullYear() - 3, now.getMonth(), now.getDate()); break;
+        case '5y': startDate = new Date(now.getFullYear() - 5, now.getMonth(), now.getDate()); break;
+        default: startDate = new Date(now.getFullYear(), now.getMonth() - 3, now.getDate());
+      }
+      const startIso = startDate.toISOString().split('T')[0];
+      const totalDays = Math.max(1, Math.round((now.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24)));
+
+      // Reconstruct starting cash balance from current cash balance by unwinding cash flows in the period
+      const currentCash: Record<string, number> = { CAD: 0, USD: 0 };
+      for (const aId of Array.from(activeAccountIds)) {
+        const acct = accountMap.get(aId);
+        if (acct?.balances) {
+          currentCash.CAD += acct.balances['CAD'] || 0;
+          currentCash.USD += acct.balances['USD'] || 0;
+        }
+      }
+      const startCash = { ...currentCash };
+
+      // Build a map of security shares held at the START of the period
+      const startShares: Record<string, number> = {};
+      for (const r of rows) {
+        if (!r.sec?.symbol) continue;
+        startShares[r.sec.symbol] = r.shares;
+      }
+
+      const txsInPeriod = filteredTx.filter(t => t.date >= startIso);
+
+      // Track net external cash flows for Modified Dietz
+      let weightedCashFlows = 0;
+      let netCashFlows = 0;
+
+      const TX_CASH_IMPACT: Record<string, 'increase' | 'decrease' | 'none'> = {
+        buy: 'decrease',
+        withdrawal: 'decrease',
+        'transfer out': 'decrease',
+        fee: 'decrease',
+        tax: 'decrease',
+        sell: 'increase',
+        dividend: 'increase',
+        interest: 'increase',
+        deposit: 'increase',
+        contribution: 'increase',
+        'transfer in': 'increase',
+        'capital gain distribution': 'increase',
+        'stock lending': 'increase',
+        cash: 'increase',
+        'currency conversion': 'decrease',
+        'currency_conversion': 'decrease',
+        'return of capital': 'none',
+        distribution: 'none',
+        'reinvested dividend': 'none',
+        'stock split': 'none',
+        'reinvested capital gain': 'none',
+      };
+
+      for (const tx of txsInPeriod) {
+        const sec = tx.securityId ? securityMap.get(tx.securityId) : null;
+        const symbol = sec?.symbol;
+        const typeLower = (tx.type || '').toLowerCase();
+        const txDate = new Date(tx.date);
+        const daysRemaining = Math.max(0, Math.round((now.getTime() - txDate.getTime()) / (1000 * 60 * 60 * 24)));
+        const weight = daysRemaining / totalDays;
+
+        // Unwind share changes to reconstruct starting shares
+        if (symbol) {
+          if (typeLower === 'buy' || typeLower === 'reinvested dividend') {
+            startShares[symbol] = (startShares[symbol] || 0) - (tx.shares || 0);
+          } else if (typeLower === 'sell') {
+            startShares[symbol] = (startShares[symbol] || 0) + Math.abs(tx.shares || 0);
+          } else if (typeLower === 'stock split' && tx.splitRatio) {
+            const currentShares = startShares[symbol] || 0;
+            startShares[symbol] = currentShares / tx.splitRatio;
+          }
+        }
+
+        // Unwind cash changes to reconstruct starting cash
+        const amt = Number(tx.amount) || 0;
+        const c = Number(tx.commission) || 0;
+        const ccy = (tx.currency || 'USD').toUpperCase();
+        const targetCcy = tx.targetCurrency ? tx.targetCurrency.toUpperCase() : undefined;
+        
+        const impact = TX_CASH_IMPACT[typeLower] || 'none';
+        if (typeLower === 'currency_conversion' || typeLower === 'currency conversion') {
+          if (startCash[ccy] !== undefined) startCash[ccy] += (amt + c);
+          if (targetCcy && startCash[targetCcy] !== undefined) {
+            startCash[targetCcy] -= Math.abs(tx.targetAmount || 0);
+          }
+        } else {
+          if (impact === 'increase') {
+            if (startCash[ccy] !== undefined) startCash[ccy] -= (amt - c);
+          } else if (impact === 'decrease') {
+            if (startCash[ccy] !== undefined) startCash[ccy] += (amt + c);
+          } else {
+            if (startCash[ccy] !== undefined) startCash[ccy] += c;
+          }
+        }
+
+        // Track external cash flows (contributions/withdrawals)
+        if (['contribution', 'transfer in', 'deposit'].includes(typeLower)) {
+          const val = Math.abs(tx.amount || 0);
+          let homeVal = val;
+          if (ccy !== homeCurrency) {
+            if (homeCurrency === 'CAD' && ccy === 'USD') homeVal *= (usdCadRate || 1);
+            else if (homeCurrency === 'USD' && ccy === 'CAD') homeVal /= (usdCadRate || 1);
+          }
+          netCashFlows += homeVal;
+          weightedCashFlows += homeVal * weight;
+        } else if (['withdrawal', 'transfer out'].includes(typeLower)) {
+          const val = Math.abs(tx.amount || 0);
+          let homeVal = val;
+          if (ccy !== homeCurrency) {
+            if (homeCurrency === 'CAD' && ccy === 'USD') homeVal *= (usdCadRate || 1);
+            else if (homeCurrency === 'USD' && ccy === 'CAD') homeVal /= (usdCadRate || 1);
+          }
+          netCashFlows -= homeVal;
+          weightedCashFlows -= homeVal * weight;
+        }
+      }
+
+      // Compute starting portfolio value using historical prices, historical cash, and historical FX
+      let beginValue = 0;
+      let hasAnyPrice = false;
+      for (const [symbol, shares] of Object.entries(startShares)) {
+        if (shares <= 0.00001) continue;
+        if (symbol === 'USDCAD=X') continue; // skip FX pair itself
+        const hp = histMap[symbol];
+        if (hp !== null && hp !== undefined) {
+          let val = shares * hp;
+          // Use price.currency from cache for currency detection
+          const cached = priceMap.get(symbol);
+          const priceCcy = cached?.currency || 'USD';
+          // Use HISTORICAL FX rate for the beginning value
+          if (priceCcy !== homeCurrency) {
+            if (homeCurrency === 'CAD' && priceCcy === 'USD') val *= histFxRate;
+            else if (homeCurrency === 'USD' && priceCcy === 'CAD') val /= histFxRate;
+          }
+          beginValue += val;
+          hasAnyPrice = true;
+        }
+      }
+
+      if (!hasAnyPrice) return null;
+
+      // Add starting cash to beginning value
+      let beginCash = 0;
+      if (homeCurrency === 'CAD') {
+        beginCash = startCash.CAD + startCash.USD * histFxRate;
+      } else {
+        beginCash = startCash.USD + startCash.CAD / histFxRate;
+      }
+      beginValue += beginCash;
+
+      // Ending value = current total market value + current cash (already uses current FX)
+      const endSecuritiesValue = rows.reduce((s, r) => s + r.homeMarketValue, 0);
+      let endCash = 0;
+      if (homeCurrency === 'CAD') {
+        endCash = currentCash.CAD + currentCash.USD * usdCadRate;
+      } else {
+        endCash = currentCash.USD + currentCash.CAD / usdCadRate;
+      }
+      const endValue = endSecuritiesValue + endCash;
+
+      // Modified Dietz Return
+      const denominator = beginValue + weightedCashFlows;
+      if (denominator <= 0) return null;
+      const pct = ((endValue - beginValue - netCashFlows) / denominator) * 100;
+      const dollar = endValue - beginValue - netCashFlows;
+
+      return { dollar, pct };
+    } catch (err) {
+      console.error(`Error in periodChangeModifiedDietz for period ${p}:`, err);
+      return null;
+    }
+  }
+
+  const changes: Record<string, { dollar?: number | null; pct?: number | null; loading: boolean }> = {};
+  for (const p of ALL_PERIODS) {
+    const pc = periodChangeModifiedDietz(histPrices[p], p);
+    changes[p] = { dollar: pc?.dollar, pct: pc?.pct, loading: histLoading };
+  }
+
+  const categoryBreakdown = (() => {
+    const breakdown: Record<string, number> = {};
+    const catMap = new Map((assetCategories || []).map(c => [c.id, c]));
+    const otherCatId = assetCategories.find(c => c.name.toLowerCase() === 'other')?.id || 'other';
+
+    for (const r of rows) {
+      const mv = r.homeMarketValue || 0;
+      if (r.sec?.assetAllocations) {
+        try {
+          const allocs = JSON.parse(r.sec.assetAllocations) as { categoryId: string, weight: number }[];
+          if (allocs.length > 0) {
+            for (const a of allocs) {
+              breakdown[a.categoryId] = (breakdown[a.categoryId] || 0) + mv * a.weight;
+            }
+          } else {
+            breakdown[otherCatId] = (breakdown[otherCatId] || 0) + mv;
+          }
+        } catch {
+          breakdown[otherCatId] = (breakdown[otherCatId] || 0) + mv;
+        }
+      } else {
+        breakdown[otherCatId] = (breakdown[otherCatId] || 0) + mv;
+      }
+    }
+
+    return Object.entries(breakdown)
+      .map(([categoryId, value]) => {
+        const cat = catMap.get(categoryId);
+        return {
+          id: categoryId,
+          name: cat?.name || 'Other',
+          color: cat?.color || '#64748b',
+          value: value,
+          percentage: totalMarket > 0 ? (value / totalMarket) * 100 : 0
+        };
+      })
+      .filter(item => item.value > 0)
+      .sort((a, b) => b.value - a.value);
+  })();
+
+  const renderAssetClassBadges = (sec: any) => {
+    if (!sec || !sec.assetAllocations) return <span className="text-muted-foreground text-[10px]">ΓÇö</span>;
+    try {
+      const parsed = JSON.parse(sec.assetAllocations) as { categoryId: string, weight: number }[];
+      if (parsed.length === 0) return <span className="text-muted-foreground text-[10px]">ΓÇö</span>;
+      const catColorMap = new Map(assetCategories.map(c => [c.id, c.color]));
+      const catNameMap = new Map(assetCategories.map(c => [c.id, c.name]));
+      return (
+        <div className="flex flex-wrap gap-1 max-w-[150px]">
+          {parsed.map((p, idx) => {
+            const name = catNameMap.get(p.categoryId) || 'Other';
+            const color = catColorMap.get(p.categoryId) || '#6b7280';
+            return (
+              <Badge
+                key={idx}
+                variant="outline"
+                className="text-[9px] px-1 py-0 h-4 border-none text-white font-semibold"
+                style={{ backgroundColor: color }}
+              >
+                {name.split(' ')[0]} {(p.weight * 100).toFixed(0)}%
+              </Badge>
+            );
+          })}
+        </div>
+      );
+    } catch {
+      return <span className="text-destructive text-[10px]">Error</span>;
+    }
+  };
+
+  async function handleRefresh() {
+    updateRefreshTime();
+    setRefreshing(true);
+    try {
+      const quotes = await refreshAllPrices(holdings, Array.from(securityMap.values()));
+      if (quotes && quotes.length > 0) {
+        const currentPrices = queryClient.getQueryData<any[]>(["prices"]) || [];
+        const updatedPrices = [...currentPrices];
+        
+        for (const q of quotes) {
+          const idx = updatedPrices.findIndex(p => p.symbol === q.symbol);
+          const cacheEntry = {
+            symbol: q.symbol,
+            price: q.price,
+            currency: q.currency || 'USD',
+            change: q.change,
+            changePct: q.changePct * 100,
+            fetchedAt: new Date().toISOString()
+          };
+          if (idx >= 0) {
+            updatedPrices[idx] = cacheEntry;
+          } else {
+            updatedPrices.push(cacheEntry);
+          }
+        }
+        
+        // Optimistically update UI
+        queryClient.setQueryData(["prices"], updatedPrices);
+        
+        // Also persist to backend so it survives reload
+        try {
+          await fetch('/api/db/priceCache/bulk', {
+            method: 'PUT',
+            headers: { 
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${localStorage.getItem('finney_token')}`
+            },
+            body: JSON.stringify(updatedPrices.map(p => ({
+              id: p.symbol,
+              symbol: p.symbol,
+              date: new Date().toISOString().substring(0, 10),
+              price: p.price,
+              currency: p.currency,
+              fetchedAt: p.fetchedAt
+            })))
+          });
+        } catch (e) {
+          console.error("Failed to persist prices to backend", e);
+        }
+      }
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
+  // Auto-refresh prices if there are holdings but no prices loaded yet
+  useEffect(() => {
+    if (holdings.length > 0 && prices.length === 0 && !refreshing) {
+      handleRefresh();
+    }
+  }, [holdings.length, prices.length]);
+
+  async function openSecurityPanel(symbol: string, name: string, defaultExchange?: string) {
+    setSelectedSecurity({ symbol, name });
+    setSelectedEndpoint('');
+    setRawFmpData(null);
+    setRawYahooData(null);
+    if (defaultExchange) {
+      setGoogleExchange(defaultExchange);
+    } else {
+      setGoogleExchange('');
+    }
+    setLoadingNews(true);
+    try {
+      const cleanSymbol = symbol.split('.')[0]; // remove .TO or .V for Google News
+      const res = await fetch(`/api/markets/news/${encodeURIComponent(cleanSymbol)}`);
+      const data = await res.json();
+      setSymbolNews(data.news || []);
+    } catch (err) {
+      console.error('Failed to fetch symbol news', err);
+    } finally {
+      setLoadingNews(false);
+    }
+  }
+
+  const fetchRawFmpData = async (secId: string, endpoint: string) => {
+    if (!endpoint) {
+      setRawFmpData(null);
+      return;
+    }
+    setLoadingRawData(true);
+    try {
+      const res = await fetch(`/api/finance/securities/${secId}/fmp-raw-data?endpoint=${endpoint}`, {
+        headers: {
+          'Authorization': `Bearer ${localStorage.getItem('finney_token')}`
+        }
+      });
+      if (!res.ok) {
+        throw new Error(`API returned HTTP ${res.status}`);
+      }
+      const data = await res.json();
+      setRawFmpData(data);
+    } catch (e: any) {
+      toast({
+        title: 'Failed to fetch raw FMP data',
+        description: e.message,
+        variant: 'destructive'
+      });
+      setRawFmpData({ error: e.message });
+    } finally {
+      setLoadingRawData(false);
+    }
+  };
+
+  const fetchRawYahooData = async (secId: string) => {
+    setLoadingYahooData(true);
+    try {
+      const res = await fetch(`/api/finance/securities/${secId}/yahoo-raw-data`, {
+        headers: {
+          'Authorization': `Bearer ${localStorage.getItem('finney_token')}`
+        }
+      });
+      if (!res.ok) {
+        throw new Error(`API returned HTTP ${res.status}`);
+      }
+      const data = await res.json();
+      setRawYahooData(data);
+    } catch (e: any) {
+      toast({
+        title: 'Failed to fetch Yahoo Finance data',
+        description: e.message,
+        variant: 'destructive'
+      });
+      setRawYahooData({ error: e.message });
+    } finally {
+      setLoadingYahooData(false);
+    }
+  };
+
+  useEffect(() => {
+    const selectedSec = securities.find(s => s.symbol === selectedSecurity?.symbol);
+    if (!selectedSec) return;
+
+    if (activeSource === 'yahoo') {
+      fetchRawYahooData(selectedSec.id);
+    } else if (activeSource === 'fmp') {
+      if (selectedEndpoint) {
+        fetchRawFmpData(selectedSec.id, selectedEndpoint);
+      } else {
+        setRawFmpData(null);
+      }
+    }
+  }, [activeSource, selectedSecurity?.symbol, selectedEndpoint]);
+
+  const handleRefreshProfileCache = async (secId: string) => {
+    setRefreshingProfile(true);
+    const endpoint = activeSource === 'yahoo' ? 'refresh-yahoo-data' : 'refresh-fmp-data';
+    const sourceLabel = activeSource === 'yahoo' ? 'Yahoo Finance' : 'FMP';
+    try {
+      const response = await fetch(`/api/finance/securities/${secId}/${endpoint}`, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${localStorage.getItem('finney_token')}`
+        }
+      });
+      if (!response.ok) {
+        throw new Error('Server returned an error');
+      }
+      toast({ title: `Successfully refreshed ${sourceLabel} data!` });
+      
+      // Invalidate queries to reload metadata
+      queryClient.invalidateQueries({ queryKey: ['securities'] });
+      
+      // Re-fetch raw data
+      if (activeSource === 'yahoo') {
+        fetchRawYahooData(secId);
+      } else {
+        setSelectedEndpoint('');
+        setRawFmpData(null);
+      }
+    } catch (e: any) {
+      toast({
+        title: 'Refresh failed',
+        description: `Error: ${e.message}`,
+        variant: 'destructive'
+      });
+    } finally {
+      setRefreshingProfile(false);
+    }
+  };
+
+  const handlePromptManualPrice = async (symbol: string, currentVal: number, currency: string) => {
+    const response = window.prompt(`Enter manual market price for ${symbol} (${currency || 'USD'}):`, currentVal > 0 ? String(currentVal) : '');
+    if (response === null) return;
+    
+    const priceNum = parseFloat(response);
+    if (isNaN(priceNum) || priceNum < 0) {
+      toast({
+        title: 'Invalid price',
+        description: 'Please enter a valid positive number.',
+        variant: 'destructive'
+      });
+      return;
+    }
+
+    try {
+      const todayStr = new Date().toISOString().substring(0, 10);
+      const cacheEntry = {
+        id: symbol,
+        symbol,
+        date: todayStr,
+        price: priceNum,
+        currency: currency || 'USD',
+        fetchedAt: new Date().toISOString()
+      };
+
+      const res = await fetch('/api/db/priceCache/bulk', {
+        method: 'PUT',
+        headers: { 
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${localStorage.getItem('finney_token')}`
+        },
+        body: JSON.stringify([cacheEntry])
+      });
+
+      if (!res.ok) {
+        throw new Error(`Server returned HTTP ${res.status}`);
+      }
+
+      toast({ title: `Price for ${symbol} updated to ${formatCurrency(priceNum, (currency || 'USD') as any)}` });
+      
+      const currentPrices = queryClient.getQueryData<any[]>(["prices"]) || [];
+      const updatedPrices = [...currentPrices];
+      const idx = updatedPrices.findIndex(p => p.symbol === symbol);
+      const newCache = {
+        symbol,
+        price: priceNum,
+        currency: currency || 'USD',
+        change: 0,
+        changePct: 0,
+        fetchedAt: cacheEntry.fetchedAt
+      };
+      if (idx >= 0) {
+        updatedPrices[idx] = newCache;
+      } else {
+        updatedPrices.push(newCache);
+      }
+      queryClient.setQueryData(["prices"], updatedPrices);
+    } catch (e: any) {
+      toast({
+        title: 'Failed to save manual price',
+        description: e.message,
+        variant: 'destructive'
+      });
+    }
+  };
+
+  if (isLoading) {
+    return <div className="p-8 flex justify-center"><RefreshCw className="h-6 w-6 animate-spin text-muted-foreground" /></div>;
+  }
+
+  return (
+    <div className="p-6 space-y-5">
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-3">
+          <div>
+            <h1 className="text-2xl font-bold">Holdings</h1>
+            <p className="text-muted-foreground text-sm">Book value vs. market value across all accounts</p>
+          </div>
+          <button
+            onClick={toggleBlur}
+            className="p-1.5 hover:bg-muted rounded transition-colors text-muted-foreground hover:text-foreground focus:outline-none cursor-pointer flex items-center justify-center border border-border bg-background shadow-sm mt-1"
+            title={isBlurred ? "Show Info" : "Hide Info"}
+          >
+            {isBlurred ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+          </button>
+        </div>
+        <div className="flex items-center gap-3">
+          {timeAgo && <span className="text-xs text-muted-foreground whitespace-nowrap">Refreshed {timeAgo}</span>}
+          <Button variant="outline" size="sm" onClick={handleRefresh} disabled={refreshing} data-testid="button-refresh-holdings">
+            <RefreshCw className={cn('h-3.5 w-3.5 mr-1.5', refreshing && 'animate-spin')} />
+            Refresh Prices
+          </Button>
+        </div>
+      </div>
+
+      {/* Filters */}
+      <div className="flex items-center gap-3">
+        <Select value={portfolioFilter} onValueChange={setPortfolioFilter}>
+          <SelectTrigger className="w-44" data-testid="select-portfolio-filter">
+            <SelectValue placeholder="All Portfolios" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All Portfolios</SelectItem>
+            {(portfolios || []).map(p => (
+              <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Select value={accountFilter} onValueChange={setAccountFilter}>
+          <SelectTrigger className="w-44" data-testid="select-account-filter">
+            <SelectValue placeholder="All Accounts" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All Accounts</SelectItem>
+            {filteredAccounts.map(a => (
+              <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <button
+          onClick={() => setConsolidated(!consolidated)}
+          data-testid="toggle-consolidated"
+          className={cn(
+            'px-3 py-1.5 rounded-md text-sm font-medium border transition-colors',
+            consolidated ? 'bg-primary text-primary-foreground border-primary' : 'bg-background border-border text-foreground hover:bg-muted'
+          )}
+        >
+          {consolidated ? 'Consolidated' : 'By Account'}
+        </button>
+      </div>
+
+      {/* Summary row with Mini Pie Chart */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-6 px-5 py-4 mb-4 glass-card rounded-lg items-center">
+        {/* Left side: Metrics */}
+        <div className="md:col-span-2 flex flex-wrap gap-8 items-center">
+          <div>
+            <p className="text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1">Market Value</p>
+            <p className={cn(
+              "text-2xl font-extrabold tracking-tight num transition-all duration-300",
+              isBlurred && "filter blur-md select-none pointer-events-none"
+            )}>{formatCurrency(totalMarket, homeCurrency)}</p>
+          </div>
+          <div>
+            <p className="text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1 flex items-center gap-1">Capital Invested <span className="text-[9px] lowercase opacity-70">(net deposits)</span></p>
+            <p className={cn(
+              "text-2xl font-extrabold tracking-tight num transition-all duration-300",
+              isBlurred && "filter blur-md select-none pointer-events-none"
+            )}>{formatCurrency(totalCapitalInvested, homeCurrency)}</p>
+          </div>
+          <div>
+            <p className="text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1 flex items-center gap-1">Book Value <span className="text-[9px] lowercase opacity-70">(inc. reinvestments)</span></p>
+            <p className={cn(
+              "text-2xl font-extrabold tracking-tight num transition-all duration-300",
+              isBlurred && "filter blur-md select-none pointer-events-none"
+            )}>{formatCurrency(totalBook, homeCurrency)}</p>
+          </div>
+          <div>
+            <p className="text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1">Unrealized Gain</p>
+            <p className={cn(
+              'text-2xl font-extrabold tracking-tight num transition-all duration-300',
+              isBlurred && 'filter blur-md select-none pointer-events-none',
+              totalGain >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
+            )}>
+              {totalGain >= 0 ? '+' : ''}{formatCurrency(totalGain, homeCurrency)}
+            </p>
+          </div>
+          <div className="text-left md:ml-auto">
+            <p className="text-[10px] text-muted-foreground">All values in <span className="font-semibold text-foreground">{homeCurrency}</span></p>
+            {usdCadRate && <p className="text-[10px] text-muted-foreground">1 USD = {usdCadRate.toFixed(4)} CAD</p>}
+          </div>
+        </div>
+
+        {/* Right side: Mini Pie Chart & Legend */}
+        <div className="flex items-center gap-4 border-t md:border-t-0 md:border-l border-border/50 pt-4 md:pt-0 md:pl-6 justify-center md:justify-start">
+          {categoryBreakdown.length > 0 ? (
+            <>
+              <div className="w-[80px] h-[80px] flex-shrink-0">
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie
+                      data={categoryBreakdown}
+                      cx="50%"
+                      cy="50%"
+                      innerRadius={22}
+                      outerRadius={38}
+                      dataKey="value"
+                      stroke="none"
+                    >
+                      {categoryBreakdown.map((item, index) => (
+                        <Cell key={`cell-${index}`} fill={item.color} />
+                      ))}
+                    </Pie>
+                  </PieChart>
+                </ResponsiveContainer>
+              </div>
+              <div className="flex flex-col gap-1 max-h-[85px] overflow-y-auto pr-1 text-[10px]">
+                {categoryBreakdown.slice(0, 4).map((item, idx) => (
+                  <div key={idx} className="flex items-center gap-1.5 whitespace-nowrap text-muted-foreground font-medium">
+                    <span className="w-2 h-2 rounded-full flex-shrink-0" style={{ backgroundColor: item.color }} />
+                    <span className="truncate max-w-[90px] text-foreground">{item.name}</span>
+                    <span className="font-mono text-foreground font-bold">{item.percentage.toFixed(0)}%</span>
+                  </div>
+                ))}
+                {categoryBreakdown.length > 4 && (
+                  <div className="text-[9px] text-muted-foreground/60 italic pl-3">
+                    + {categoryBreakdown.length - 4} more
+                  </div>
+                )}
+              </div>
+            </>
+          ) : (
+            <div className="text-xs text-muted-foreground/50 py-4 italic text-center w-full">
+              No asset allocation data
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Period Change Cards for Current Holdings */}
+      <div className="mb-4">
+        <div className="flex flex-wrap items-center justify-between mb-3 gap-2">
+          <h2 className="text-xs font-bold text-muted-foreground uppercase tracking-widest">Current Holdings Performance</h2>
+          {missingSymbolsToFix.length > 0 && (
+            <Button variant="ghost" size="sm" className="text-amber-500 hover:text-amber-600 h-7" onClick={() => setShowMissingSymbolsModal(true)}>
+              <AlertTriangle className="h-3.5 w-3.5 mr-1.5" />
+              {missingSymbolsToFix.length} Missing Symbol{missingSymbolsToFix.length !== 1 ? 's' : ''}
+            </Button>
+          )}
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-4">
+          {([
+            { label: '1 Month', key: '1mo' },
+            { label: '3 Months', key: '3mo' },
+            { label: '6 Months', key: '6mo' },
+            { label: 'YTD', key: 'ytd' },
+            { label: '1 Year', key: '1y' },
+            { label: '3 Years', key: '3y' },
+            { label: '5 Years', key: '5y' }
+          ] as const).map(({ label, key }) => {
+            const val = changes[key];
+            if (!val || val.loading) {
+              return (
+                <div key={key} className="p-3 rounded-lg border bg-card/30 flex flex-col items-center justify-center min-h-[72px]">
+                  <div className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest mb-1">{label}</div>
+                  <RefreshCw className="h-3.5 w-3.5 animate-spin text-muted-foreground/50" />
+                </div>
+              );
+            }
+            if (val.pct === null || val.pct === undefined) {
+              return (
+                <div key={key} className="p-3 rounded-lg border bg-card/30 flex flex-col items-center justify-center min-h-[72px]">
+                  <div className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest mb-1">{label}</div>
+                  <span className="text-xs text-muted-foreground/60 font-medium">N/A</span>
+                </div>
+              );
+            }
+            const isPos = val.pct >= 0;
+            return (
+              <div key={key} className="p-3 rounded-lg border bg-card/60 flex flex-col items-center justify-center shadow-sm min-h-[72px]">
+                <div className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest mb-1">{label}</div>
+                <div className={cn("text-base font-bold flex items-center gap-1", isPos ? "text-emerald-500" : "text-rose-500")}>
+                  {isPos ? <TrendingUp className="h-3.5 w-3.5" /> : <TrendingDown className="h-3.5 w-3.5" />}
+                  {formatPercent(val.pct)}
+                </div>
+                <div className={cn("text-[10px] font-medium opacity-80", isPos ? "text-emerald-500" : "text-rose-500")}>
+                  {isPos ? '+' : ''}{formatCurrency(val.dollar || 0, homeCurrency as any)}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Table */}
+      <div className="glass-card rounded-lg overflow-hidden">
+        <div className="overflow-x-auto max-h-[600px] custom-scrollbar">
+          <table className="w-full text-sm">
+            <thead className="sticky top-0 bg-background/95 backdrop-blur-sm z-10 shadow-sm border-b border-border/50">
+              <tr className="group/headers">
+                {!consolidated && (
+                  <th 
+                    className="text-left px-4 py-3 text-[11px] font-bold uppercase tracking-wider text-muted-foreground cursor-pointer hover:text-foreground select-none"
+                    onClick={() => toggleSort('account')}
+                  >
+                    <div className="flex items-center gap-1">
+                      Account 
+                      {sortCol === 'account' ? (sortDir === 'asc' ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />) : <ArrowUpDown className="h-3 w-3 opacity-0 group-hover/headers:opacity-50" />}
+                    </div>
+                  </th>
+                )}
+                <th 
+                  className="text-left px-4 py-3 text-[11px] font-bold uppercase tracking-wider text-muted-foreground cursor-pointer hover:text-foreground select-none"
+                  onClick={() => toggleSort('security')}
+                >
+                  <div className="flex items-center gap-1">
+                    Security 
+                    {sortCol === 'security' ? (sortDir === 'asc' ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />) : <ArrowUpDown className="h-3 w-3 opacity-0 group-hover/headers:opacity-50" />}
+                  </div>
+                </th>
+                <th 
+                  className="text-left px-4 py-3 text-[11px] font-bold uppercase tracking-wider text-muted-foreground cursor-pointer hover:text-foreground select-none"
+                  onClick={() => toggleSort('symbol')}
+                >
+                  <div className="flex items-center gap-1">
+                    Ticker 
+                    {sortCol === 'symbol' ? (sortDir === 'asc' ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />) : <ArrowUpDown className="h-3 w-3 opacity-0 group-hover/headers:opacity-50" />}
+                  </div>
+                </th>
+                <th 
+                  className="text-left px-4 py-3 text-[11px] font-bold uppercase tracking-wider text-muted-foreground cursor-pointer hover:text-foreground select-none"
+                  onClick={() => toggleSort('assetClass')}
+                >
+                  <div className="flex items-center gap-1">
+                    Asset Class 
+                    {sortCol === 'assetClass' ? (sortDir === 'asc' ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />) : <ArrowUpDown className="h-3 w-3 opacity-0 group-hover/headers:opacity-50" />}
+                  </div>
+                </th>
+                <th 
+                  className="text-right px-4 py-3 text-[11px] font-bold uppercase tracking-wider text-muted-foreground cursor-pointer hover:text-foreground select-none"
+                  onClick={() => toggleSort('shares')}
+                >
+                  <div className="flex items-center justify-end gap-1">
+                    Shares 
+                    {sortCol === 'shares' ? (sortDir === 'asc' ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />) : <ArrowUpDown className="h-3 w-3 opacity-0 group-hover/headers:opacity-50" />}
+                  </div>
+                </th>
+                <th 
+                  className="text-right px-4 py-3 text-[11px] font-bold uppercase tracking-wider text-muted-foreground cursor-pointer hover:text-foreground select-none"
+                  onClick={() => toggleSort('avgCost')}
+                >
+                  <div className="flex items-center justify-end gap-1">
+                    Avg Cost 
+                    {sortCol === 'avgCost' ? (sortDir === 'asc' ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />) : <ArrowUpDown className="h-3 w-3 opacity-0 group-hover/headers:opacity-50" />}
+                  </div>
+                </th>
+                <th 
+                  className="text-right px-4 py-3 text-[11px] font-bold uppercase tracking-wider text-muted-foreground cursor-pointer hover:text-foreground select-none"
+                  onClick={() => toggleSort('bookValue')}
+                >
+                  <div className="flex items-center justify-end gap-1">
+                    Book Value 
+                    {sortCol === 'bookValue' ? (sortDir === 'asc' ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />) : <ArrowUpDown className="h-3 w-3 opacity-0 group-hover/headers:opacity-50" />}
+                  </div>
+                </th>
+                <th 
+                  className="text-right px-4 py-3 text-[11px] font-bold uppercase tracking-wider text-muted-foreground cursor-pointer hover:text-foreground select-none"
+                  onClick={() => toggleSort('mktPrice')}
+                >
+                  <div className="flex items-center justify-end gap-1">
+                    Mkt Price 
+                    {sortCol === 'mktPrice' ? (sortDir === 'asc' ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />) : <ArrowUpDown className="h-3 w-3 opacity-0 group-hover/headers:opacity-50" />}
+                  </div>
+                </th>
+                <th 
+                  className="text-right px-4 py-3 text-[11px] font-bold uppercase tracking-wider text-muted-foreground cursor-pointer hover:text-foreground select-none"
+                  onClick={() => toggleSort('mktValue')}
+                >
+                  <div className="flex items-center justify-end gap-1">
+                    Mkt Value 
+                    {sortCol === 'mktValue' ? (sortDir === 'asc' ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />) : <ArrowUpDown className="h-3 w-3 opacity-0 group-hover/headers:opacity-50" />}
+                  </div>
+                </th>
+                <th 
+                  className="text-right px-4 py-3 text-[11px] font-bold uppercase tracking-wider text-muted-foreground cursor-pointer hover:text-foreground select-none"
+                  onClick={() => toggleSort('gain')}
+                >
+                  <div className="flex items-center justify-end gap-1">
+                    Gain/Loss $ 
+                    {sortCol === 'gain' ? (sortDir === 'asc' ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />) : <ArrowUpDown className="h-3 w-3 opacity-0 group-hover/headers:opacity-50" />}
+                  </div>
+                </th>
+                <th 
+                  className="text-right px-4 py-3 text-[11px] font-bold uppercase tracking-wider text-muted-foreground cursor-pointer hover:text-foreground select-none"
+                  onClick={() => toggleSort('gainPct')}
+                >
+                  <div className="flex items-center justify-end gap-1">
+                    Gain/Loss % 
+                    {sortCol === 'gainPct' ? (sortDir === 'asc' ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />) : <ArrowUpDown className="h-3 w-3 opacity-0 group-hover/headers:opacity-50" />}
+                  </div>
+                </th>
+                <th 
+                  className="text-right px-4 py-3 text-[11px] font-bold uppercase tracking-wider text-muted-foreground cursor-pointer hover:text-foreground select-none"
+                  onClick={() => toggleSort('dayChg')}
+                >
+                  <div className="flex items-center justify-end gap-1">
+                    Day Chg 
+                    {sortCol === 'dayChg' ? (sortDir === 'asc' ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />) : <ArrowUpDown className="h-3 w-3 opacity-0 group-hover/headers:opacity-50" />}
+                  </div>
+                </th>
+                <th className="text-center px-4 py-3 text-[11px] font-bold uppercase tracking-wider text-muted-foreground w-36">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border/50">
+              {sortedRows.length === 0 && (
+                <tr>
+                  <td colSpan={consolidated ? 12 : 13} className="text-center py-12 text-muted-foreground">No holdings found</td>
+                </tr>
+              )}
+              {sortedRows.map(h => (
+                <tr key={h.id} data-testid={`row-holding-${h.id}`}
+                  className="border-b border-border last:border-0 hover:bg-muted/30 transition-colors">
+                  {!consolidated && (
+                    <td className="px-3 py-2">
+                      <div>
+                        <p className="text-xs font-medium">{h.acct?.name}</p>
+                        <p className="text-xs text-muted-foreground">{h.acct?.type}</p>
+                      </div>
+                    </td>
+                  )}
+                  <td 
+                    className="px-3 py-2 cursor-pointer hover:bg-muted/50 group transition-colors"
+                    onClick={() => {
+                      const sec = securityMap.get(h.securityId);
+                      openSecurityPanel(h.sec?.symbol || '', h.sec?.name || '', sec ? mapExchangeToGoogle(sec.exchange) : undefined);
+                    }}
+                  >
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <p className="text-xs max-w-[160px] truncate group-hover:text-primary font-medium transition-colors">{h.sec?.name || 'Unknown'}</p>
+                        <p className="text-xs text-muted-foreground">{h.sec?.type}</p>
+                      </div>
+                    </div>
+                  </td>
+                  <td className="px-3 py-2 cursor-pointer" onClick={() => {
+                    const sec = securityMap.get(h.securityId);
+                    openSecurityPanel(h.sec?.symbol || '', h.sec?.name || '', sec ? mapExchangeToGoogle(sec.exchange) : undefined);
+                  }}>
+                    {h.sec?.homepageUrl ? (
+                      <a 
+                        href={h.sec.homepageUrl} 
+                        target="_blank" 
+                        rel="noopener noreferrer" 
+                        onClick={(e) => e.stopPropagation()}
+                        className="inline-flex items-center gap-1 font-mono text-xs font-semibold bg-muted px-1.5 py-0.5 rounded hover:bg-primary hover:text-primary-foreground transition-colors"
+                      >
+                        {h.sec?.symbol}
+                        <Link2 className="h-3 w-3" />
+                      </a>
+                    ) : (
+                      <span className="font-mono text-xs font-semibold bg-muted px-1.5 py-0.5 rounded hover:bg-primary hover:text-primary-foreground transition-colors">{h.sec?.symbol}</span>
+                    )}
+                  </td>
+                  <td className="px-3 py-2">
+                    {renderAssetClassBadges(h.sec)}
+                  </td>
+                  <td className="px-3 py-2 text-right font-mono text-xs">{formatNumber(h.shares, 4)}</td>
+                  <td className="px-3 py-2 text-right font-mono text-xs">{formatCurrency(h.averageCost, (h.sec?.currency || h.acct?.currency) as 'CAD' | 'USD')}</td>
+                  <td className="px-3 py-2 text-right font-mono text-xs">
+                    <div className={cn("transition-all duration-300", isBlurred && "filter blur-md select-none pointer-events-none")}>
+                      <div>{formatCurrency(h.bookValue, (h.sec?.currency || h.acct?.currency) as 'CAD' | 'USD')}</div>
+                      {((h.sec?.currency || h.acct?.currency) !== homeCurrency) && (
+                        <div className="text-[9px] text-muted-foreground font-normal">{formatCurrency(h.homeBookValue, homeCurrency)}</div>
+                      )}
+                    </div>
+                  </td>
+                  <td className="px-3 py-2 text-right font-mono text-xs">
+                    {h.price ? (
+                      <div className="flex items-center justify-end gap-1 group/price">
+                        <span>{formatCurrency(h.price.price, h.price.currency)}</span>
+                        <Button 
+                          variant="ghost" 
+                          size="icon" 
+                          className="h-4 w-4 opacity-0 group-hover/price:opacity-100 p-0 text-muted-foreground hover:text-primary transition-opacity cursor-pointer"
+                          title="Manually edit price"
+                          onClick={() => handlePromptManualPrice(h.sec?.symbol || '', h.price?.price ?? 0, h.price?.currency ?? 'USD')}
+                        >
+                          <Edit className="h-3 w-3" />
+                        </Button>
+                      </div>
+                    ) : (
+                      <div className="flex items-center justify-end gap-1 group/price">
+                        <span className="text-muted-foreground">ΓÇö</span>
+                        <Button 
+                          variant="ghost" 
+                          size="icon" 
+                          className="h-4 w-4 opacity-0 group-hover/price:opacity-100 p-0 text-muted-foreground hover:text-primary transition-opacity cursor-pointer"
+                          title="Manually enter price"
+                          onClick={() => handlePromptManualPrice(h.sec?.symbol || '', 0, h.sec?.currency || 'USD')}
+                        >
+                          <Edit className="h-3 w-3" />
+                        </Button>
+                      </div>
+                    )}
+                  </td>
+                  <td className="px-3 py-2 text-right font-mono text-xs font-medium">
+                    <div className={cn("transition-all duration-300", isBlurred && "filter blur-md select-none pointer-events-none")}>
+                      <div>{formatCurrency(h.marketValue, h.price?.currency || h.sec?.currency)}</div>
+                      {((h.price?.currency || h.sec?.currency) !== homeCurrency) && (
+                        <div className="text-[9px] text-muted-foreground font-normal">{formatCurrency(h.homeMarketValue, homeCurrency)}</div>
+                      )}
+                    </div>
+                  </td>
+                  <td className={cn('px-3 py-2 text-right font-mono text-xs font-semibold', h.gain >= 0 ? 'text-emerald-600' : 'text-rose-600')}>
+                    <span className={cn("transition-all duration-300 block", isBlurred && "filter blur-md select-none pointer-events-none")}>
+                      {h.gain >= 0 ? '+' : ''}{formatCurrency(h.gain, homeCurrency)}
+                    </span>
+                  </td>
+                  <td className={cn('px-3 py-2 text-right text-xs font-semibold flex items-center justify-end gap-1', h.gainPct >= 0 ? 'text-emerald-600' : 'text-rose-600')}>
+                    <div className={cn("transition-all duration-300 flex items-center justify-end gap-1", isBlurred && "filter blur-md select-none pointer-events-none")}>
+                      {h.gainPct >= 0 ? <TrendingUp className="h-3 w-3" /> : <TrendingDown className="h-3 w-3" />}
+                      {formatPercent(h.gainPct)}
+                    </div>
+                  </td>
+                  <td className={cn('px-3 py-2 text-right font-mono text-xs', (h.price?.change || 0) >= 0 ? 'text-emerald-600' : 'text-rose-600')}>
+                    {h.price ? `${(h.price.change || 0) >= 0 ? '+' : ''}${formatPercent(h.price.changePct || 0)}` : 'ΓÇö'}
+                  </td>
+                  <td className="px-3 py-2 text-center">
+                    <div className="flex items-center justify-center gap-1">
+                      <Button variant="ghost" size="icon" className="h-7 w-7" asChild title="View Transactions">
+                        <Link href={`/transactions?security=${h.securityId}`}>
+                          <History className="h-3.5 w-3.5" />
+                        </Link>
+                      </Button>
+                      <Button variant="ghost" size="icon" className="h-7 w-7" asChild title="Capital Gains Report">
+                        <Link href={`/reports?tab=capgains&security=${h.securityId}`}>
+                          <Coins className="h-3.5 w-3.5" />
+                        </Link>
+                      </Button>
+                      <Button variant="ghost" size="icon" className="h-7 w-7" asChild title="Performance Report">
+                        <Link href={`/reports?tab=performance&security=${h.securityId}`}>
+                          <LineChart className="h-3.5 w-3.5" />
+                        </Link>
+                      </Button>
+                      <Button variant="ghost" size="icon" className="h-7 w-7" asChild title="Income Report">
+                        <Link href={`/reports?tab=income&security=${h.securityId}`}>
+                          <DollarSign className="h-3.5 w-3.5" />
+                        </Link>
+                      </Button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <Sheet open={!!selectedSecurity} onOpenChange={(open) => !open && setSelectedSecurity(null)}>
+        <SheetContent style={{ maxWidth: "100vw", width: `${panelWidth}px` }} className="w-full sm:max-w-none sm: overflow-y-auto border-l border-border p-0 flex flex-col transition-all duration-300">
+          <div className="p-6 pb-2 border-b">
+            <SheetHeader>
+              <SheetTitle className="text-2xl font-bold tracking-tight flex items-center justify-between">
+                <div>
+                  {selectedSecurity?.name}
+                  <Badge variant="outline" className="ml-3 font-mono align-middle bg-primary/5 text-primary">
+                    {selectedSecurity?.symbol}
+                  </Badge>
+                </div>
+                <div className="flex gap-2">
+                  <Button variant="outline" size="sm" onClick={() => setPanelWidth(600)}>Normal</Button>
+                  <Button variant="outline" size="sm" onClick={() => setPanelWidth(900)}>Wide</Button>
+                  <Button variant="outline" size="sm" onClick={() => setEditSecurityOpen(true)}>
+                    <Edit className="h-4 w-4 mr-1" /> Edit
+                  </Button>
+                </div>
+              </SheetTitle>
+              <SheetDescription>
+                Company research, latest news, and charting
+              </SheetDescription>
+            </SheetHeader>
+          </div>
+          
+          <div className="flex-1 overflow-y-auto p-6 space-y-8 bg-muted/20">
+            <Tabs defaultValue="chart" className="w-full space-y-6">
+              <TabsList className="grid grid-cols-2 w-full max-w-[280px] mx-auto">
+                <TabsTrigger value="chart" className="text-xs">Chart View</TabsTrigger>
+                <TabsTrigger value="info" className="text-xs">Security Info</TabsTrigger>
+              </TabsList>
+
+              <TabsContent value="chart" className="space-y-4 mt-0">
+                {/* Iframe section */}
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-semibold flex items-center gap-2">
+                      <LineChart className="h-4 w-4 text-primary" /> Charting
+                    </h3>
+                    <div className="flex items-center gap-2">
+                        <a 
+                          href={`${appSettings.tradingViewChartUrl || 'https://www.tradingview.com/chart/'}?symbol=${selectedSecurity?.symbol?.split('.')[0]}`} 
+                          target="_blank" 
+                          rel="noreferrer"
+                          title="Right-click and select 'Open in split screen' if your browser supports it"
+                          className="text-[11px] bg-muted hover:bg-muted/80 text-muted-foreground px-2 py-1 rounded-md transition-colors"
+                        >
+                          TradingView <ExternalLink className="inline h-2.5 w-2.5 ml-0.5" />
+                        </a>
+                        <a 
+                          href={`${appSettings.yahooFinanceUrl?.replace('/chart/', '/quote/') || 'https://finance.yahoo.com/quote/'}${selectedSecurity?.symbol}`} 
+                          target="_blank" 
+                          rel="noreferrer"
+                          title="Right-click and select 'Open in split screen' if your browser supports it"
+                          className="text-[11px] bg-muted hover:bg-muted/80 text-muted-foreground px-2 py-1 rounded-md transition-colors"
+                        >
+                          Yahoo <ExternalLink className="inline h-2.5 w-2.5 ml-0.5" />
+                        </a>
+                        <a 
+                          href={`${appSettings.googleFinanceUrl || 'https://www.google.com/finance/quote/'}${selectedSecurity?.symbol?.split('.')[0]}:NASDAQ`} 
+                          target="_blank" 
+                          rel="noreferrer"
+                          title="Right-click and select 'Open in split screen' if your browser supports it"
+                          className="text-[11px] bg-muted hover:bg-muted/80 text-muted-foreground px-2 py-1 rounded-md transition-colors"
+                        >
+                          Google <ExternalLink className="inline h-2.5 w-2.5 ml-0.5" />
+                        </a>
+                    </div>
+                  </div>
+                  <div className="h-[450px] w-full rounded-xl border shadow-sm bg-card overflow-hidden">
+                    {selectedSecurity?.symbol && (
+                      <iframe 
+                        src={`${appSettings.tradingViewWidgetUrl || 'https://s.tradingview.com/widgetembed/'}?symbol=${selectedSecurity.symbol.split('.')[0]}&interval=D&hidesidetoolbar=1&symboledit=1&saveimage=1&toolbarbg=f1f3f6&studies=%5B%5D&theme=light&style=1&timezone=Etc%2FUTC`}
+                        className="w-full h-full border-0"
+                        title={`${selectedSecurity.symbol} Chart`}
+                      />
+                    )}
+                  </div>
+                </div>
+              </TabsContent>
+
+              <TabsContent value="info" className="space-y-5 mt-0">
+                {(() => {
+                  const selectedSec = securities.find(s => s.symbol === selectedSecurity?.symbol);
+                  if (!selectedSec) return <div className="text-xs text-muted-foreground">Security not found.</div>;
+                  
+                  const profileUrl = selectedSec.portfolioInfoUrl || selectedSec.homepageUrl;
+                  const isEtf = selectedSec.type === 'ETF';
+
+                  let displayMer = selectedSec.mer;
+                  let displayYield = selectedSec.yield;
+                  let displaySummary = selectedSec.summary;
+                  
+                  if (activeSource === 'yahoo' && rawYahooData) {
+                    const rawMer = rawYahooData.defaultKeyStatistics?.expenseRatio ?? rawYahooData.fundProfile?.feesExpensesInvestment?.annualReportExpenseRatio;
+                    if (rawMer != null) {
+                      displayMer = rawMer * 100;
+                    }
+                    const rawYield = rawYahooData.summaryDetail?.yield ?? rawYahooData.summaryDetail?.dividendYield ?? rawYahooData.defaultKeyStatistics?.yield;
+                    if (rawYield != null) {
+                      displayYield = rawYield * 100;
+                    }
+                    const rawDesc = rawYahooData.assetProfile?.longBusinessSummary || rawYahooData.assetProfile?.description;
+                    if (rawDesc != null) {
+                      displaySummary = rawDesc;
+                    }
+                  }
+                  
+                  return (
+                    <div className="space-y-5">
+                      {/* Source Toggle Header */}
+                      <div className="flex items-center justify-between p-3 bg-muted/40 rounded-lg border border-border/40">
+                        <div className="flex items-center gap-2">
+                          <Globe className="h-4 w-4 text-primary" />
+                          <span className="text-xs font-semibold">Source:</span>
+                          <div className="flex bg-muted p-0.5 rounded-md border border-border">
+                            <button
+                              type="button"
+                              className={cn(
+                                "text-[10px] px-2.5 py-1 rounded font-semibold transition-all duration-150 cursor-pointer",
+                                activeSource === 'yahoo'
+                                  ? "bg-background text-foreground shadow-sm font-bold"
+                                  : "text-muted-foreground hover:text-foreground"
+                              )}
+                              onClick={() => setActiveSource('yahoo')}
+                            >
+                              Yahoo Finance
+                            </button>
+                            <button
+                              type="button"
+                              className={cn(
+                                "text-[10px] px-2.5 py-1 rounded font-semibold transition-all duration-150 cursor-pointer",
+                                activeSource === 'fmp'
+                                  ? "bg-background text-foreground shadow-sm font-bold"
+                                  : "text-muted-foreground hover:text-foreground"
+                              )}
+                              onClick={() => setActiveSource('fmp')}
+                            >
+                              FMP API
+                            </button>
+                          </div>
+                        </div>
+                        <div className="flex gap-2">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-7 text-[10px] px-2.5 font-semibold bg-background"
+                            onClick={() => handleRefreshProfileCache(selectedSec.id)}
+                            disabled={refreshingProfile}
+                          >
+                            <RefreshCw className={cn("h-3 w-3 mr-1.5", refreshingProfile && "animate-spin")} />
+                            Refresh {activeSource === 'yahoo' ? 'Yahoo' : 'FMP'}
+                          </Button>
+                          {profileUrl && (
+                            <a 
+                              href={profileUrl} 
+                              target="_blank" 
+                              rel="noreferrer"
+                              className="text-[10px] h-7 bg-primary text-primary-foreground hover:bg-primary/95 px-2.5 rounded-md transition-colors flex items-center gap-1 font-semibold"
+                            >
+                              Open Live Page <ExternalLink className="h-3 w-3 ml-0.5" />
+                            </a>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Fundamentals Card */}
+                      <div className="grid grid-cols-2 gap-4">
+                        <div className="p-4 rounded-xl border bg-card/60 shadow-sm flex flex-col justify-center">
+                          <p className="text-[10px] text-muted-foreground uppercase tracking-wider font-bold mb-1">Expense Ratio (MER)</p>
+                          <p className="text-xl font-black tracking-tight font-mono text-primary">
+                            {displayMer != null ? `${displayMer.toFixed(2)}%` : 'ΓÇö'}
+                          </p>
+                        </div>
+                        <div className="p-4 rounded-xl border bg-card/60 shadow-sm flex flex-col justify-center">
+                          <p className="text-[10px] text-muted-foreground uppercase tracking-wider font-bold mb-1">Dividend Yield</p>
+                          <p className="text-xl font-black tracking-tight font-mono text-primary">
+                            {displayYield != null ? `${displayYield.toFixed(2)}%` : 'ΓÇö'}
+                          </p>
+                        </div>
+                      </div>
+
+                      {/* Summary Description */}
+                      {displaySummary && (
+                        <div className="p-4 rounded-xl border bg-card/60 shadow-sm space-y-2">
+                          <h4 className="text-xs font-bold text-muted-foreground uppercase tracking-wider">Description</h4>
+                          <p className="text-xs leading-relaxed text-foreground/80 text-justify">{displaySummary}</p>
+                        </div>
+                      )}
+
+                      {/* Asset Class breakdown */}
+                      <div className="p-4 rounded-xl border bg-card/60 shadow-sm space-y-4">
+                        <h4 className="text-xs font-bold text-muted-foreground uppercase tracking-wider">Asset Class Allocation</h4>
+                        <div className="space-y-3">
+                          {(() => {
+                            try {
+                              if (activeSource === 'yahoo' && rawYahooData && rawYahooData.topHoldings) {
+                                const topHoldings = rawYahooData.topHoldings;
+                                const rawAllocs = [
+                                  { name: 'Equity', weight: topHoldings.stockPosition ?? 0, color: '#3b82f6' },
+                                  { name: 'Fixed Income', weight: topHoldings.bondPosition ?? 0, color: '#10b981' },
+                                  { name: 'Cash', weight: topHoldings.cashPosition ?? 0, color: '#f59e0b' },
+                                  { name: 'Preferred', weight: topHoldings.preferredPosition ?? 0, color: '#8b5cf6' },
+                                  { name: 'Convertible', weight: topHoldings.convertiblePosition ?? 0, color: '#ec4899' },
+                                ].filter(a => a.weight > 0);
+                                
+                                if (rawAllocs.length > 0) {
+                                  return rawAllocs.map((a: any, idx: number) => {
+                                    const pct = a.weight * 100;
+                                    return (
+                                      <div key={idx} className="space-y-1">
+                                        <div className="flex justify-between text-xs font-semibold">
+                                          <span className="flex items-center gap-1.5">
+                                            <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: a.color }} />
+                                            {a.name}
+                                          </span>
+                                          <span className="font-mono">{pct.toFixed(1)}%</span>
+                                        </div>
+                                        <div className="w-full h-2.5 bg-muted/80 rounded-full overflow-hidden">
+                                          <div className="h-full rounded-full transition-all" style={{ backgroundColor: a.color, width: `${pct}%` }} />
+                                        </div>
+                                      </div>
+                                    );
+                                  });
+                                }
+                              }
+
+                              const allocs = selectedSec.assetAllocations ? JSON.parse(selectedSec.assetAllocations) : [];
+                              if (!allocs || allocs.length === 0) return <p className="text-xs italic text-muted-foreground">No allocations defined.</p>;
+                              const catColorMap = new Map(assetCategories.map(c => [c.id, c.color]));
+                              const catNameMap = new Map(assetCategories.map(c => [c.id, c.name]));
+                              
+                              return allocs.map((a: any, idx: number) => {
+                                const name = catNameMap.get(a.categoryId) || 'Other';
+                                const color = catColorMap.get(a.categoryId) || '#6b7280';
+                                const pct = a.weight * 100;
+                                return (
+                                  <div key={idx} className="space-y-1">
+                                    <div className="flex justify-between text-xs font-semibold">
+                                      <span className="flex items-center gap-1.5">
+                                        <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: color }} />
+                                        {name}
+                                      </span>
+                                      <span className="font-mono">{pct.toFixed(1)}%</span>
+                                    </div>
+                                    <div className="w-full h-2.5 bg-muted/80 rounded-full overflow-hidden">
+                                      <div className="h-full rounded-full transition-all" style={{ backgroundColor: color, width: `${pct}%` }} />
+                                    </div>
+                                  </div>
+                                );
+                              });
+                            } catch {
+                              return <p className="text-xs text-destructive">Error parsing allocations.</p>;
+                            }
+                          })()}
+                        </div>
+                      </div>
+
+                      {/* Sector Weights */}
+                      {(() => {
+                        try {
+                          let sectors = [];
+                          if (activeSource === 'yahoo' && rawYahooData && rawYahooData.topHoldings?.sectorWeightings) {
+                            const rawSectors = rawYahooData.topHoldings.sectorWeightings;
+                            for (const item of rawSectors) {
+                              const entry = Object.entries(item)[0];
+                              if (entry) {
+                                const [key, val] = entry;
+                                const readableName = key
+                                  .replace(/_/g, ' ')
+                                  .replace(/\b\w/g, c => c.toUpperCase());
+                                sectors.push({
+                                  sector: readableName,
+                                  weight: Number(val)
+                                });
+                              }
+                            }
+                          } else if (selectedSec.sectorWeightings) {
+                            sectors = JSON.parse(selectedSec.sectorWeightings);
+                          }
+                          
+                          if (sectors.length === 0) return null;
+                          
+                          return (
+                            <div className="p-4 rounded-xl border bg-card/60 shadow-sm space-y-4">
+                              <h4 className="text-xs font-bold text-muted-foreground uppercase tracking-wider">Sector Exposure</h4>
+                              <div className="space-y-3 max-h-[250px] overflow-y-auto pr-1">
+                                {sectors
+                                  .sort((a: any, b: any) => b.weight - a.weight)
+                                  .map((s: any, idx: number) => {
+                                    const pct = s.weight > 1 ? s.weight : s.weight * 100;
+                                    return (
+                                      <div key={idx} className="space-y-1">
+                                        <div className="flex justify-between text-xs font-semibold">
+                                          <span>{s.sector}</span>
+                                          <span className="font-mono">{pct.toFixed(1)}%</span>
+                                        </div>
+                                        <div className="w-full h-1.5 bg-muted/80 rounded-full overflow-hidden">
+                                          <div className="h-full bg-blue-500 rounded-full" style={{ width: `${pct}%` }} />
+                                        </div>
+                                      </div>
+                                    );
+                                  })}
+                              </div>
+                            </div>
+                          );
+                        } catch {
+                          return null;
+                        }
+                      })()}
+
+                      {/* Country Weights (FMP Only) */}
+                      {activeSource === 'fmp' && selectedSec.geographicWeightings && (
+                        <div className="p-4 rounded-xl border bg-card/60 shadow-sm space-y-4">
+                          <h4 className="text-xs font-bold text-muted-foreground uppercase tracking-wider">Geographic Exposure</h4>
+                          <div className="space-y-3 max-h-[250px] overflow-y-auto pr-1">
+                            {(() => {
+                              try {
+                                const countries = JSON.parse(selectedSec.geographicWeightings);
+                                if (!countries || countries.length === 0) return <p className="text-xs italic text-muted-foreground">No geographic exposure data.</p>;
+                                return countries
+                                  .sort((a: any, b: any) => b.weight - a.weight)
+                                  .map((c: any, idx: number) => {
+                                    const pct = c.weight > 1 ? c.weight : c.weight * 100;
+                                    return (
+                                      <div key={idx} className="space-y-1">
+                                        <div className="flex justify-between text-xs font-semibold">
+                                          <span>{c.country}</span>
+                                          <span className="font-mono">{pct.toFixed(1)}%</span>
+                                        </div>
+                                        <div className="w-full h-1.5 bg-muted/80 rounded-full overflow-hidden">
+                                          <div className="h-full bg-emerald-500 rounded-full" style={{ width: `${pct}%` }} />
+                                        </div>
+                                      </div>
+                                    );
+                                  });
+                              } catch {
+                                return <p className="text-xs text-destructive">Error parsing country weightings.</p>;
+                              }
+                            })()}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Explorer Section */}
+                      {activeSource === 'yahoo' ? (
+                        <div className="p-4 rounded-xl border bg-card/60 shadow-sm space-y-4">
+                          <h4 className="text-xs font-bold text-muted-foreground uppercase tracking-wider">Top Holdings (Yahoo Finance)</h4>
+                          {loadingYahooData ? (
+                            <div className="flex items-center justify-center py-8 text-xs text-muted-foreground gap-2">
+                              <RefreshCw className="h-4 w-4 animate-spin text-primary" /> Fetching Yahoo holdings...
+                            </div>
+                          ) : rawYahooData ? (
+                            <div className="space-y-3">
+                              {(() => {
+                                const holdings = rawYahooData.topHoldings?.holdings || [];
+                                if (holdings.length === 0) {
+                                  return <p className="text-xs italic text-muted-foreground/80 py-2">No underlying holdings data returned from Yahoo Finance.</p>;
+                                }
+                                return (
+                                  <div className="border rounded-lg overflow-hidden bg-background max-h-[300px] overflow-y-auto custom-scrollbar shadow-inner">
+                                    <table className="w-full text-xs text-left border-collapse">
+                                      <thead>
+                                        <tr className="bg-muted/45 border-b border-border">
+                                          <th className="px-3 py-2 text-[10px] font-bold text-muted-foreground uppercase tracking-wider">Symbol</th>
+                                          <th className="px-3 py-2 text-[10px] font-bold text-muted-foreground uppercase tracking-wider">Holding Name</th>
+                                          <th className="px-3 py-2 text-[10px] font-bold text-muted-foreground uppercase tracking-wider text-right">Weight</th>
+                                        </tr>
+                                      </thead>
+                                      <tbody>
+                                        {holdings.map((h: any, i: number) => {
+                                          const pct = (h.holdingPercent || 0) * 100;
+                                          return (
+                                            <tr key={i} className="hover:bg-muted/30 border-b border-border/40 last:border-0">
+                                              <td className="px-3 py-1.5 font-semibold text-primary font-mono">{h.symbol || 'ΓÇö'}</td>
+                                              <td className="px-3 py-1.5 text-foreground/90 font-medium truncate max-w-[200px]" title={h.holdingName}>{h.holdingName || 'ΓÇö'}</td>
+                                              <td className="px-3 py-1.5 text-right font-mono font-semibold">{pct.toFixed(2)}%</td>
+                                            </tr>
+                                          );
+                                        })}
+                                      </tbody>
+                                    </table>
+                                  </div>
+                                );
+                              })()}
+
+                              {/* Collapsible raw JSON */}
+                              <details className="group border rounded-lg bg-muted/20">
+                                <summary className="cursor-pointer text-xs font-semibold px-4 py-2 select-none hover:bg-muted/40 transition-colors flex items-center justify-between">
+                                  <span>Show Raw JSON Response</span>
+                                  <span className="text-[10px] text-muted-foreground font-normal transition-transform group-open:rotate-180">Γû╝</span>
+                                </summary>
+                                <div className="border-t p-2">
+                                  {renderFormattedJson(rawYahooData)}
+                                </div>
+                              </details>
+                            </div>
+                          ) : (
+                            <p className="text-xs italic text-muted-foreground/85 py-2">No Yahoo Finance raw data fetched.</p>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="p-4 rounded-xl border bg-card/60 shadow-sm space-y-4">
+                          <div className="flex items-center justify-between">
+                            <h4 className="text-xs font-bold text-muted-foreground uppercase tracking-wider">FMP Raw Data Explorer</h4>
+                            <Select value={selectedEndpoint} onValueChange={setSelectedEndpoint}>
+                              <SelectTrigger className="w-48 h-8 text-xs bg-background">
+                                <SelectValue placeholder="Choose FMP Endpoint..." />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="profile">Company Profile</SelectItem>
+                                {isEtf && <SelectItem value="sector-weightings">ETF Sectors</SelectItem>}
+                                {isEtf && <SelectItem value="country-weightings">ETF Countries</SelectItem>}
+                                {isEtf && <SelectItem value="holdings">ETF Holdings</SelectItem>}
+                                {isEtf && <SelectItem value="info">ETF Info Details</SelectItem>}
+                              </SelectContent>
+                            </Select>
+                          </div>
+                          
+                          {loadingRawData ? (
+                            <div className="flex items-center justify-center py-8 text-xs text-muted-foreground gap-2">
+                              <RefreshCw className="h-4 w-4 animate-spin text-primary" /> Fetching raw FMP response...
+                            </div>
+                          ) : rawFmpData ? (
+                            <div className="space-y-3">
+                              <div className="flex items-center justify-between">
+                                <span className="text-[10px] text-muted-foreground font-mono">GET /api/finance/securities/.../fmp-raw-data?endpoint={selectedEndpoint}</span>
+                                <Button variant="ghost" size="sm" className="h-6 text-[10px] px-2" onClick={() => setRawFmpData(null)}>Clear</Button>
+                              </div>
+                              
+                              {/* Structured table view */}
+                              <div className="border rounded-lg overflow-hidden bg-background max-h-[300px] overflow-y-auto custom-scrollbar shadow-inner">
+                                {renderFmpTable(selectedEndpoint, rawFmpData)}
+                              </div>
+
+                              {/* Collapsible raw JSON */}
+                              <details className="group border rounded-lg bg-muted/20">
+                                <summary className="cursor-pointer text-xs font-semibold px-4 py-2 select-none hover:bg-muted/40 transition-colors flex items-center justify-between">
+                                  <span>Show Raw JSON Response</span>
+                                  <span className="text-[10px] text-muted-foreground font-normal transition-transform group-open:rotate-180">Γû╝</span>
+                                </summary>
+                                <div className="border-t p-2">
+                                  {renderFormattedJson(rawFmpData)}
+                                </div>
+                              </details>
+                            </div>
+                          ) : (
+                            <p className="text-xs italic text-muted-foreground/85 py-2">Select an endpoint above to view the raw JSON response from FMP API.</p>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+              </TabsContent>
+            </Tabs>
+
+            {/* News section */}
+            <div className="space-y-4">
+              <h3 className="text-sm font-semibold flex items-center gap-2">
+                <Newspaper className="h-4 w-4 text-primary" /> Latest Company News
+              </h3>
+              
+              {loadingNews ? (
+                <div className="space-y-3">
+                  {[1, 2, 3].map(i => (
+                    <div key={i} className="animate-pulse bg-card border rounded-xl p-4">
+                      <div className="h-4 bg-muted w-3/4 rounded mb-2"></div>
+                      <div className="h-3 bg-muted w-1/4 rounded"></div>
+                    </div>
+                  ))}
+                </div>
+              ) : symbolNews.length > 0 ? (
+                <div className="space-y-3">
+                  {symbolNews.map((news, i) => (
+                    <a 
+                      key={i} 
+                      href={news.link} 
+                      target="_blank" 
+                      rel="noreferrer"
+                      className="block p-4 rounded-xl border bg-card hover:bg-muted/50 transition-colors group"
+                    >
+                      <h4 className="font-medium text-sm group-hover:text-primary transition-colors leading-tight mb-2">
+                        {news.title}
+                      </h4>
+                      <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                        <span className="font-semibold text-foreground/70">{news.publisher}</span>
+                        <span>{formatDistanceToNow(news.providerPublishTime * 1000, { addSuffix: true })}</span>
+                      </div>
+                    </a>
+                  ))}
+                </div>
+              ) : (
+                <div className="p-8 text-center text-muted-foreground border rounded-xl bg-card">
+                  No recent news found for {selectedSecurity?.symbol}
+                </div>
+              )}
+            </div>
+          </div>
+        </SheetContent>
+      </Sheet>
+      <EditSecurityDialog 
+        open={editSecurityOpen} 
+        onOpenChange={setEditSecurityOpen} 
+        security={selectedSecurity ? securities.find(s => s.symbol === selectedSecurity.symbol) : null}
+        onSave={async (updatedSec) => {
+          const res = await fetch(`/api/finance/securities/${updatedSec.id}/update-security-info`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${localStorage.getItem('finney_token')}`
+            },
+            body: JSON.stringify(updatedSec)
+          });
+          if (!res.ok) {
+            const err = await res.json();
+            throw new Error(err.error || 'Failed to save changes');
+          }
+          const data = await res.json();
+          toast({ title: 'Security updated successfully!' });
+          
+          // Invalidate queries to reload metadata
+          queryClient.invalidateQueries({ queryKey: ['securities'] });
+          queryClient.invalidateQueries({ queryKey: ['transactions'] });
+          queryClient.invalidateQueries({ queryKey: ['holdings'] });
+          
+          if (data.merged) {
+            // A merge occurred, update selectedSecurity to target security
+            const newSec = data.security;
+            if (newSec) {
+              setSelectedSecurity({ symbol: newSec.symbol, name: newSec.name });
+            } else {
+              setSelectedSecurity(null);
+            }
+          } else {
+            // Standard update, update selectedSecurity in case symbol/name changed
+            setSelectedSecurity({ symbol: updatedSec.symbol, name: updatedSec.name });
+          }
+        }}
+      />
+
+      <Dialog open={showMissingSymbolsModal} onOpenChange={setShowMissingSymbolsModal}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Missing Ticker Symbols</DialogTitle>
+            <DialogDescription>
+              Some of your current holdings don't have ticker symbols. To accurately calculate historical returns, please provide the Yahoo Finance symbols for these assets.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="max-h-[60vh] overflow-y-auto space-y-3 py-2 pr-2">
+            {missingSymbolsToFix.map(sec => (
+              <div key={sec.id} className="flex flex-col gap-1.5 p-3 rounded-lg border bg-muted/30">
+                <p className="text-sm font-medium">{sec.name}</p>
+                <div className="flex gap-2">
+                  <Input 
+                    placeholder="e.g. AAPL, XEQT.TO" 
+                    value={missingSymbolValues[sec.id] || ''}
+                    onChange={e => setMissingSymbolValues({...missingSymbolValues, [sec.id]: e.target.value.toUpperCase()})}
+                    className="h-8"
+                  />
+                  <Button 
+                    size="sm" 
+                    disabled={!missingSymbolValues[sec.id]?.trim()}
+                    onClick={async () => {
+                      const symbol = missingSymbolValues[sec.id]?.trim();
+                      if (symbol) {
+                        await db.securities.update(sec.id, { symbol });
+                        setMissingSymbolValues(prev => {
+                          const next = { ...prev };
+                          delete next[sec.id];
+                          return next;
+                        });
+                        queryClient.invalidateQueries({ queryKey: ['securities'] });
+                      }
+                    }}
+                  >
+                    Save
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

@@ -351,28 +351,112 @@ export default function Reports() {
   }, [filteredTx, startDate, securityFilter]);
 
   const startValue = useMemo(() => {
-    if (securityFilter === 'all') return 0;
-    
-    // Calculate cost base (starting value) at startDate chronologically from transactions
     const txsBefore = filteredTx.filter(t => t.date < startDate);
-    let shares = 0;
-    let costBase = 0;
-    for (const t of txsBefore) {
-      if (t.type === 'Buy') {
-        shares += (t.shares || 0);
-        costBase += t.baseAmount;
-      } else if (t.type === 'Sell') {
-        const prevShares = shares;
-        shares -= (t.shares || 0);
-        if (prevShares > 0) {
-          costBase -= (t.shares || 0) * (costBase / prevShares);
+    const targetTime = new Date(startDate).getTime();
+
+    if (securityFilter !== 'all') {
+      let shares = 0;
+      for (const t of txsBefore) {
+        if (t.type === 'Buy' || t.type === 'Reinvested Dividend') shares += (t.shares || 0);
+        else if (t.type === 'Sell') shares -= (t.shares || 0);
+      }
+      shares = Math.max(0, shares);
+      if (shares === 0) return 0;
+      
+      const sec = securityMap.get(securityFilter);
+      let bestPrice = priceMap.get(sec?.symbol || '')?.price || 0;
+      let minDiff = Infinity;
+      for (const tx of txsBefore) {
+        if (tx.securityId === securityFilter) {
+          let p = (tx.pricePerShare ?? tx.price) || 0;
+          if (p === 0 && tx.baseAmount && tx.shares) p = Math.abs(tx.baseAmount) / Math.abs(tx.shares);
+          if (p > 0) {
+             const diff = Math.abs(new Date(tx.date).getTime() - targetTime);
+             if (diff < minDiff) { minDiff = diff; bestPrice = p; }
+          }
         }
-      } else if (t.type === 'Return of Capital') {
-        costBase -= t.baseAmount;
+      }
+      if (sec && sec.currency !== homeCurrency) {
+         if (homeCurrency === 'CAD' && sec.currency === 'USD') bestPrice *= (usdCadRate || 1);
+         if (homeCurrency === 'USD' && sec.currency === 'CAD') bestPrice /= (usdCadRate || 1);
+      }
+      return shares * bestPrice;
+    }
+    
+    // For overall portfolio: reconstruct starting cash and starting shares
+    let cashCAD = 0;
+    let cashUSD = 0;
+    const startShares = new Map<string, number>();
+    
+    for (const t of txsBefore) {
+      if (t.securityId) {
+        const cur = startShares.get(t.securityId) || 0;
+        if (t.type === 'Buy' || t.type === 'Reinvested Dividend') startShares.set(t.securityId, cur + (t.shares || 0));
+        else if (t.type === 'Sell') startShares.set(t.securityId, cur - Math.abs(t.shares || 0));
+        else if (t.type === 'Stock Split' && t.splitRatio) startShares.set(t.securityId, cur / t.splitRatio);
+      }
+      
+      const ccy = (t.currency || acctMap.get(t.accountId)?.currency || 'USD').toUpperCase();
+      let amt = t.amount || 0;
+      if (t.shares && t.pricePerShare != null && (t.type === 'Buy' || t.type === 'Sell')) {
+         amt = Math.abs(t.shares * t.pricePerShare);
+      } else {
+         amt = Math.abs(amt);
+      }
+      const c = Math.abs(t.commission || 0);
+      const impact = typeMap.get(t.type.toLowerCase())?.cashImpact || 'none';
+      
+      if (t.type.toLowerCase() === 'currency conversion' || t.type.toLowerCase() === 'currency_conversion') {
+         if (ccy === 'CAD') cashCAD -= (amt + c);
+         if (ccy === 'USD') cashUSD -= (amt + c);
+         const targetCcy = t.targetCurrency ? t.targetCurrency.toUpperCase() : null;
+         if (targetCcy === 'CAD') cashCAD += Math.abs(t.targetAmount || 0);
+         if (targetCcy === 'USD') cashUSD += Math.abs(t.targetAmount || 0);
+      } else if (impact === 'increase') {
+         if (ccy === 'CAD') cashCAD += (amt - c);
+         if (ccy === 'USD') cashUSD += (amt - c);
+      } else if (impact === 'decrease') {
+         if (ccy === 'CAD') cashCAD -= (amt + c);
+         if (ccy === 'USD') cashUSD -= (amt + c);
+      } else {
+         if (ccy === 'CAD') cashCAD -= c;
+         if (ccy === 'USD') cashUSD -= c;
       }
     }
-    return Math.max(0, costBase);
-  }, [filteredTx, startDate, securityFilter]);
+    
+    let totalBegin = 0;
+    for (const [secId, shares] of Array.from(startShares.entries())) {
+      if (shares <= 0.0001) continue;
+      const sec = securityMap.get(secId);
+      if (!sec) continue;
+      
+      let bestPrice = priceMap.get(sec.symbol)?.price || 0;
+      let minDiff = Infinity;
+      for (const tx of txsBefore) {
+        if (tx.securityId === secId) {
+          let p = (tx.pricePerShare ?? tx.price) || 0;
+          if (p === 0 && tx.baseAmount && tx.shares) p = Math.abs(tx.baseAmount) / Math.abs(tx.shares);
+          if (p > 0) {
+             const diff = Math.abs(new Date(tx.date).getTime() - targetTime);
+             if (diff < minDiff) { minDiff = diff; bestPrice = p; }
+          }
+        }
+      }
+      let val = shares * bestPrice;
+      const priceCcy = priceMap.get(sec.symbol)?.currency || sec.currency;
+      if (priceCcy !== homeCurrency) {
+         if (homeCurrency === 'CAD' && priceCcy === 'USD') val *= (usdCadRate || 1);
+         if (homeCurrency === 'USD' && priceCcy === 'CAD') val /= (usdCadRate || 1);
+      }
+      totalBegin += val;
+    }
+    
+    let beginCash = 0;
+    if (homeCurrency === 'CAD') beginCash = cashCAD + cashUSD * (usdCadRate || 1);
+    else beginCash = cashUSD + cashCAD / (usdCadRate || 1);
+    
+    return totalBegin + beginCash;
+  }, [filteredTx, startDate, securityFilter, securityMap, priceMap, usdCadRate, homeCurrency, typeMap, acctMap]);
 
   const endValue = useMemo(() => {
     if (securityFilter === 'all') return totalMkt;

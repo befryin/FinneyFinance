@@ -496,6 +496,7 @@ export default function Transactions() {
         <div className="flex items-center gap-2">
           {selectedIds.size > 0 ? (
             <div className="flex gap-2">
+              <Button size="sm" variant="outline" onClick={() => setBulkEditOpen(true)}>Bulk Edit {selectedIds.size} Selected</Button>
               <Button size="sm" variant="destructive" onClick={bulkDelete}>Delete {selectedIds.size} Selected</Button>
             </div>
           ) : (
@@ -680,7 +681,7 @@ export default function Transactions() {
                 <SelectTrigger><SelectValue placeholder="Leave unchanged" /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="unchanged">— No Change —</SelectItem>
-                  {(accounts || []).map(a => <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>)}
+                  {investmentAccounts.map(a => <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>)}
                 </SelectContent>
               </Select>
             </div>
@@ -784,7 +785,7 @@ export default function Transactions() {
               <Select value={form.accountId} onValueChange={v => setForm(f => ({ ...f, accountId: v }))}>
                 <SelectTrigger data-testid="select-tx-account"><SelectValue placeholder="Select account" /></SelectTrigger>
                 <SelectContent>
-                  {(accounts || []).map(a => <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>)}
+                  {investmentAccounts.map(a => <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>)}
                 </SelectContent>
               </Select>
             </div>

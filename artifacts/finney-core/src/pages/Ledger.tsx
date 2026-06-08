@@ -443,8 +443,8 @@ export default function Ledger() {
         isSplit,
         memo: form.memo || null,
         tags: [],
-        status: form.status,
-        transferAccountId: isTransfer ? form.transferAccountId : undefined,
+        status: form.status || 'cleared',
+        transferAccountId: isTransfer ? (form.transferAccountId || null) : null,
       };
       
       const txId = dialog.editing?.id || crypto.randomUUID();

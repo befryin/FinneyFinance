@@ -330,18 +330,18 @@ export default function Transactions() {
     if (!form.accountId || !form.date || form.amount === undefined || isSaving) return;
     setIsSaving(true);
     try {
-      const data: Omit<Transaction, 'id' | 'createdAt'> = {
-        accountId: form.accountId, securityId: form.securityId || undefined,
-        date: form.date, type: form.type, shares: form.shares ? Number(form.shares) : undefined,
-        pricePerShare: form.price ? Number(form.price) : undefined, amount: Number(form.amount),
-        commission: form.commission ? Number(form.commission) : undefined,
+      const data: any = {
+        accountId: form.accountId, securityId: form.securityId || null,
+        date: form.date, type: form.type, shares: form.shares ? Number(form.shares) : null,
+        pricePerShare: form.price ? Number(form.price) : null, amount: Number(form.amount),
+        commission: form.commission ? Number(form.commission) : null,
         currency: form.currency,
-        targetCurrency: (form.type === 'currency_conversion' || form.type === 'Currency Conversion') ? form.targetCurrency : undefined,
-        targetAmount: (form.type === 'currency_conversion' || form.type === 'Currency Conversion') ? Number(form.targetAmount) : undefined,
+        targetCurrency: (form.type === 'currency_conversion' || form.type === 'Currency Conversion') ? form.targetCurrency : null,
+        targetAmount: (form.type === 'currency_conversion' || form.type === 'Currency Conversion') ? Number(form.targetAmount) : null,
         
-        distributionClassification: form.distributionClassification,
-        taxYear: form.taxYear ? Number(form.taxYear) : undefined,
-        approved: form.approved, importBatch: form.importBatch,
+        distributionClassification: form.distributionClassification || null,
+        taxYear: form.taxYear ? Number(form.taxYear) : null,
+        approved: form.approved, importBatch: form.importBatch || null,
       };
       if (form.id) {
         await db.transactions.update(form.id, data);

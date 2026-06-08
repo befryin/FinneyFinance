@@ -336,8 +336,8 @@ export default function Transactions() {
         pricePerShare: form.price ? Number(form.price) : undefined, amount: Number(form.amount),
         commission: form.commission ? Number(form.commission) : undefined,
         currency: form.currency,
-        targetCurrency: form.type === 'currency_conversion' ? form.targetCurrency : undefined,
-        targetAmount: form.type === 'currency_conversion' ? Number(form.targetAmount) : undefined,
+        targetCurrency: (form.type === 'currency_conversion' || form.type === 'Currency Conversion') ? form.targetCurrency : undefined,
+        targetAmount: (form.type === 'currency_conversion' || form.type === 'Currency Conversion') ? Number(form.targetAmount) : undefined,
         
         distributionClassification: form.distributionClassification,
         taxYear: form.taxYear ? Number(form.taxYear) : undefined,
@@ -578,11 +578,11 @@ export default function Transactions() {
                       {sec ? sec.name : <span className="text-muted-foreground">—</span>}
                     </td>
                     <td className="px-3 py-2">
-                      <Badge className={cn('text-xs border-0 px-1.5 py-0', TYPE_COLORS[t.type] || 'bg-gray-100 text-gray-700')}>{t.type === 'currency_conversion' ? 'Currency Conversion' : t.type}</Badge>
+                      <Badge className={cn('text-xs border-0 px-1.5 py-0', TYPE_COLORS[t.type] || 'bg-gray-100 text-gray-700')}>{(t.type === 'currency_conversion' || t.type === 'Currency Conversion') ? 'Currency Conversion' : t.type}</Badge>
                     </td>
-                    <td className="px-3 py-2 text-right text-xs font-mono">{t.type === 'currency_conversion' ? '—' : (t.shares != null ? t.shares : '—')}</td>
-                    <td className="px-3 py-2 text-right text-xs font-mono">{t.type === 'currency_conversion' ? (t.targetAmount && t.amount ? `${(Math.abs(t.targetAmount) / Math.abs(t.amount)).toFixed(4)} ${t.targetCurrency}/${t.currency}` : '—') : (((t as any).pricePerShare ?? t.price) != null ? formatCurrency(((t as any).pricePerShare ?? t.price), t.currency as "CAD" | "USD") : '—')}</td>
-                    <td className="px-3 py-2 text-right text-xs font-mono">{t.type === 'currency_conversion' ? (
+                    <td className="px-3 py-2 text-right text-xs font-mono">{(t.type === 'currency_conversion' || t.type === 'Currency Conversion') ? '—' : (t.shares != null ? t.shares : '—')}</td>
+                    <td className="px-3 py-2 text-right text-xs font-mono">{(t.type === 'currency_conversion' || t.type === 'Currency Conversion') ? (t.targetAmount && t.amount ? `${(Math.abs(t.targetAmount) / Math.abs(t.amount)).toFixed(4)} ${t.targetCurrency}/${t.currency}` : '—') : (((t as any).pricePerShare ?? t.price) != null ? formatCurrency(((t as any).pricePerShare ?? t.price), t.currency as "CAD" | "USD") : '—')}</td>
+                    <td className="px-3 py-2 text-right text-xs font-mono">{(t.type === 'currency_conversion' || t.type === 'Currency Conversion') ? (
                       <span className="flex flex-col items-end">
                         <span className="text-muted-foreground text-[10px]">{formatCurrency(-Math.abs(t.amount), t.currency as "CAD" | "USD")} ➔</span>
                         <span>{formatCurrency(Math.abs(t.targetAmount || 0), t.targetCurrency as "CAD" | "USD" || 'USD')}</span>
@@ -594,7 +594,7 @@ export default function Transactions() {
                       t.currency as "CAD" | "USD"
                     )}</td>
                     <td className="px-3 py-2 text-right text-xs font-mono">{t.commission ? formatCurrency(t.commission, t.currency as "CAD" | "USD") : '—'}</td>
-                    <td className="px-3 py-2 text-right text-xs font-mono font-semibold">{t.type === 'currency_conversion' ? '—' : (() => {
+                    <td className="px-3 py-2 text-right text-xs font-mono font-semibold">{(t.type === 'currency_conversion' || t.type === 'Currency Conversion') ? '—' : (() => {
                       const c = Math.abs(t.commission || 0);
                       const typeLower = t.type.toLowerCase();
                       const hasSharesAndPrice = t.shares && ((t as any).pricePerShare != null || t.price != null);
@@ -618,7 +618,7 @@ export default function Transactions() {
                       <td className="px-3 py-2 text-right text-xs font-mono text-muted-foreground">
                         {txBalances.has(t.id) ? (
                           <div className="flex flex-col items-end">
-                            {t.type === 'currency_conversion' && t.targetCurrency ? (
+                            {(t.type === 'currency_conversion' || t.type === 'Currency Conversion') && t.targetCurrency ? (
                               <>
                                 <div>{formatCurrency(txBalances.get(t.id)![t.currency] || 0, t.currency as "CAD" | "USD")}</div>
                                 <div>{formatCurrency(txBalances.get(t.id)![t.targetCurrency] || 0, t.targetCurrency as "CAD" | "USD" | undefined)}</div>
@@ -748,7 +748,7 @@ export default function Transactions() {
               </Select>
             </div>
             <div className="space-y-1.5">
-              <Label>{form.type === 'currency_conversion' ? 'Source Currency (From)' : 'Currency'}</Label>
+              <Label>{(form.type === 'currency_conversion' || form.type === 'Currency Conversion') ? 'Source Currency (From)' : 'Currency'}</Label>
               <Select value={form.currency} onValueChange={v => setForm(f => ({ ...f, currency: v as any }))}>
                 <SelectTrigger data-testid="select-tx-currency"><SelectValue /></SelectTrigger>
                 <SelectContent>
@@ -758,10 +758,10 @@ export default function Transactions() {
               </Select>
             </div>
             <div className="space-y-1.5">
-              <Label>{form.type === 'currency_conversion' ? 'Source Amount (Amount Deducted)' : 'Amount'}</Label>
+              <Label>{(form.type === 'currency_conversion' || form.type === 'Currency Conversion') ? 'Source Amount (Amount Deducted)' : 'Amount'}</Label>
               <Input type="number" step="0.01" data-testid="input-tx-amount" value={form.amount} onChange={e => handleAmountChange(e.target.value)} />
             </div>
-            {form.type === 'currency_conversion' && (
+            {(form.type === 'currency_conversion' || form.type === 'Currency Conversion') && (
               <>
                 <div className="space-y-1.5">
                   <Label>Target Currency (To)</Label>

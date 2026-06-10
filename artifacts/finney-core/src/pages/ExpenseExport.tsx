@@ -31,7 +31,7 @@ export default function ExpenseExport() {
     }
 
     if (format === 'CSV') {
-      exportCSV(txsToExport, categories, acct);
+      exportCSV(txsToExport, categories, acct || bankingAccounts);
     } else if (format === 'QIF' && acct) {
       exportQIF(txsToExport, categories, acct);
     } else if (format === 'OFX' && acct) {

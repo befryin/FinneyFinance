@@ -1,8 +1,8 @@
 import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports } from '../hooks/useFinanceData';
 import { useFormDraft } from '../hooks/useFormDraft';
-import { useState } from 'react';
+import { useState, Fragment } from 'react';
 import { db, type ExpenseCategory } from '@/lib/db';
-import { Plus, Pencil, Trash2, Tags } from 'lucide-react';
+import { Plus, Pencil, Trash2, Tags, ChevronRight, ChevronDown } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
@@ -29,6 +29,12 @@ export default function Categories() {
   const { toast } = useToast();
   const [dialog, setDialog] = useState<{ open: boolean; editing?: ExpenseCategory }>({ open: false });
   const [form, setForm, clearDraft] = useFormDraft<CategoryForm & { id?: string }>('finney_category_draft', defaultCategoryForm);
+
+  // Group renaming state
+  const [renameGroupDialog, setRenameGroupDialog] = useState<{ open: boolean; type?: string; oldName?: string; newName?: string }>({ open: false });
+
+  // Collapse/Expand state for category groups
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
 
   // Bulk Selection
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -79,6 +85,55 @@ export default function Categories() {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
       else next.add(id);
+      return next;
+    });
+  }
+
+  async function renameGroup() {
+    if (!renameGroupDialog.newName?.trim() || !renameGroupDialog.oldName || !renameGroupDialog.type) return;
+    const oldName = renameGroupDialog.oldName;
+    const newName = renameGroupDialog.newName.trim();
+    const type = renameGroupDialog.type;
+
+    const itemsToUpdate = categories.filter(c => c.type === type && c.group === oldName);
+    for (const item of itemsToUpdate) {
+      await db.expenseCategories.update(item.id, { group: newName });
+    }
+
+    toast({ title: `Category group renamed to "${newName}"` });
+    setRenameGroupDialog({ open: false });
+  }
+
+  async function removeGroup(groupName: string, type: string) {
+    const itemsToDelete = categories.filter(c => c.type === type && c.group === groupName);
+    const nonSystemItems = itemsToDelete.filter(c => !c.isSystem);
+
+    if (nonSystemItems.length === 0) {
+      toast({ title: 'No editable categories in this group', variant: 'destructive' });
+      return;
+    }
+
+    if (!confirm(`Delete category group "${groupName}"? This will delete ${nonSystemItems.length} sub-categories. Transactions using them will become uncategorized.`)) return;
+
+    for (const item of nonSystemItems) {
+      await db.expenseCategories.delete(item.id);
+    }
+
+    toast({ title: `Category group "${groupName}" deleted` });
+  }
+
+  function toggleSelectGroup(groupName: string, type: string) {
+    const groupItems = categories.filter(c => c.type === type && c.group === groupName && !c.isSystem);
+    const itemIds = groupItems.map(c => c.id);
+    const allSelected = itemIds.length > 0 && itemIds.every(id => selectedIds.has(id));
+
+    setSelectedIds(prev => {
+      const next = new Set(prev);
+      if (allSelected) {
+        itemIds.forEach(id => next.delete(id));
+      } else {
+        itemIds.forEach(id => next.add(id));
+      }
       return next;
     });
   }
@@ -154,44 +209,137 @@ export default function Categories() {
         </div>
       )}
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mt-4">
+      <div className="space-y-6 mt-4">
         {['Expense', 'Income', 'Transfer'].map(type => {
           if (!grouped[type]) return null;
           return (
-            <div key={type} className="space-y-4">
-              <h2 className="text-lg font-semibold border-b pb-2">{type}</h2>
-              {Object.keys(grouped[type]).sort().map(groupName => (
-                <Card key={groupName} className="overflow-hidden">
-                  <div className="bg-muted/50 px-4 py-2 font-medium text-sm text-muted-foreground border-b">
-                    {groupName}
-                  </div>
-                  <CardContent className="p-0">
-                    <div className="divide-y">
-                      {grouped[type][groupName].sort((a,b) => a.name.localeCompare(b.name)).map(cat => (
-                        <div key={cat.id} className="flex justify-between items-center px-4 py-3 hover:bg-muted/30 transition-colors">
-                          <div className="flex items-center gap-3">
-                            {!cat.isSystem && (
-                              <Checkbox checked={selectedIds.has(cat.id)} onCheckedChange={() => toggleSelect(cat.id)} />
-                            )}
-                            <span className={cat.isSystem ? 'ml-7' : ''}>{cat.name}</span>
-                            {cat.isSystem && <Badge variant="secondary" className="text-[10px]">System</Badge>}
-                          </div>
-                          {!cat.isSystem && (
-                            <div className="flex gap-1 opacity-0 hover:opacity-100 focus-within:opacity-100 transition-opacity">
-                              <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => openEdit(cat)}>
-                                <Pencil className="h-3.5 w-3.5" />
-                              </Button>
-                              <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive" onClick={() => remove(cat.id)}>
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </Button>
-                            </div>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  </CardContent>
-                </Card>
-              ))}
+            <div key={type} className="space-y-3 bg-card p-4 rounded-lg border shadow-sm">
+              <h2 className="text-lg font-bold border-b pb-2 text-foreground">{type} Categories</h2>
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-sm text-left">
+                  <thead>
+                    <tr className="border-b border-border/60 text-xs font-semibold text-muted-foreground uppercase bg-muted/30">
+                      <th className="px-4 py-2 w-10 text-center">Select</th>
+                      <th className="px-4 py-2">Category / Sub-category</th>
+                      <th className="px-4 py-2 w-28 text-center">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {Object.keys(grouped[type]).sort().map(groupName => {
+                      const groupKey = `${type}:${groupName}`;
+                      const isCollapsed = collapsedGroups.has(groupKey);
+                      const groupItems = grouped[type][groupName].sort((a, b) => a.name.localeCompare(b.name));
+                      const editableItems = groupItems.filter(c => !c.isSystem);
+                      const allSelected = editableItems.length > 0 && editableItems.every(id => selectedIds.has(id.id));
+                      const isSomeSelected = editableItems.some(id => selectedIds.has(id.id)) && !allSelected;
+
+                      return (
+                        <Fragment key={groupName}>
+                          {/* Parent Row (Group) */}
+                          <tr className="border-b border-border/40 bg-muted/10 hover:bg-muted/20 transition-colors font-medium">
+                            <td className="px-4 py-3 text-center">
+                              {editableItems.length > 0 && (
+                                <Checkbox
+                                  checked={allSelected}
+                                  onCheckedChange={() => toggleSelectGroup(groupName, type)}
+                                  className={isSomeSelected ? "opacity-50" : ""}
+                                />
+                              )}
+                            </td>
+                            <td className="px-4 py-3 flex items-center gap-2 cursor-pointer select-none" onClick={() => {
+                              setCollapsedGroups(prev => {
+                                const next = new Set(prev);
+                                if (next.has(groupKey)) next.delete(groupKey);
+                                else next.add(groupKey);
+                                return next;
+                              });
+                            }}>
+                              <span className="text-muted-foreground shrink-0">
+                                {isCollapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                              </span>
+                              <span className="font-bold text-foreground">{groupName}</span>
+                              <span className="text-xs text-muted-foreground">({groupItems.length} items)</span>
+                            </td>
+                            <td className="px-4 py-3 text-center">
+                              <div className="flex justify-center gap-1">
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  className="h-7 w-7 text-muted-foreground hover:text-foreground"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setRenameGroupDialog({ open: true, type, oldName: groupName, newName: groupName });
+                                  }}
+                                  title="Rename Category Group"
+                                >
+                                  <Pencil className="h-3.5 w-3.5" />
+                                </Button>
+                                {editableItems.length > 0 && (
+                                  <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    className="h-7 w-7 text-destructive hover:bg-destructive/10"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      removeGroup(groupName, type);
+                                    }}
+                                    title="Delete Category Group"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </Button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+
+                          {/* Sub-category Rows */}
+                          {!isCollapsed && groupItems.map(cat => (
+                            <tr key={cat.id} className="border-b border-border/20 hover:bg-muted/10 transition-colors">
+                              <td className="px-4 py-2.5 text-center">
+                                {!cat.isSystem && (
+                                  <Checkbox
+                                    checked={selectedIds.has(cat.id)}
+                                    onCheckedChange={() => toggleSelect(cat.id)}
+                                  />
+                                )}
+                              </td>
+                              <td className="px-8 py-2.5 flex items-center gap-2 text-muted-foreground">
+                                <span className="text-xs">└─</span>
+                                <span className="text-foreground">{cat.name}</span>
+                                {cat.isSystem && <Badge variant="secondary" className="text-[9px] scale-90 px-1 py-0 bg-muted text-muted-foreground font-mono">System</Badge>}
+                              </td>
+                              <td className="px-4 py-2.5 text-center">
+                                {!cat.isSystem && (
+                                  <div className="flex justify-center gap-1">
+                                    <Button
+                                      variant="ghost"
+                                      size="icon"
+                                      className="h-7 w-7 text-muted-foreground hover:text-foreground"
+                                      onClick={() => openEdit(cat)}
+                                      title="Edit Sub-category"
+                                    >
+                                      <Pencil className="h-3.5 w-3.5" />
+                                    </Button>
+                                    <Button
+                                      variant="ghost"
+                                      size="icon"
+                                      className="h-7 w-7 text-destructive hover:bg-destructive/10"
+                                      onClick={() => remove(cat.id)}
+                                      title="Delete Sub-category"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </Button>
+                                  </div>
+                                )}
+                              </td>
+                            </tr>
+                          ))}
+                        </Fragment>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             </div>
           );
         })}
@@ -257,6 +405,29 @@ export default function Categories() {
           <DialogFooter>
             <Button variant="outline" onClick={() => setBulkEditOpen(false)}>Cancel</Button>
             <Button onClick={bulkSave}>Apply to {selectedIds.size} items</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Rename Group Dialog */}
+      <Dialog open={renameGroupDialog.open} onOpenChange={o => setRenameGroupDialog(d => ({ ...d, open: o }))}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Rename Category Group</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3 py-2">
+            <div className="space-y-1.5">
+              <Label>Group Name</Label>
+              <Input
+                value={renameGroupDialog.newName || ''}
+                onChange={e => setRenameGroupDialog(d => ({ ...d, newName: e.target.value }))}
+                placeholder="e.g. Food & Dining"
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setRenameGroupDialog(d => ({ ...d, open: false }))}>Cancel</Button>
+            <Button onClick={renameGroup}>Save Changes</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

@@ -21,7 +21,7 @@ const ImportExpensesIcon = (props: React.ComponentProps<'svg'>) => (
     strokeLinejoin="round"
     {...props}
   >
-    <path d="M12 1v22M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" opacity="0.4" />
+    <path d="M12 1v22M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" opacity="0.75" />
     <path d="M18 10V4m0 0l-3 3m3-3l3 3" />
   </svg>
 );
@@ -37,7 +37,7 @@ const ExportExpensesIcon = (props: React.ComponentProps<'svg'>) => (
     strokeLinejoin="round"
     {...props}
   >
-    <path d="M12 1v22M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" opacity="0.4" />
+    <path d="M12 1v22M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" opacity="0.75" />
     <path d="M18 4v6m0 0l-3-3m3 3l3-3" />
   </svg>
 );
@@ -53,9 +53,9 @@ const ImportInvestmentsIcon = (props: React.ComponentProps<'svg'>) => (
     strokeLinejoin="round"
     {...props}
   >
-    <path d="M3 3v18h10" opacity="0.4" />
-    <path d="M12 17v-8" opacity="0.4" />
-    <path d="M7 17v-4" opacity="0.4" />
+    <path d="M3 3v18h10" opacity="0.75" />
+    <path d="M12 17v-8" opacity="0.75" />
+    <path d="M7 17v-4" opacity="0.75" />
     <path d="M18 10V4m0 0l-3 3m3-3l3 3" />
   </svg>
 );
@@ -71,9 +71,9 @@ const ExportInvestmentsIcon = (props: React.ComponentProps<'svg'>) => (
     strokeLinejoin="round"
     {...props}
   >
-    <path d="M3 3v18h10" opacity="0.4" />
-    <path d="M12 17v-8" opacity="0.4" />
-    <path d="M7 17v-4" opacity="0.4" />
+    <path d="M3 3v18h10" opacity="0.75" />
+    <path d="M12 17v-8" opacity="0.75" />
+    <path d="M7 17v-4" opacity="0.75" />
     <path d="M18 4v6m0 0l-3-3m3 3l3-3" />
   </svg>
 );

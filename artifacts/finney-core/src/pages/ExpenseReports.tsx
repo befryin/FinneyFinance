@@ -6,7 +6,9 @@ import { PieChart, Pie, Cell, Tooltip as RechartsTooltip, ResponsiveContainer, L
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Button } from '@/components/ui/button';
-import { BarChart3, TrendingDown, ArrowRightLeft, Target, LineChart } from 'lucide-react';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Command, CommandInput, CommandList, CommandEmpty, CommandGroup, CommandItem } from '@/components/ui/command';
+import { BarChart3, TrendingDown, ArrowRightLeft, Target, LineChart, Check, ChevronsUpDown } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 const CHART_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#ef4444', '#06b6d4', '#ec4899', '#84cc16'];
@@ -14,8 +16,11 @@ const CHART_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#ef4444', '#0
 export default function ExpenseReports() {
   const [timeFilter, setTimeFilter] = useState<'thisMonth' | 'lastMonth' | 'thisYear' | 'lastYear' | 'ytd' | 'all'>('thisMonth');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
+  const [activeExpenseGroup, setActiveExpenseGroup] = useState<string | null>(null);
+  const [categoryOpen, setCategoryOpen] = useState(false);
   const [activeIncomeGroup, setActiveIncomeGroup] = useState<string | null>(null);
   const [expandedIncomeGroups, setExpandedIncomeGroups] = useState<Set<string>>(new Set());
+  const [expandedExpenseGroups, setExpandedExpenseGroups] = useState<Set<string>>(new Set());
 
   const allAccounts = useAccounts().data || [];
   const categories = useCategories().data || [];
@@ -33,7 +38,7 @@ export default function ExpenseReports() {
     return allAccounts.filter(a => a.type === 'Non-Registered').map(a => a.id);
   }, [allAccounts]);
 
-  const { expenses, incomeGroups, incSubcatMap, transfers } = useMemo(() => {
+  const { expenseGroups, expenseSubcatsMap, incomeGroups, incSubcatMap, transfers } = useMemo(() => {
     let txs = transactions || [];
     const now = new Date();
     const currentYear = now.getFullYear();
@@ -55,10 +60,29 @@ export default function ExpenseReports() {
       txs = txs.filter(t => t.date >= start && t.date <= end);
     }
 
-    const expMap = new Map<string, number>();
+    const expGroupMap = new Map<string, number>();
+    const expSubcatsMap = new Map<string, Map<string, number>>();
     const incGroupMap = new Map<string, number>();
     const incSubcatMap = new Map<string, Map<string, number>>();
     let totalTransfers = 0;
+
+    const isMatched = (tCategoryId: string | null | undefined) => {
+      if (categoryFilter === 'all') return true;
+      const cat = tCategoryId ? catMap.get(tCategoryId) : null;
+      if (categoryFilter.startsWith('group:')) {
+        const groupName = categoryFilter.substring(6);
+        return cat?.group === groupName;
+      }
+      if (categoryFilter.startsWith('subcat:')) {
+        const catId = categoryFilter.substring(7);
+        return tCategoryId === catId;
+      }
+      return true;
+    };
+
+    const getAccountName = (id: string) => {
+      return allAccounts.find(a => a.id === id)?.name || 'Unknown Account';
+    };
 
     // 1. Process ledger transactions
     for (const t of txs) {
@@ -74,17 +98,22 @@ export default function ExpenseReports() {
           if (cat?.type === 'Transfer') {
             totalTransfers += Math.abs(s.amount);
           } else if (s.amount < 0) {
-            if (categoryFilter === 'all' || s.categoryId === categoryFilter) {
-              const key = cat?.name || 'Uncategorized';
-              expMap.set(key, (expMap.get(key) || 0) + Math.abs(s.amount));
+            if (isMatched(s.categoryId)) {
+              const group = cat?.group || 'Uncategorized';
+              const name = cat?.name || 'Uncategorized';
+              expGroupMap.set(group, (expGroupMap.get(group) || 0) + Math.abs(s.amount));
+
+              if (!expSubcatsMap.has(group)) expSubcatsMap.set(group, new Map());
+              const sub = expSubcatsMap.get(group)!;
+              sub.set(name, (sub.get(name) || 0) + Math.abs(s.amount));
             }
           } else {
             if (incomeAccountIds.includes(t.accountId)) {
-              const group = cat?.group || 'Uncategorized';
+              const accName = getAccountName(t.accountId);
               const name = cat?.name || 'Uncategorized';
-              incGroupMap.set(group, (incGroupMap.get(group) || 0) + s.amount);
-              if (!incSubcatMap.has(group)) incSubcatMap.set(group, new Map());
-              const sub = incSubcatMap.get(group)!;
+              incGroupMap.set(accName, (incGroupMap.get(accName) || 0) + s.amount);
+              if (!incSubcatMap.has(accName)) incSubcatMap.set(accName, new Map());
+              const sub = incSubcatMap.get(accName)!;
               sub.set(name, (sub.get(name) || 0) + s.amount);
             }
           }
@@ -94,17 +123,22 @@ export default function ExpenseReports() {
         if (cat?.type === 'Transfer') {
           totalTransfers += Math.abs(t.amount);
         } else if (t.amount < 0) {
-          if (categoryFilter === 'all' || t.categoryId === categoryFilter) {
-            const key = cat?.name || 'Uncategorized';
-            expMap.set(key, (expMap.get(key) || 0) + Math.abs(t.amount));
+          if (isMatched(t.categoryId)) {
+            const group = cat?.group || 'Uncategorized';
+            const name = cat?.name || 'Uncategorized';
+            expGroupMap.set(group, (expGroupMap.get(group) || 0) + Math.abs(t.amount));
+
+            if (!expSubcatsMap.has(group)) expSubcatsMap.set(group, new Map());
+            const sub = expSubcatsMap.get(group)!;
+            sub.set(name, (sub.get(name) || 0) + Math.abs(t.amount));
           }
         } else {
           if (incomeAccountIds.includes(t.accountId)) {
-            const group = cat?.group || 'Uncategorized';
+            const accName = getAccountName(t.accountId);
             const name = cat?.name || 'Uncategorized';
-            incGroupMap.set(group, (incGroupMap.get(group) || 0) + t.amount);
-            if (!incSubcatMap.has(group)) incSubcatMap.set(group, new Map());
-            const sub = incSubcatMap.get(group)!;
+            incGroupMap.set(accName, (incGroupMap.get(accName) || 0) + t.amount);
+            if (!incSubcatMap.has(accName)) incSubcatMap.set(accName, new Map());
+            const sub = incSubcatMap.get(accName)!;
             sub.set(name, (sub.get(name) || 0) + t.amount);
           }
         }
@@ -132,35 +166,82 @@ export default function ExpenseReports() {
     const validInvTypes = ['Dividend', 'Interest', 'Distribution', 'Other Income', 'Foreign Income', 'Capital Gain Distribution'];
     for (const t of invTxs) {
       if (incomeAccountIds.includes(t.accountId) && validInvTypes.includes(t.type)) {
-        const group = 'Investment Income';
+        const accName = getAccountName(t.accountId);
         const name = t.type;
-        incGroupMap.set(group, (incGroupMap.get(group) || 0) + t.amount);
-        if (!incSubcatMap.has(group)) incSubcatMap.set(group, new Map());
-        const sub = incSubcatMap.get(group)!;
+        incGroupMap.set(accName, (incGroupMap.get(accName) || 0) + t.amount);
+        if (!incSubcatMap.has(accName)) incSubcatMap.set(accName, new Map());
+        const sub = incSubcatMap.get(accName)!;
         sub.set(name, (sub.get(name) || 0) + t.amount);
       }
     }
 
     return {
-      expenses: Array.from(expMap.entries()).map(([name, value]) => ({ name, value })).sort((a,b) => b.value - a.value),
+      expenseGroups: Array.from(expGroupMap.entries()).map(([name, value]) => ({ name, value })).sort((a,b) => b.value - a.value),
+      expenseSubcatsMap: new Map(Array.from(expSubcatsMap.entries()).map(([group, subMap]) => {
+        return [group, Array.from(subMap.entries()).map(([name, value]) => ({ name, value })).sort((a,b) => b.value - a.value)];
+      })),
       incomeGroups: Array.from(incGroupMap.entries()).map(([name, value]) => ({ name, value })).sort((a,b) => b.value - a.value),
       incSubcatMap,
       transfers: totalTransfers
     };
-  }, [transactions, splits, categories, investmentTxs, incomeAccountIds, timeFilter, categoryFilter]);
+  }, [transactions, splits, categories, investmentTxs, incomeAccountIds, timeFilter, categoryFilter, allAccounts]);
 
   const expenseCategories = useMemo(() => {
     return categories.filter(c => c.type === 'Expense');
   }, [categories]);
 
+  const searchableCategoryOptions = useMemo(() => {
+    const options: Array<{ value: string; label: string; type: 'group' | 'subcat' | 'all' }> = [
+      { value: 'all', label: 'All Categories', type: 'all' }
+    ];
+
+    // Extract unique groups
+    const groups = new Set<string>();
+    expenseCategories.forEach(c => {
+      if (c.group) groups.add(c.group);
+    });
+
+    // Add group options
+    Array.from(groups).sort().forEach(g => {
+      options.push({ value: `group:${g}`, label: `${g} (Group)`, type: 'group' });
+    });
+
+    // Add subcategory options
+    const sortedSubcats = [...expenseCategories].sort((a, b) => {
+      const groupCompare = a.group.localeCompare(b.group);
+      if (groupCompare !== 0) return groupCompare;
+      return a.name.localeCompare(b.name);
+    });
+
+    sortedSubcats.forEach(c => {
+      options.push({ value: `subcat:${c.id}`, label: `${c.group}: ${c.name}`, type: 'subcat' });
+    });
+
+    return options;
+  }, [expenseCategories]);
+
   const spendingTrendsData = useMemo(() => {
     let txs = transactions || [];
     
+    const isMatched = (tCategoryId: string | null | undefined) => {
+      if (categoryFilter === 'all') return true;
+      const cat = tCategoryId ? catMap.get(tCategoryId) : null;
+      if (categoryFilter.startsWith('group:')) {
+        const groupName = categoryFilter.substring(6);
+        return cat?.group === groupName;
+      }
+      if (categoryFilter.startsWith('subcat:')) {
+        const catId = categoryFilter.substring(7);
+        return tCategoryId === catId;
+      }
+      return true;
+    };
+
     txs = txs.filter(t => {
       if (t.transferAccountId) return false;
       const cat = t.categoryId ? catMap.get(t.categoryId) : null;
       if (cat?.type === 'Transfer') return false;
-      if (categoryFilter !== 'all' && t.categoryId !== categoryFilter) return false;
+      if (!isMatched(t.categoryId)) return false;
       return t.amount < 0;
     });
 
@@ -221,6 +302,13 @@ export default function ExpenseReports() {
       .sort((a, b) => a.rawDate.localeCompare(b.rawDate));
   }, [transactions, categories, timeFilter, categoryFilter, catMap]);
 
+  const activeExpenses = useMemo(() => {
+    if (activeExpenseGroup === null) {
+      return expenseGroups;
+    }
+    return expenseSubcatsMap.get(activeExpenseGroup) || [];
+  }, [activeExpenseGroup, expenseGroups, expenseSubcatsMap]);
+
   const chartIncomeData = useMemo(() => {
     if (activeIncomeGroup === null) {
       return incomeGroups;
@@ -232,8 +320,14 @@ export default function ExpenseReports() {
       .sort((a, b) => b.value - a.value);
   }, [activeIncomeGroup, incomeGroups, incSubcatMap]);
 
-  const totalExpense = expenses.reduce((s, e) => s + e.value, 0);
-  const totalIncome = incomeGroups.reduce((s, i) => s + i.value, 0);
+  const totalExpense = useMemo(() => {
+    return expenseGroups.reduce((s, e) => s + e.value, 0);
+  }, [expenseGroups]);
+
+  const totalIncome = useMemo(() => {
+    return incomeGroups.reduce((s, i) => s + i.value, 0);
+  }, [incomeGroups]);
+
   const netSavings = totalIncome - totalExpense;
 
   return (
@@ -242,28 +336,6 @@ export default function ExpenseReports() {
         <div>
           <h1 className="text-2xl font-bold">Spending Reports</h1>
           <p className="text-muted-foreground text-sm">Analyze your cash flow and categories</p>
-        </div>
-        <div className="flex items-center gap-3">
-          <Select value={categoryFilter} onValueChange={setCategoryFilter}>
-            <SelectTrigger className="w-40"><SelectValue placeholder="All Categories" /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All Categories</SelectItem>
-              {expenseCategories.map(c => (
-                <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Select value={timeFilter} onValueChange={(v: any) => setTimeFilter(v)}>
-            <SelectTrigger className="w-40"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="thisMonth">This Month</SelectItem>
-              <SelectItem value="lastMonth">Last Month</SelectItem>
-              <SelectItem value="thisYear">This Year</SelectItem>
-              <SelectItem value="lastYear">Last Year</SelectItem>
-              <SelectItem value="ytd">YTD</SelectItem>
-              <SelectItem value="all">All Time</SelectItem>
-            </SelectContent>
-          </Select>
         </div>
       </div>
 
@@ -299,38 +371,142 @@ export default function ExpenseReports() {
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <Card>
-          <CardHeader>
-            <CardTitle className="text-lg flex items-center gap-2">
+          <CardHeader className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pb-2 border-b">
+            <CardTitle className="text-lg flex items-center gap-2 flex-wrap">
               <BarChart3 className="h-5 w-5 text-rose-500" />
-              Expenses by Category
+              {activeExpenseGroup ? `Expenses: ${activeExpenseGroup}` : 'Expenses by Category'}
             </CardTitle>
+            <div className="flex flex-wrap items-center gap-2">
+              {activeExpenseGroup !== null && (
+                <Button variant="outline" size="sm" className="h-9 px-2 text-xs" onClick={() => setActiveExpenseGroup(null)}>
+                  ← Back
+                </Button>
+              )}
+              
+              <Popover open={categoryOpen} onOpenChange={setCategoryOpen}>
+                <PopoverTrigger asChild>
+                  <Button
+                    variant="outline"
+                    role="combobox"
+                    aria-expanded={categoryOpen}
+                    className="w-40 h-9 justify-between text-left font-normal text-xs"
+                  >
+                    <span className="truncate">
+                      {categoryFilter === 'all'
+                        ? 'All Categories'
+                        : categoryFilter.startsWith('group:')
+                          ? `${categoryFilter.substring(6)} (Group)`
+                          : (() => {
+                              const catId = categoryFilter.substring(7);
+                              const c = categories.find(cat => cat.id === catId);
+                              return c ? `${c.group}: ${c.name}` : 'All Categories';
+                            })()}
+                    </span>
+                    <ChevronsUpDown className="ml-1 h-3 w-3 shrink-0 opacity-50" />
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent className="w-[220px] p-0" align="end">
+                  <Command>
+                    <CommandInput placeholder="Search categories..." />
+                    <CommandList>
+                      <CommandEmpty>No category found.</CommandEmpty>
+                      <CommandGroup className="max-h-[300px] overflow-y-auto">
+                        {searchableCategoryOptions.map(opt => (
+                          <CommandItem
+                            key={opt.value}
+                            value={opt.label}
+                            onSelect={() => {
+                              setCategoryFilter(opt.value);
+                              setCategoryOpen(false);
+                              setActiveExpenseGroup(null);
+                            }}
+                          >
+                            <Check
+                              className={cn(
+                                "mr-2 h-4 w-4",
+                                categoryFilter === opt.value ? "opacity-100" : "opacity-0"
+                              )}
+                            />
+                            <span className="truncate">{opt.label}</span>
+                          </CommandItem>
+                        ))}
+                      </CommandGroup>
+                    </CommandList>
+                  </Command>
+                </PopoverContent>
+              </Popover>
+
+              <Select value={timeFilter} onValueChange={(v: any) => setTimeFilter(v)}>
+                <SelectTrigger className="w-32 h-9 text-xs"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="thisMonth">This Month</SelectItem>
+                  <SelectItem value="lastMonth">Last Month</SelectItem>
+                  <SelectItem value="thisYear">This Year</SelectItem>
+                  <SelectItem value="lastYear">Last Year</SelectItem>
+                  <SelectItem value="ytd">YTD</SelectItem>
+                  <SelectItem value="all">All Time</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
           </CardHeader>
-          <CardContent>
-            {expenses.length > 0 ? (
-              <div className="h-[300px]">
-                <ResponsiveContainer width="100%" height="100%">
-                  <PieChart>
-                    <Pie 
-                      data={expenses} 
-                      cx="50%" cy="50%" 
-                      innerRadius={70} outerRadius={90} 
-                      dataKey="value" stroke="none"
-                      label={({ percent }) => percent > 0.03 ? `${(percent * 100).toFixed(0)}%` : ''}
-                    >
-                      {expenses.map((_, i) => (
-                        <Cell key={i} fill={CHART_COLORS[i % CHART_COLORS.length]} />
-                      ))}
-                    </Pie>
-                    <RechartsTooltip 
-                      formatter={(value: number, name: string) => {
-                        const pct = totalExpense > 0 ? (value / totalExpense) * 100 : 0;
-                        return [`${formatCurrency(value)} (${pct.toFixed(1)}%)`, name];
-                      }} 
-                      contentStyle={{ borderRadius: 8 }} 
-                    />
-                    <Legend iconType="circle" iconSize={8} />
-                  </PieChart>
-                </ResponsiveContainer>
+          <CardContent className="pt-4">
+            {activeExpenses.length > 0 ? (
+              <div>
+                <div className="h-[280px]">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <PieChart>
+                      <Pie 
+                        data={activeExpenses} 
+                        cx="50%" cy="50%" 
+                        innerRadius={65} outerRadius={85} 
+                        dataKey="value" stroke="none"
+                        label={({ percent }) => percent > 0.03 ? `${(percent * 100).toFixed(0)}%` : ''}
+                        onClick={(state) => {
+                          if (activeExpenseGroup === null && state && state.name) {
+                            setActiveExpenseGroup(state.name);
+                          }
+                        }}
+                        className={cn(activeExpenseGroup === null && "cursor-pointer outline-hidden")}
+                      >
+                        {activeExpenses.map((_, i) => (
+                          <Cell key={i} fill={CHART_COLORS[i % CHART_COLORS.length]} />
+                        ))}
+                      </Pie>
+                      <RechartsTooltip 
+                        formatter={(value: number, name: string) => {
+                          const total = activeExpenses.reduce((s, e) => s + e.value, 0);
+                          const pct = total > 0 ? (value / total) * 100 : 0;
+                          return [`${formatCurrency(value)} (${pct.toFixed(1)}%)`, name];
+                        }} 
+                        contentStyle={{ borderRadius: 8 }} 
+                      />
+                    </PieChart>
+                  </ResponsiveContainer>
+                </div>
+                {/* Custom compact scrollable legend */}
+                <div className="flex flex-wrap gap-x-2.5 gap-y-1.5 justify-center mt-2 px-2 max-h-[80px] overflow-y-auto hover-scrollbar text-xs border-t pt-3">
+                  {activeExpenses.map((e, idx) => {
+                    const color = CHART_COLORS[idx % CHART_COLORS.length];
+                    return (
+                      <div
+                        key={e.name}
+                        className={cn(
+                          "flex items-center gap-1 text-[11px] font-medium text-muted-foreground whitespace-nowrap cursor-pointer hover:text-foreground transition-colors",
+                          activeExpenseGroup === null && "hover:underline"
+                        )}
+                        onClick={() => {
+                          if (activeExpenseGroup === null) {
+                            setActiveExpenseGroup(e.name);
+                          }
+                        }}
+                      >
+                        <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: color }} />
+                        <span>{e.name}</span>
+                        <span className="text-muted-foreground/50 font-mono">({formatCurrency(e.value)})</span>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             ) : (
               <div className="h-[300px] flex items-center justify-center text-muted-foreground">
@@ -397,15 +573,46 @@ export default function ExpenseReports() {
             <div>
               <h3 className="font-semibold text-rose-600 mb-3 border-b pb-2">Expenses</h3>
               <div className="space-y-3">
-                {expenses.map((e, i) => (
-                  <div key={i} className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <div className="w-3 h-3 rounded-full" style={{ backgroundColor: CHART_COLORS[i % CHART_COLORS.length] }} />
-                      <span className="text-sm">{e.name}</span>
-                    </div>
-                    <span className="text-sm font-medium">{formatCurrency(e.value)}</span>
-                  </div>
-                ))}
+                {expenseGroups.length === 0 ? (
+                  <p className="text-xs text-muted-foreground/55 py-2 italic">No expense records</p>
+                ) : (
+                  expenseGroups.map((g, i) => {
+                    const isExpanded = expandedExpenseGroups.has(g.name);
+                    const subcats = expenseSubcatsMap.get(g.name);
+                    const subcatList = subcats || [];
+
+                    return (
+                      <div key={i} className="border-b border-border/30 last:border-0 pb-2 mb-2 last:pb-0 last:mb-0">
+                        <button
+                          className="flex items-center justify-between w-full text-sm font-semibold py-1 hover:text-primary transition-colors text-left"
+                          onClick={() => {
+                            setExpandedExpenseGroups(prev => {
+                              const next = new Set(prev);
+                              next.has(g.name) ? next.delete(g.name) : next.add(g.name);
+                              return next;
+                            });
+                          }}
+                        >
+                          <div className="flex items-center gap-2">
+                            <span className="text-muted-foreground text-xs">{isExpanded ? '▼' : '▶'}</span>
+                            <span>{g.name}</span>
+                          </div>
+                          <span>{formatCurrency(g.value)}</span>
+                        </button>
+                        {isExpanded && (
+                          <div className="pl-6 mt-1.5 space-y-1.5 animate-in fade-in slide-in-from-top-1 duration-200">
+                            {subcatList.map((sub, idx) => (
+                              <div key={idx} className="flex justify-between items-center text-xs text-muted-foreground">
+                                <span>{sub.name}</span>
+                                <span className="font-mono">{formatCurrency(sub.value)}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
               </div>
             </div>
             <div>

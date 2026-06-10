@@ -4,8 +4,9 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useState, useMemo, useEffect, useCallback } from 'react';
 import { db, type LedgerTransaction, type LedgerSplit } from '@/lib/db';
 import { formatCurrency } from '@/lib/csvUtils';
-import { Plus, Pencil, Trash2, ReceiptText, ArrowRightLeft, Search, Filter, ChevronDown, ChevronUp, ArrowUpDown, SlidersHorizontal, X, Check, ChevronsUpDown, Copy, Undo2 } from 'lucide-react';
+import { Plus, Pencil, Trash2, ReceiptText, ArrowRightLeft, Search, Filter, ChevronDown, ChevronUp, ArrowUpDown, SlidersHorizontal, X, Check, ChevronsUpDown, Copy, Undo2, Download } from 'lucide-react';
 import { Link } from 'wouter';
+import { exportCSV } from '@/lib/exportUtils';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
@@ -48,6 +49,7 @@ export default function Ledger() {
   const [accountFilter, setAccountFilter] = useState<string>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [payeeFilter, setPayeeFilter] = useState<string>('all');
+  const [yearFilter, setYearFilter] = useState<string>('all');
   const [categoryOpen, setCategoryOpen] = useState(false);
   const [payeeOpen, setPayeeOpen] = useState(false);
   const [addAnother, setAddAnother] = useState(false);
@@ -113,6 +115,19 @@ export default function Ledger() {
     return Array.from(payees).sort((a, b) => a.localeCompare(b));
   }, [transactions]);
 
+  const uniqueYears = useMemo(() => {
+    const years = new Set<string>();
+    transactions.forEach(t => {
+      if (t.date) {
+        const y = t.date.substring(0, 4);
+        if (/^\d{4}$/.test(y)) {
+          years.add(y);
+        }
+      }
+    });
+    return Array.from(years).sort((a, b) => b.localeCompare(a));
+  }, [transactions]);
+
   const sortedCategoriesForDropdown = useMemo(() => {
     return [...categories].sort((a, b) => {
       const labelA = a.group === a.name ? a.name : `${a.group}:${a.name}`;
@@ -125,6 +140,9 @@ export default function Ledger() {
     let res = [...(transactions || [])];
     
     // Apply filters
+    if (yearFilter !== 'all') {
+      res = res.filter(t => t.date.startsWith(yearFilter));
+    }
     if (accountFilter !== 'all') {
       res = res.filter(t => t.accountId === accountFilter || t.transferAccountId === accountFilter);
     }
@@ -210,7 +228,7 @@ export default function Ledger() {
     });
     
     return res;
-  }, [transactions, accountFilter, categoryFilter, payeeFilter, searchTerm, startDate, endDate, minAmount, maxAmount, statusFilter, memoSearch, sortCol, sortDir, accMap, catMap]);
+  }, [transactions, accountFilter, categoryFilter, payeeFilter, yearFilter, searchTerm, startDate, endDate, minAmount, maxAmount, statusFilter, memoSearch, sortCol, sortDir, accMap, catMap]);
 
   const totalPages = Math.ceil(filteredTx.length / PAGE_SIZE);
   const paginatedTx = useMemo(() => {
@@ -248,8 +266,8 @@ export default function Ledger() {
   }, [filteredTx, accMap]);
 
   const isFiltered = useMemo(() => {
-    return !!(searchTerm || accountFilter !== 'all' || categoryFilter !== 'all' || payeeFilter !== 'all' || startDate || endDate || minAmount || maxAmount || statusFilter !== 'all' || memoSearch);
-  }, [searchTerm, accountFilter, categoryFilter, payeeFilter, startDate, endDate, minAmount, maxAmount, statusFilter, memoSearch]);
+    return !!(searchTerm || accountFilter !== 'all' || categoryFilter !== 'all' || payeeFilter !== 'all' || yearFilter !== 'all' || startDate || endDate || minAmount || maxAmount || statusFilter !== 'all' || memoSearch);
+  }, [searchTerm, accountFilter, categoryFilter, payeeFilter, yearFilter, startDate, endDate, minAmount, maxAmount, statusFilter, memoSearch]);
 
   const selectedAccount = useMemo(() => {
     return accountFilter !== 'all' ? accounts.find(a => a.id === accountFilter) : null;
@@ -607,6 +625,18 @@ export default function Ledger() {
               Undo Last ({lastMutation.type})
             </Button>
           )}
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              const expensesToExport = filteredTx.filter(t => t.amount < 0);
+              exportCSV(expensesToExport, categories, accounts);
+            }}
+            disabled={filteredTx.length === 0}
+            className="flex items-center gap-1.5"
+          >
+            <Download className="h-3.5 w-3.5" /> Export Expenses CSV
+          </Button>
           <Button size="sm" variant="outline" asChild>
             <Link href="/import">Import Transactions</Link>
           </Button>
@@ -636,6 +666,18 @@ export default function Ledger() {
               <SelectItem value="all">All Accounts</SelectItem>
               {bankingAccounts.map(a => (
                 <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+
+          <Select value={yearFilter} onValueChange={v => { setYearFilter(v); setPage(0); }}>
+            <SelectTrigger className="w-[120px] h-9 text-sm">
+              <SelectValue placeholder="All Years" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All Years</SelectItem>
+              {uniqueYears.map(y => (
+                <SelectItem key={y} value={y}>{y}</SelectItem>
               ))}
             </SelectContent>
           </Select>
@@ -848,6 +890,7 @@ export default function Ledger() {
                 setAccountFilter('all');
                 setCategoryFilter('all');
                 setPayeeFilter('all');
+                setYearFilter('all');
                 setStartDate('');
                 setEndDate('');
                 setMinAmount('');

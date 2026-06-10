@@ -1,12 +1,22 @@
 import { LedgerTransaction, ExpenseCategory, Account } from './db';
 import Papa from 'papaparse';
 
-export function exportCSV(transactions: LedgerTransaction[], categories: ExpenseCategory[], account?: Account) {
+export function exportCSV(transactions: LedgerTransaction[], categories: ExpenseCategory[], accountOrAccounts?: Account | Account[]) {
   const catMap = new Map(categories.map(c => [c.id, c]));
+  let accountMap: Map<string, Account> | null = null;
+  let singleAccount: Account | undefined = undefined;
+
+  if (accountOrAccounts) {
+    if (Array.isArray(accountOrAccounts)) {
+      accountMap = new Map(accountOrAccounts.map(a => [a.id, a]));
+    } else {
+      singleAccount = accountOrAccounts;
+    }
+  }
   
   const data = transactions.map(t => ({
     Date: t.date,
-    Account: account ? account.name : 'Unknown',
+    Account: singleAccount ? singleAccount.name : (accountMap && t.accountId ? accountMap.get(t.accountId)?.name || 'Unknown' : 'Unknown'),
     Payee: t.payee,
     Amount: t.amount,
     Category: t.categoryId ? catMap.get(t.categoryId)?.name || 'Uncategorized' : (t.isSplit ? 'Split' : (t.transferAccountId ? 'Transfer' : 'Uncategorized')),
@@ -15,7 +25,8 @@ export function exportCSV(transactions: LedgerTransaction[], categories: Expense
   }));
 
   const csv = Papa.unparse(data);
-  downloadFile(csv, `export_${account ? account.name.replace(/\s+/g, '_') : 'all'}_${new Date().toISOString().split('T')[0]}.csv`, 'text/csv');
+  const nameLabel = singleAccount ? singleAccount.name.replace(/\s+/g, '_') : 'all';
+  downloadFile(csv, `export_${nameLabel}_${new Date().toISOString().split('T')[0]}.csv`, 'text/csv');
 }
 
 export function exportQIF(transactions: LedgerTransaction[], categories: ExpenseCategory[], account: Account) {

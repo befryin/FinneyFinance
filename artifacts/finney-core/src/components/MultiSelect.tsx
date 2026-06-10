@@ -69,7 +69,7 @@ export function MultiSelect({
               value.map((v) => {
                 const opt = options.find((o) => o.value === v);
                 return (
-                  <Badge key={v} variant="secondary" className="px-1.5 py-0.5 text-xs font-normal">
+                  <Badge key={v} variant="secondary" className="px-1.5 py-0.5 text-xs font-normal max-w-[140px] truncate inline-block align-middle">
                     {opt ? opt.label : v}
                   </Badge>
                 );

@@ -143,7 +143,7 @@ export function BenchmarkChart({ positions, cashTotal }: Props) {
         <div className="flex items-center justify-between flex-wrap gap-2">
           <CardTitle className="text-base flex items-center gap-2">
             <TrendingUp className="h-4 w-4 text-amber-500" />
-            Benchmark Comparison
+            Benchmark Comparison (Price Return)
           </CardTitle>
           <div className="flex items-center gap-2">
             {/* Period selector */}
@@ -165,7 +165,7 @@ export function BenchmarkChart({ positions, cashTotal }: Props) {
             </div>
           </div>
         </div>
-        <p className="text-xs text-muted-foreground">Normalized to 100 at period start · monthly closes</p>
+        <p className="text-xs text-muted-foreground">Normalized to 100 at period start · monthly closes · Index returns represent price return (excluding dividends)</p>
       </CardHeader>
       <CardContent>
         {/* Return badges */}

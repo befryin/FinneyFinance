@@ -157,9 +157,13 @@ export default function ExpenseImport() {
     return (accounts || []).filter(a => ['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit', 'Expenses'].includes(a.type as string));
   }, [accounts]);
 
-  // Auto-select first account if none selected
+  // Auto-select from URL or first account if none selected
   useEffect(() => {
-    if (!selectedAccountId && bankingAccounts.length > 0) {
+    const params = new URLSearchParams(window.location.search);
+    const acctId = params.get('account');
+    if (acctId && bankingAccounts.some(a => a.id === acctId)) {
+      setSelectedAccountId(acctId);
+    } else if (!selectedAccountId && bankingAccounts.length > 0) {
       setSelectedAccountId(bankingAccounts[0].id);
     }
   }, [bankingAccounts, selectedAccountId]);

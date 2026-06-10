@@ -219,9 +219,10 @@ export default function Categories() {
                 <table className="w-full border-collapse text-sm text-left">
                   <thead>
                     <tr className="border-b border-border/60 text-xs font-semibold text-muted-foreground uppercase bg-muted/30">
-                      <th className="px-4 py-2 w-10 text-center">Select</th>
+                      <th className="px-4 py-2 w-12 text-center">Select</th>
+                      <th className="px-4 py-2 w-16 text-center">Edit</th>
                       <th className="px-4 py-2">Category / Sub-category</th>
-                      <th className="px-4 py-2 w-28 text-center">Actions</th>
+                      <th className="px-4 py-2 w-16 text-center">Delete</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -246,6 +247,20 @@ export default function Categories() {
                                 />
                               )}
                             </td>
+                            <td className="px-4 py-3 text-center">
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                className="h-7 w-7 text-muted-foreground hover:text-foreground"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setRenameGroupDialog({ open: true, type, oldName: groupName, newName: groupName });
+                                }}
+                                title="Rename Category Group"
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                              </Button>
+                            </td>
                             <td className="px-4 py-3 flex items-center gap-2 cursor-pointer select-none" onClick={() => {
                               setCollapsedGroups(prev => {
                                 const next = new Set(prev);
@@ -261,34 +276,20 @@ export default function Categories() {
                               <span className="text-xs text-muted-foreground">({groupItems.length} items)</span>
                             </td>
                             <td className="px-4 py-3 text-center">
-                              <div className="flex justify-center gap-1">
+                              {editableItems.length > 0 && (
                                 <Button
                                   variant="ghost"
                                   size="icon"
-                                  className="h-7 w-7 text-muted-foreground hover:text-foreground"
+                                  className="h-7 w-7 text-destructive hover:bg-destructive/10"
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    setRenameGroupDialog({ open: true, type, oldName: groupName, newName: groupName });
+                                    removeGroup(groupName, type);
                                   }}
-                                  title="Rename Category Group"
+                                  title="Delete Category Group"
                                 >
-                                  <Pencil className="h-3.5 w-3.5" />
+                                  <Trash2 className="h-3.5 w-3.5" />
                                 </Button>
-                                {editableItems.length > 0 && (
-                                  <Button
-                                    variant="ghost"
-                                    size="icon"
-                                    className="h-7 w-7 text-destructive hover:bg-destructive/10"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      removeGroup(groupName, type);
-                                    }}
-                                    title="Delete Category Group"
-                                  >
-                                    <Trash2 className="h-3.5 w-3.5" />
-                                  </Button>
-                                )}
-                              </div>
+                              )}
                             </td>
                           </tr>
 
@@ -303,6 +304,19 @@ export default function Categories() {
                                   />
                                 )}
                               </td>
+                              <td className="px-4 py-2.5 text-center">
+                                {!cat.isSystem && (
+                                  <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    className="h-7 w-7 text-muted-foreground hover:text-foreground"
+                                    onClick={() => openEdit(cat)}
+                                    title="Edit Sub-category"
+                                  >
+                                    <Pencil className="h-3.5 w-3.5" />
+                                  </Button>
+                                )}
+                              </td>
                               <td className="px-8 py-2.5 flex items-center gap-2 text-muted-foreground">
                                 <span className="text-xs">└─</span>
                                 <span className="text-foreground">{cat.name}</span>
@@ -310,26 +324,15 @@ export default function Categories() {
                               </td>
                               <td className="px-4 py-2.5 text-center">
                                 {!cat.isSystem && (
-                                  <div className="flex justify-center gap-1">
-                                    <Button
-                                      variant="ghost"
-                                      size="icon"
-                                      className="h-7 w-7 text-muted-foreground hover:text-foreground"
-                                      onClick={() => openEdit(cat)}
-                                      title="Edit Sub-category"
-                                    >
-                                      <Pencil className="h-3.5 w-3.5" />
-                                    </Button>
-                                    <Button
-                                      variant="ghost"
-                                      size="icon"
-                                      className="h-7 w-7 text-destructive hover:bg-destructive/10"
-                                      onClick={() => remove(cat.id)}
-                                      title="Delete Sub-category"
-                                    >
-                                      <Trash2 className="h-3.5 w-3.5" />
-                                    </Button>
-                                  </div>
+                                  <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    className="h-7 w-7 text-destructive hover:bg-destructive/10"
+                                    onClick={() => remove(cat.id)}
+                                    title="Delete Sub-category"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </Button>
                                 )}
                               </td>
                             </tr>

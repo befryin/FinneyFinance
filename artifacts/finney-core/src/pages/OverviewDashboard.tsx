@@ -349,7 +349,23 @@ const [period, setPeriod] = useState<string>('ytd');
   }, [selectedCategory, bankingData, accMap]);
 
   if (isLoading) {
-    return <div className="p-8 flex justify-center"><RefreshCw className="h-6 w-6 animate-spin text-muted-foreground" /></div>;
+    let loadingMsg = "Loading finance data...";
+    if (portfoliosQuery.isLoading) loadingMsg = "Loading portfolios...";
+    else if (accountsQuery.isLoading) loadingMsg = "Loading accounts...";
+    else if (holdingsQuery.isLoading) loadingMsg = "Loading holdings...";
+    else if (securitiesQuery.isLoading) loadingMsg = "Loading securities...";
+    else if (pricesQuery.isLoading) loadingMsg = "Loading current prices...";
+    else if (contributionsQuery.isLoading) loadingMsg = "Loading contributions...";
+    else if (categoriesQuery.isLoading) loadingMsg = "Loading expense categories...";
+    else if (ledgerTxQuery.isLoading || ledgerSplitsQuery.isLoading) loadingMsg = "Loading ledger transactions...";
+    else if (allTransactionsQuery.isLoading) loadingMsg = "Loading investment transactions...";
+    
+    return (
+      <div className="p-8 flex flex-col items-center justify-center gap-2 text-sm text-muted-foreground min-h-[200px]">
+        <RefreshCw className="h-6 w-6 animate-spin text-primary" />
+        <span>{loadingMsg}</span>
+      </div>
+    );
   }
 
   return (

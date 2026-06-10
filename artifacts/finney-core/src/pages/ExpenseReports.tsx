@@ -6,6 +6,7 @@ import { PieChart, Pie, Cell, Tooltip as RechartsTooltip, ResponsiveContainer, L
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Command, CommandInput, CommandList, CommandEmpty, CommandGroup, CommandItem } from '@/components/ui/command';
 import { BarChart3, TrendingDown, ArrowRightLeft, Target, LineChart, Check, ChevronsUpDown } from 'lucide-react';
@@ -14,7 +15,9 @@ import { cn } from '@/lib/utils';
 const CHART_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#ef4444', '#06b6d4', '#ec4899', '#84cc16'];
 
 export default function ExpenseReports() {
-  const [timeFilter, setTimeFilter] = useState<'thisMonth' | 'lastMonth' | 'thisYear' | 'lastYear' | 'ytd' | 'all'>('thisMonth');
+  const [timeFilter, setTimeFilter] = useState<'thisMonth' | 'lastMonth' | 'thisYear' | 'lastYear' | 'ytd' | 'all' | 'custom'>('ytd');
+  const [customStartDate, setCustomStartDate] = useState<string>('');
+  const [customEndDate, setCustomEndDate] = useState<string>('');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [activeExpenseGroup, setActiveExpenseGroup] = useState<string | null>(null);
   const [categoryOpen, setCategoryOpen] = useState(false);
@@ -58,6 +61,13 @@ export default function ExpenseReports() {
       const start = new Date(currentYear - 1, 0, 1).toISOString();
       const end = new Date(currentYear - 1, 11, 31, 23, 59, 59, 999).toISOString();
       txs = txs.filter(t => t.date >= start && t.date <= end);
+    } else if (timeFilter === 'custom') {
+      if (customStartDate) {
+        txs = txs.filter(t => t.date.substring(0, 10) >= customStartDate);
+      }
+      if (customEndDate) {
+        txs = txs.filter(t => t.date.substring(0, 10) <= customEndDate);
+      }
     }
 
     const expGroupMap = new Map<string, number>();
@@ -161,6 +171,13 @@ export default function ExpenseReports() {
       const start = new Date(currentYear - 1, 0, 1).toISOString();
       const end = new Date(currentYear - 1, 11, 31, 23, 59, 59, 999).toISOString();
       invTxs = invTxs.filter(t => t.date >= start && t.date <= end);
+    } else if (timeFilter === 'custom') {
+      if (customStartDate) {
+        invTxs = invTxs.filter(t => t.date.substring(0, 10) >= customStartDate);
+      }
+      if (customEndDate) {
+        invTxs = invTxs.filter(t => t.date.substring(0, 10) <= customEndDate);
+      }
     }
 
     const validInvTypes = ['Dividend', 'Interest', 'Distribution', 'Other Income', 'Foreign Income', 'Capital Gain Distribution'];
@@ -184,7 +201,7 @@ export default function ExpenseReports() {
       incSubcatMap,
       transfers: totalTransfers
     };
-  }, [transactions, splits, categories, investmentTxs, incomeAccountIds, timeFilter, categoryFilter, allAccounts]);
+  }, [transactions, splits, categories, investmentTxs, incomeAccountIds, timeFilter, customStartDate, customEndDate, categoryFilter, allAccounts]);
 
   const expenseCategories = useMemo(() => {
     return categories.filter(c => c.type === 'Expense');
@@ -266,22 +283,45 @@ export default function ExpenseReports() {
       startDate = new Date(currentYear - 1, 0, 1);
       endDate = new Date(currentYear - 1, 11, 31);
       groupByFormat = 'month';
+    } else if (timeFilter === 'custom') {
+      startDate = customStartDate ? new Date(customStartDate) : new Date(currentYear, 0, 1);
+      endDate = customEndDate ? new Date(customEndDate) : new Date();
+      const diffDays = Math.ceil(Math.abs(endDate.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24));
+      groupByFormat = diffDays <= 60 ? 'day' : 'month';
     }
 
     const trendMap = new Map<string, number>();
 
     if (groupByFormat === 'day') {
-      const daysInMonth = endDate ? endDate.getDate() : new Date(currentYear, currentMonth + 1, 0).getDate();
-      const monthPrefix = startDate!.toISOString().substring(0, 7);
-      for (let d = 1; d <= daysInMonth; d++) {
-        const dayStr = `${monthPrefix}-${String(d).padStart(2, '0')}`;
+      const start = startDate ? new Date(startDate) : new Date(currentYear, currentMonth, 1);
+      const end = endDate ? new Date(endDate) : new Date(currentYear, currentMonth + 1, 0);
+      
+      const curr = new Date(start.getFullYear(), start.getMonth(), start.getDate());
+      let iterations = 0;
+      while (curr <= end && iterations < 366) {
+        // use local ISO string parsing to avoid UTC shifting
+        const yyyy = curr.getFullYear();
+        const mm = String(curr.getMonth() + 1).padStart(2, '0');
+        const dd = String(curr.getDate()).padStart(2, '0');
+        const dayStr = `${yyyy}-${mm}-${dd}`;
         trendMap.set(dayStr, 0);
+        curr.setDate(curr.getDate() + 1);
+        iterations++;
       }
     } else {
-      const yearStr = startDate ? startDate.getFullYear() : currentYear;
-      for (let m = 0; m < 12; m++) {
-        const monthStr = `${yearStr}-${String(m + 1).padStart(2, '0')}`;
+      const start = startDate ? new Date(startDate) : new Date(currentYear, 0, 1);
+      const end = endDate ? new Date(endDate) : new Date();
+      
+      const curr = new Date(start.getFullYear(), start.getMonth(), 1);
+      const endLimit = new Date(end.getFullYear(), end.getMonth(), 1);
+      let iterations = 0;
+      while (curr <= endLimit && iterations < 240) {
+        const yyyy = curr.getFullYear();
+        const mm = String(curr.getMonth() + 1).padStart(2, '0');
+        const monthStr = `${yyyy}-${mm}`;
         trendMap.set(monthStr, 0);
+        curr.setMonth(curr.getMonth() + 1);
+        iterations++;
       }
     }
 
@@ -294,13 +334,25 @@ export default function ExpenseReports() {
     }
 
     return Array.from(trendMap.entries())
-      .map(([date, amount]) => ({
-        date: groupByFormat === 'day' ? date.substring(8) : new Date(date + '-02').toLocaleString('default', { month: 'short' }),
-        amount,
-        rawDate: date
-      }))
+      .map(([date, amount]) => {
+        let label = date;
+        if (groupByFormat === 'day') {
+          label = date.substring(8);
+        } else {
+          try {
+            label = new Date(date + '-02').toLocaleString('default', { month: 'short' });
+          } catch {
+            label = date.substring(5);
+          }
+        }
+        return {
+          date: label,
+          amount,
+          rawDate: date
+        };
+      })
       .sort((a, b) => a.rawDate.localeCompare(b.rawDate));
-  }, [transactions, categories, timeFilter, categoryFilter, catMap]);
+  }, [transactions, categories, timeFilter, customStartDate, customEndDate, categoryFilter, catMap]);
 
   const activeExpenses = useMemo(() => {
     if (activeExpenseGroup === null) {
@@ -310,14 +362,25 @@ export default function ExpenseReports() {
   }, [activeExpenseGroup, expenseGroups, expenseSubcatsMap]);
 
   const chartIncomeData = useMemo(() => {
+    const validInvTypes = ['Dividend', 'Interest', 'Distribution', 'Other Income', 'Foreign Income', 'Capital Gain Distribution'];
+    
     if (activeIncomeGroup === null) {
-      return incomeGroups;
+      const data: any[] = [];
+      for (const [accName, subMap] of incSubcatMap.entries()) {
+        const item: any = { name: accName, value: incomeGroups.find(g => g.name === accName)?.value || 0 };
+        for (const type of validInvTypes) {
+          item[type] = subMap.get(type) || 0;
+        }
+        data.push(item);
+      }
+      return data.sort((a, b) => b.value - a.value);
+    } else {
+      const subcats = incSubcatMap.get(activeIncomeGroup);
+      if (!subcats) return [];
+      return Array.from(subcats.entries())
+        .map(([name, value]) => ({ name, value }))
+        .sort((a, b) => b.value - a.value);
     }
-    const subcats = incSubcatMap.get(activeIncomeGroup);
-    if (!subcats) return [];
-    return Array.from(subcats.entries())
-      .map(([name, value]) => ({ name, value }))
-      .sort((a, b) => b.value - a.value);
   }, [activeIncomeGroup, incomeGroups, incSubcatMap]);
 
   const totalExpense = useMemo(() => {
@@ -445,8 +508,27 @@ export default function ExpenseReports() {
                   <SelectItem value="lastYear">Last Year</SelectItem>
                   <SelectItem value="ytd">YTD</SelectItem>
                   <SelectItem value="all">All Time</SelectItem>
+                  <SelectItem value="custom">Custom Date</SelectItem>
                 </SelectContent>
               </Select>
+
+              {timeFilter === 'custom' && (
+                <div className="flex items-center gap-1.5 animate-in fade-in slide-in-from-right-1 duration-200">
+                  <Input 
+                    type="date" 
+                    value={customStartDate} 
+                    onChange={e => setCustomStartDate(e.target.value)} 
+                    className="w-28 h-9 text-xs px-2 py-1 bg-background" 
+                  />
+                  <span className="text-[10px] text-muted-foreground uppercase font-bold px-0.5">to</span>
+                  <Input 
+                    type="date" 
+                    value={customEndDate} 
+                    onChange={e => setCustomEndDate(e.target.value)} 
+                    className="w-28 h-9 text-xs px-2 py-1 bg-background" 
+                  />
+                </div>
+              )}
             </div>
           </CardHeader>
           <CardContent className="pt-4">
@@ -532,26 +614,40 @@ export default function ExpenseReports() {
             {chartIncomeData.length > 0 ? (
               <div className="h-[300px]">
                 <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={chartIncomeData} layout="vertical" margin={{ top: 5, right: 30, left: 20, bottom: 5 }}>
+                  <BarChart data={chartIncomeData} layout="vertical" margin={{ top: 5, right: 30, left: 20, bottom: 25 }}>
                     <CartesianGrid strokeDasharray="3 3" horizontal={false} opacity={0.3} />
                     <XAxis type="number" hide />
                     <YAxis dataKey="name" type="category" axisLine={false} tickLine={false} width={100} fontSize={12} />
                     <RechartsTooltip formatter={(v: number) => formatCurrency(v)} cursor={{ fill: 'transparent' }} />
-                    <Bar 
-                      dataKey="value" 
-                      fill="#10b981" 
-                      radius={[0, 4, 4, 0]}
-                      onClick={(state) => {
-                        if (activeIncomeGroup === null && state && state.name) {
-                          setActiveIncomeGroup(state.name);
-                        }
-                      }}
-                      className={cn(activeIncomeGroup === null && "cursor-pointer")}
-                    >
-                      {chartIncomeData.map((_, index) => (
-                        <Cell key={`cell-${index}`} fill={CHART_COLORS[index % CHART_COLORS.length]} />
-                      ))}
-                    </Bar>
+                    {activeIncomeGroup === null ? (
+                      <>
+                        <Legend verticalAlign="bottom" height={36} iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 11, paddingTop: 10 }} />
+                        {['Dividend', 'Interest', 'Distribution', 'Other Income', 'Foreign Income', 'Capital Gain Distribution'].map((type, idx) => (
+                          <Bar
+                            key={type}
+                            dataKey={type}
+                            stackId="a"
+                            fill={CHART_COLORS[idx % CHART_COLORS.length]}
+                            onClick={(state) => {
+                              if (state && state.name) {
+                                setActiveIncomeGroup(state.name);
+                              }
+                            }}
+                            className="cursor-pointer"
+                          />
+                        ))}
+                      </>
+                    ) : (
+                      <Bar 
+                        dataKey="value" 
+                        fill="#10b981" 
+                        radius={[0, 4, 4, 0]}
+                      >
+                        {chartIncomeData.map((_, index) => (
+                          <Cell key={`cell-${index}`} fill={CHART_COLORS[index % CHART_COLORS.length]} />
+                        ))}
+                      </Bar>
+                    )}
                   </BarChart>
                 </ResponsiveContainer>
               </div>

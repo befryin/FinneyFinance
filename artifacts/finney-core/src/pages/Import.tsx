@@ -126,6 +126,15 @@ export default function ImportPage() {
 
   const accountsData = useAccounts().data || [];
   const accounts = [...accountsData]; 
+  
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const acctId = params.get('account');
+    if (acctId && accountsData.some(a => a.id === acctId)) {
+      setSelectedAccountId(acctId);
+    }
+  }, [accountsData]);
+
   const [newlyCreatedAccount, setNewlyCreatedAccount] = useState<{id: string, name: string, type: string} | null>(null);
   
   if (newlyCreatedAccount && !accounts.find(a => a.id === newlyCreatedAccount.id)) {

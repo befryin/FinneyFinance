@@ -266,6 +266,7 @@ export default function Holdings() {
   const [activeSource, setActiveSource] = useState<'yahoo' | 'fmp'>('yahoo');
   const [rawYahooData, setRawYahooData] = useState<any>(null);
   const [loadingYahooData, setLoadingYahooData] = useState<boolean>(false);
+  const [applyingYahooAlloc, setApplyingYahooAlloc] = useState(false);
   const queryClient = useQueryClient();
   const [sortCol, setSortCol] = useState<string>('symbol');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
@@ -316,6 +317,8 @@ export default function Holdings() {
 
   const filteredAccounts = (accounts || []).filter(a => {
     if (portfolioFilter !== 'all' && a.portfolioId !== portfolioFilter) return false;
+    if (ownershipFilter !== 'all' && a.ownership !== ownershipFilter) return false;
+    if (institutionFilter !== 'all' && a.institution !== institutionFilter) return false;
     const isBanking = ["Checking", "Savings", "Credit Card", "Cash", "Line of Credit", "Expenses"].includes(a.type);
     return !isBanking;
   });
@@ -1112,6 +1115,100 @@ export default function Holdings() {
     }
   };
 
+  const handleApplyYahooAllocation = async (secId: string, symbol: string) => {
+    if (!rawYahooData || !rawYahooData.topHoldings) return;
+    setApplyingYahooAlloc(true);
+    try {
+      const topHoldings = rawYahooData.topHoldings;
+      
+      const findCatId = (possibleNames: string[]) => {
+        for (const name of possibleNames) {
+          const cat = assetCategories.find(c => c.name.toLowerCase() === name.toLowerCase());
+          if (cat) return cat.id;
+        }
+        const other = assetCategories.find(c => c.name.toLowerCase().includes('other') || c.name.toLowerCase().includes('その他'));
+        return other ? other.id : (assetCategories[0]?.id || 'Other');
+      };
+
+      const canadCatId = findCatId(['Canadian Equity', 'カナダ株式']);
+      const usCatId = findCatId(['US Equity', '米国株式']);
+      const fiCatId = findCatId(['Fixed Income', '債券']);
+      const cashCatId = findCatId(['Cash', 'キャッシュ', '現金']);
+      const otherCatId = findCatId(['Other', 'その他']);
+
+      const isCanadian = symbol.endsWith('.TO') || symbol.endsWith('.V');
+      const equityCatId = isCanadian ? canadCatId : usCatId;
+
+      const rawAllocs = [
+        { categoryId: equityCatId, weight: topHoldings.stockPosition ?? 0 },
+        { categoryId: fiCatId, weight: topHoldings.bondPosition ?? 0 },
+        { categoryId: cashCatId, weight: topHoldings.cashPosition ?? 0 },
+        { categoryId: fiCatId, weight: topHoldings.preferredPosition ?? 0 },
+        { categoryId: otherCatId, weight: topHoldings.convertiblePosition ?? 0 },
+      ];
+
+      const grouped: Record<string, number> = {};
+      let totalWeight = 0;
+      for (const item of rawAllocs) {
+        if (item.weight > 0) {
+          grouped[item.categoryId] = (grouped[item.categoryId] || 0) + item.weight;
+          totalWeight += item.weight;
+        }
+      }
+
+      const mappedAllocs = [];
+      if (totalWeight > 0) {
+        for (const [catId, weight] of Object.entries(grouped)) {
+          mappedAllocs.push({
+            categoryId: catId,
+            weight: weight / totalWeight
+          });
+        }
+      } else {
+        mappedAllocs.push({
+          categoryId: equityCatId,
+          weight: 1.0
+        });
+      }
+
+      const sec = securities.find(s => s.id === secId);
+      if (!sec) throw new Error('Security not found');
+
+      const updatedSec = {
+        ...sec,
+        assetAllocations: JSON.stringify(mappedAllocs),
+      };
+
+      const res = await fetch(`/api/finance/securities/${secId}/update-security-info`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${localStorage.getItem('finney_token')}`
+        },
+        body: JSON.stringify(updatedSec)
+      });
+
+      if (!res.ok) {
+        const err = await res.json();
+        throw new Error(err.error || 'Failed to update security');
+      }
+
+      toast({ title: 'Security allocation updated from Yahoo!' });
+
+      queryClient.invalidateQueries({ queryKey: ['securities'] });
+      queryClient.invalidateQueries({ queryKey: ['transactions'] });
+      queryClient.invalidateQueries({ queryKey: ['holdings'] });
+    } catch (e: any) {
+      toast({
+        title: 'Failed to apply allocation',
+        description: e.message,
+        variant: 'destructive'
+      });
+    } finally {
+      setApplyingYahooAlloc(false);
+    }
+  };
+
   const handlePromptManualPrice = async (symbol: string, currentVal: number, currency: string) => {
     const response = window.prompt(`Enter manual market price for ${symbol} (${currency || 'USD'}):`, currentVal > 0 ? String(currentVal) : '');
     if (response === null) return;
@@ -1179,7 +1276,20 @@ export default function Holdings() {
   };
 
   if (isLoading) {
-    return <div className="p-8 flex justify-center"><RefreshCw className="h-6 w-6 animate-spin text-muted-foreground" /></div>;
+    let loadingMsg = "Loading finance data...";
+    if (portfoliosQuery.isLoading) loadingMsg = "Loading portfolios...";
+    else if (accountsQuery.isLoading) loadingMsg = "Loading accounts...";
+    else if (holdingsQuery.isLoading) loadingMsg = "Loading holdings...";
+    else if (securitiesQuery.isLoading) loadingMsg = "Loading securities...";
+    else if (pricesQuery.isLoading) loadingMsg = "Loading current prices...";
+    else if (allTransactionsQuery.isLoading) loadingMsg = "Loading transactions...";
+    
+    return (
+      <div className="p-8 flex flex-col items-center justify-center gap-2 text-sm text-muted-foreground min-h-[200px]">
+        <RefreshCw className="h-6 w-6 animate-spin text-primary" />
+        <span>{loadingMsg}</span>
+      </div>
+    );
   }
 
   return (
@@ -1670,7 +1780,7 @@ export default function Holdings() {
                     <td className="px-3 py-2 text-center">
                       <div className="flex items-center justify-center gap-1">
                         <Button variant="ghost" size="icon" className="h-7 w-7" asChild title="View Transactions">
-                          <Link href={`/transactions?security=${h.securityId}`}>
+                          <Link href={`/transactions?security=${h.securityId}${accountFilter !== 'all' ? `&account=${accountFilter}` : ''}`}>
                             <History className="h-3.5 w-3.5" />
                           </Link>
                         </Button>
@@ -1850,7 +1960,7 @@ export default function Holdings() {
                           <td className="px-3 py-2 text-center">
                             <div className="flex items-center justify-center gap-1">
                               <Button variant="ghost" size="icon" className="h-7 w-7" asChild title="View Transactions">
-                                <Link href={`/transactions?security=${h.securityId}`}>
+                                <Link href={`/transactions?security=${h.securityId}&account=${h.accountId}`}>
                                   <History className="h-3.5 w-3.5" />
                                 </Link>
                               </Button>
@@ -2089,23 +2199,37 @@ export default function Holdings() {
                                 ].filter(a => a.weight > 0);
                                 
                                 if (rawAllocs.length > 0) {
-                                  return rawAllocs.map((a: any, idx: number) => {
-                                    const pct = a.weight * 100;
-                                    return (
-                                      <div key={idx} className="space-y-1">
-                                        <div className="flex justify-between text-xs font-semibold">
-                                          <span className="flex items-center gap-1.5">
-                                            <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: a.color }} />
-                                            {a.name}
-                                          </span>
-                                          <span className="font-mono">{pct.toFixed(1)}%</span>
-                                        </div>
-                                        <div className="w-full h-2.5 bg-muted/80 rounded-full overflow-hidden">
-                                          <div className="h-full rounded-full transition-all" style={{ backgroundColor: a.color, width: `${pct}%` }} />
-                                        </div>
-                                      </div>
-                                    );
-                                  });
+                                  return (
+                                    <div className="space-y-3">
+                                      {rawAllocs.map((a: any, idx: number) => {
+                                        const pct = a.weight * 100;
+                                        return (
+                                          <div key={idx} className="space-y-1">
+                                            <div className="flex justify-between text-xs font-semibold">
+                                              <span className="flex items-center gap-1.5">
+                                                <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: a.color }} />
+                                                {a.name}
+                                              </span>
+                                              <span className="font-mono">{pct.toFixed(1)}%</span>
+                                            </div>
+                                            <div className="w-full h-2.5 bg-muted/80 rounded-full overflow-hidden">
+                                              <div className="h-full rounded-full transition-all" style={{ backgroundColor: a.color, width: `${pct}%` }} />
+                                            </div>
+                                          </div>
+                                        );
+                                      })}
+                                      <Button
+                                        size="sm"
+                                        variant="outline"
+                                        className="w-full text-[11px] font-semibold mt-2"
+                                        onClick={() => handleApplyYahooAllocation(selectedSec.id, selectedSec.symbol)}
+                                        disabled={applyingYahooAlloc}
+                                      >
+                                        <RefreshCw className={cn("h-3 w-3 mr-1.5", applyingYahooAlloc && "animate-spin")} />
+                                        Apply Yahoo Allocation to Security
+                                      </Button>
+                                    </div>
+                                  );
                                 }
                               }
 

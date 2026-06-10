@@ -268,8 +268,27 @@ export default function Dashboard() {
 
   // Current year contributions
   const currentYear = new Date().getFullYear();
-  const rrspContrib = (contributions || []).filter(c => c.type === 'RRSP' && c.year === currentYear).reduce((s, c) => s + c.amount, 0);
-  const tfsaContrib = (contributions || []).filter(c => c.type === 'TFSA' && c.year === currentYear).reduce((s, c) => s + c.amount, 0);
+  const { rrspContrib, tfsaContrib } = useMemo(() => {
+    const rrspAccountIds = new Set(accounts.filter(a => a.type === 'RRSP').map(a => a.id));
+    const tfsaAccountIds = new Set(accounts.filter(a => a.type === 'TFSA').map(a => a.id));
+
+    // RRSP contributions (manual + tx-backed)
+    const rrspManual = (contributions || []).filter(c => c.type === 'RRSP' && c.year === currentYear).reduce((s, c) => s + c.amount, 0);
+    const rrspTx = (allTransactions || [])
+      .filter(t => t.type === 'Contribution' && rrspAccountIds.has(t.accountId) && (parseInt(t.date.substring(0, 4)) || new Date(t.date).getFullYear()) === currentYear)
+      .reduce((s, t) => s + t.amount, 0);
+      
+    // TFSA contributions (manual + tx-backed)
+    const tfsaManual = (contributions || []).filter(c => c.type === 'TFSA' && c.year === currentYear).reduce((s, c) => s + c.amount, 0);
+    const tfsaTx = (allTransactions || [])
+      .filter(t => t.type === 'Contribution' && tfsaAccountIds.has(t.accountId) && (parseInt(t.date.substring(0, 4)) || new Date(t.date).getFullYear()) === currentYear)
+      .reduce((s, t) => s + t.amount, 0);
+
+    return {
+      rrspContrib: rrspManual + rrspTx,
+      tfsaContrib: tfsaManual + tfsaTx
+    };
+  }, [accounts, contributions, allTransactions, currentYear]);
 
   async function handleRefreshPrices() {
     setRefreshing(true);
@@ -306,7 +325,21 @@ export default function Dashboard() {
     : null;
 
   if (isLoading) {
-    return <div className="p-8 flex justify-center"><RefreshCw className="h-6 w-6 animate-spin text-muted-foreground" /></div>;
+    let loadingMsg = "Loading finance data...";
+    if (portfoliosQuery.isLoading) loadingMsg = "Loading portfolios...";
+    else if (accountsQuery.isLoading) loadingMsg = "Loading accounts...";
+    else if (holdingsQuery.isLoading) loadingMsg = "Loading holdings...";
+    else if (securitiesQuery.isLoading) loadingMsg = "Loading securities...";
+    else if (assetCategoriesQuery.isLoading) loadingMsg = "Loading asset categories...";
+    else if (pricesQuery.isLoading) loadingMsg = "Loading current prices...";
+    else if (allTransactionsQuery.isLoading) loadingMsg = "Loading transactions...";
+    
+    return (
+      <div className="p-8 flex flex-col items-center justify-center gap-2 text-sm text-muted-foreground min-h-[200px]">
+        <RefreshCw className="h-6 w-6 animate-spin text-primary" />
+        <span>{loadingMsg}</span>
+      </div>
+    );
   }
 
   return (
@@ -456,16 +489,17 @@ export default function Dashboard() {
           </CardHeader>
           <CardContent>
             {allocationData.length > 0 ? (
-              <ResponsiveContainer width="100%" height={220}>
-                <PieChart>
+              <ResponsiveContainer width="100%" height={320}>
+                <PieChart margin={{ top: 20, bottom: 20, left: 40, right: 40 }}>
                   <Pie 
                     data={allocationData} 
-                    cx="45%" 
+                    cx="50%" 
                     cy="50%" 
-                    outerRadius={75} 
+                    outerRadius={100} 
                     dataKey="value" 
                     stroke="none"
-                    label={({ percent }) => percent > 0.03 ? `${(percent * 100).toFixed(0)}%` : ''}
+                    labelLine={true}
+                    label={({ name, percent }) => percent > 0.02 ? `${name}: ${(percent * 100).toFixed(0)}%` : ''}
                   >
                     {allocationData.map((_, i) => (
                       <Cell key={i} fill={CHART_COLORS[i % CHART_COLORS.length]} />
@@ -478,7 +512,6 @@ export default function Dashboard() {
                     }} 
                     contentStyle={{ fontSize: 12, borderRadius: 6 }} 
                   />
-                  <Legend iconType="circle" iconSize={8} formatter={(v) => <span style={{ fontSize: 12 }}>{v}</span>} />
                 </PieChart>
               </ResponsiveContainer>
             ) : (

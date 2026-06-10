@@ -94,7 +94,7 @@ export function SearchableSelect({
                       value === opt.value ? "opacity-100" : "opacity-0"
                     )}
                   />
-                  {opt.label}
+                  <span className="truncate flex-1 text-left">{opt.label}</span>
                 </CommandItem>
               ))}
               {allowCustom && searchQuery && !hasExactMatch && (

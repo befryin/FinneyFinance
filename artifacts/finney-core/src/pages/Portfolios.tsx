@@ -31,10 +31,11 @@ type AccountForm = {
   name: string; type: Account['type']; currency: 'CAD' | 'USD';
   isMultiCurrency: boolean; secondaryCurrency: 'CAD' | 'USD';
   institution: string; beneficiary: string; portfolioId: string;
+  ownership: string;
 };
 
 const defaultAccountForm: AccountForm = {
-  name: '', type: 'RRSP', currency: 'CAD', isMultiCurrency: false, secondaryCurrency: 'USD', institution: '', beneficiary: '', portfolioId: '',
+  name: '', type: 'RRSP', currency: 'CAD', isMultiCurrency: false, secondaryCurrency: 'USD', institution: '', beneficiary: '', portfolioId: '', ownership: 'Individual',
 };
 
 export default function Portfolios() {
@@ -45,6 +46,57 @@ export default function Portfolios() {
   const [usdCadRate, setUsdCadRate] = useState<number | null>(null);
   const appSettingsQuery = useAppSettings();
 
+  const [ownershipTypes, setOwnershipTypes] = useState<string[]>([]);
+  const [customOwnershipOpen, setCustomOwnershipOpen] = useState(false);
+  const [newOwnershipName, setNewOwnershipName] = useState('');
+
+  useEffect(() => {
+    const stored = localStorage.getItem('finney_ownership_types');
+    if (stored) {
+      try {
+        setOwnershipTypes(JSON.parse(stored));
+      } catch {
+        setOwnershipTypes(['Individual', 'Joint', 'Corporate', 'Trust']);
+      }
+    } else {
+      const defaults = ['Individual', 'Joint', 'Corporate', 'Trust'];
+      localStorage.setItem('finney_ownership_types', JSON.stringify(defaults));
+      setOwnershipTypes(defaults);
+    }
+  }, []);
+
+  const addCustomOwnership = () => {
+    const trimmed = newOwnershipName.trim();
+    if (!trimmed) return;
+    if (ownershipTypes.includes(trimmed)) {
+      toast({ title: 'Ownership type already exists', variant: 'destructive' });
+      return;
+    }
+    const updated = [...ownershipTypes, trimmed];
+    setOwnershipTypes(updated);
+    localStorage.setItem('finney_ownership_types', JSON.stringify(updated));
+    setNewOwnershipName('');
+  };
+
+  const removeCustomOwnership = (name: string) => {
+    if (name === 'Individual') {
+      toast({ title: 'Cannot remove default Individual ownership', variant: 'destructive' });
+      return;
+    }
+    const updated = ownershipTypes.filter(x => x !== name);
+    setOwnershipTypes(updated);
+    localStorage.setItem('finney_ownership_types', JSON.stringify(updated));
+    if (accountForm.ownership === name) {
+      setAccountForm(f => ({ ...f, ownership: 'Individual' }));
+    }
+  };
+
+  const [accountDialog, setAccountDialog] = useState<{ open: boolean; editing?: Account; portfolioId?: string }>({ open: false });
+  const [portfolioForm, setPortfolioForm] = useState<PortfolioForm>({ name: '', description: '' });
+  const [accountForm, setAccountForm] = useState<AccountForm>(defaultAccountForm);
+
+  const [selectedPortfolios, setSelectedPortfolios] = useState<Set<string>>(new Set());
+
   const homeCurrency = appSettingsQuery.data?.homeCurrency || 'CAD';
 
   useEffect(() => {
@@ -53,11 +105,6 @@ export default function Portfolios() {
       if (q) setUsdCadRate(q.price);
     }).catch(() => {});
   }, []);
-  const [accountDialog, setAccountDialog] = useState<{ open: boolean; editing?: Account; portfolioId?: string }>({ open: false });
-  const [portfolioForm, setPortfolioForm] = useState<PortfolioForm>({ name: '', description: '' });
-  const [accountForm, setAccountForm] = useState<AccountForm>(defaultAccountForm);
-
-  const [selectedPortfolios, setSelectedPortfolios] = useState<Set<string>>(new Set());
   const [selectedAccounts, setSelectedAccounts] = useState<Set<string>>(new Set());
   const [bulkEditAccountsOpen, setBulkEditAccountsOpen] = useState(false);
   const [bulkAccountForm, setBulkAccountForm] = useState<{ type?: Account['type'] | ''; currency?: 'CAD' | 'USD' | ''; portfolioId?: string }>({});
@@ -163,7 +210,7 @@ export default function Portfolios() {
   }
 
   function openNewAccount(portfolioId: string) {
-    setAccountForm({ ...defaultAccountForm, portfolioId });
+    setAccountForm({ ...defaultAccountForm, portfolioId, ownership: 'Individual' });
     setAccountDialog({ open: true, portfolioId });
   }
 
@@ -172,7 +219,8 @@ export default function Portfolios() {
       name: a.name, type: a.type, currency: a.currency as any,
       isMultiCurrency: a.isMultiCurrency || false, secondaryCurrency: (a.secondaryCurrency as any) || 'USD',
       institution: a.institution || '', beneficiary: a.beneficiary || '',
-      portfolioId: a.portfolioId || ''
+      portfolioId: a.portfolioId || '',
+      ownership: a.ownership || 'Individual'
     });
     setAccountDialog({ open: true, editing: a });
   }
@@ -184,6 +232,7 @@ export default function Portfolios() {
       isMultiCurrency: accountForm.isMultiCurrency, secondaryCurrency: accountForm.secondaryCurrency,
       institution: accountForm.institution, beneficiary: accountForm.beneficiary,
       portfolioId: accountForm.portfolioId,
+      ownership: accountForm.ownership || 'Individual',
     };
     if (accountDialog.editing) {
       await db.accounts.update(accountDialog.editing.id, data);
@@ -309,120 +358,99 @@ export default function Portfolios() {
         </div>
       )}
 
-      <div className="space-y-4">
-        {(portfolios || []).length === 0 && (
-          <div className="text-center py-16 text-muted-foreground">
-            <Building2 className="h-8 w-8 mx-auto mb-3 opacity-40" />
-            <p>No portfolios yet. Create one to get started.</p>
-          </div>
-        )}
+      <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-6">
         {(portfolios || []).map(portfolio => {
           const portAccounts = (accounts || []).filter(a => a.portfolioId === portfolio.id);
           const totalValue = portAccounts.reduce((s, a) => s + calculateAccountValue(a.id, a.currency).totalHomeCurrency, 0);
-          const expanded = expandedPortfolios.has(portfolio.id);
           return (
-            <Card key={portfolio.id} data-testid={`card-portfolio-${portfolio.id}`}>
-              <CardHeader className="pb-0">
-                <div className="flex items-center justify-between">
-                  <button
-                    className="flex items-center gap-2 flex-1 text-left"
-                    onClick={() => togglePortfolio(portfolio.id)}
-                    data-testid={`toggle-portfolio-${portfolio.id}`}
-                  >
-                    {expanded ? <ChevronDown className="h-4 w-4 text-muted-foreground" /> : <ChevronRight className="h-4 w-4 text-muted-foreground" />}
-                    <div className="flex items-center gap-3">
-                      <Checkbox checked={selectedPortfolios.has(portfolio.id)} onCheckedChange={() => toggleSelectPortfolio(portfolio.id)} onClick={e => e.stopPropagation()} />
-                      <div>
-                        <CardTitle className="text-base">{portfolio.name}</CardTitle>
-                        {portfolio.description && <p className="text-xs text-muted-foreground">{portfolio.description}</p>}
-                      </div>
-                    </div>
-                  </button>
+            <Card key={portfolio.id} data-testid={`card-portfolio-${portfolio.id}`} className="flex flex-col h-full glass-card hover:shadow-md transition-shadow">
+              <CardHeader className="pb-3 border-b border-border/40">
+                <div className="flex items-start justify-between gap-4">
                   <div className="flex items-center gap-3">
-                    <div className="text-right">
-                      <p className="text-sm font-bold">{formatCurrency(totalValue, homeCurrency)}</p>
-                      <p className="text-xs text-muted-foreground">{portAccounts.length} account{portAccounts.length !== 1 ? 's' : ''}</p>
+                    <Checkbox checked={selectedPortfolios.has(portfolio.id)} onCheckedChange={() => toggleSelectPortfolio(portfolio.id)} />
+                    <div>
+                      <CardTitle className="text-base font-bold truncate max-w-[150px]">{portfolio.name}</CardTitle>
+                      {portfolio.description && <p className="text-xs text-muted-foreground line-clamp-1">{portfolio.description}</p>}
                     </div>
-                    <div className="flex gap-1">
-                      <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => openEditPortfolio(portfolio)} data-testid={`button-edit-portfolio-${portfolio.id}`}>
-                        <Pencil className="h-3.5 w-3.5" />
-                      </Button>
-                      <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive hover:text-destructive" onClick={() => deletePortfolio(portfolio.id)} data-testid={`button-delete-portfolio-${portfolio.id}`}>
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
-                    </div>
+                  </div>
+                  <div className="flex gap-0.5">
+                    <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => openEditPortfolio(portfolio)} data-testid={`button-edit-portfolio-${portfolio.id}`}>
+                      <Pencil className="h-3.5 w-3.5" />
+                    </Button>
+                    <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive hover:text-destructive" onClick={() => deletePortfolio(portfolio.id)} data-testid={`button-delete-portfolio-${portfolio.id}`}>
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </Button>
                   </div>
                 </div>
               </CardHeader>
-              {expanded && (
-                <CardContent className="pt-4">
-                  <div className="space-y-2">
-                    {portAccounts.map(acct => {
-                      const v = calculateAccountValue(acct.id, acct.currency);
-                      
-                      const showCad = (v.cadTotal !== 0 && v.usdTotal !== 0) || acct.isMultiCurrency || v.cadTotal > 0 || (v.cadTotal === 0 && v.usdTotal === 0 && acct.currency === 'CAD');
-                      const showUsd = v.usdTotal !== 0 || acct.isMultiCurrency || (v.usdTotal === 0 && v.cadTotal === 0 && acct.currency === 'USD');
-
-                      return (
-                        <div key={acct.id} data-testid={`row-account-${acct.id}`}
-                          className="flex items-center justify-between p-3 rounded-lg bg-muted/40 border border-border">
-                          <div className="flex items-center gap-3">
-                            <Checkbox checked={selectedAccounts.has(acct.id)} onCheckedChange={() => toggleSelectAccount(acct.id)} />
-                            <Badge className={cn('text-xs border-0', ACCOUNT_TYPE_COLORS[acct.type] || 'bg-gray-100 text-gray-700')}>
-                              {acct.type}
-                            </Badge>
-                            <div>
-                              <p className="text-sm font-medium hover:text-primary transition-colors">
-                                <Link href={`/transactions?account=${acct.id}`}>{acct.name}</Link>
-                              </p>
-                              <p className="text-xs text-muted-foreground">
-                                {acct.institution ? `${acct.institution} · ` : ''}{acct.isMultiCurrency ? 'Multi' : acct.currency}
-                                {acct.beneficiary ? ` · ${acct.beneficiary}` : ''}
-                              </p>
-                            </div>
-                          </div>
-                          <div className="flex items-center gap-4">
-                            <div className="flex gap-6 text-right mr-2">
-                              {showCad && (
-                                <div>
-                                  <div className="text-[10px] text-muted-foreground font-semibold uppercase tracking-wider mb-0.5">CAD</div>
-                                  <div className="font-mono text-sm font-semibold">{formatCurrency(v.cadTotal, 'CAD')}</div>
-                                  <p className="text-[10px] text-muted-foreground mt-0.5">Sec: {formatCurrency(v.cadMv, 'CAD')}</p>
-                                  <p className="text-[10px] text-muted-foreground">Cash: {formatCurrency(v.cadCash, 'CAD')}</p>
+              <CardContent className="pt-4 flex-1 flex flex-col justify-between">
+                <div>
+                  <div className="mb-4 bg-muted/20 border border-border/30 rounded-lg p-3 flex justify-between items-center">
+                    <div>
+                      <p className="text-[10px] text-muted-foreground uppercase font-bold tracking-wider">Total Value</p>
+                      <p className="text-xl font-black">{formatCurrency(totalValue, homeCurrency)}</p>
+                    </div>
+                    <Badge variant="outline" className="text-xs font-semibold py-0.5">
+                      {portAccounts.length} account{portAccounts.length !== 1 ? 's' : ''}
+                    </Badge>
+                  </div>
+                  
+                  <div className="space-y-3 max-h-[300px] overflow-y-auto pr-1 custom-scrollbar">
+                    {portAccounts.length === 0 ? (
+                      <p className="text-xs text-muted-foreground/50 py-4 italic text-center">No accounts in this portfolio</p>
+                    ) : (
+                      portAccounts.map(acct => {
+                        const v = calculateAccountValue(acct.id, acct.currency);
+                        const BANKING_ACCOUNT_TYPES = ['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit', 'Expenses'];
+                        const isBanking = BANKING_ACCOUNT_TYPES.includes(acct.type);
+                        
+                        return (
+                          <div key={acct.id} data-testid={`row-account-${acct.id}`}
+                            className="p-2.5 rounded-md bg-muted/40 border border-border/50 hover:bg-muted/60 transition-colors flex flex-col gap-2">
+                            <div className="flex items-start justify-between">
+                              <div className="flex items-center gap-2 max-w-[70%]">
+                                <Checkbox checked={selectedAccounts.has(acct.id)} onCheckedChange={() => toggleSelectAccount(acct.id)} />
+                                <div className="truncate">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <p className="text-xs font-semibold hover:text-primary transition-colors truncate">
+                                      <Link href={isBanking ? `/ledger?account=${acct.id}` : `/transactions?account=${acct.id}`}>{acct.name}</Link>
+                                    </p>
+                                    <Link href={isBanking ? `/import-expenses?account=${acct.id}` : `/import?account=${acct.id}`} className="text-[10px] text-blue-500 hover:text-blue-600 dark:text-blue-400 dark:hover:text-blue-300 font-semibold underline">
+                                      Import
+                                    </Link>
+                                  </div>
+                                  <p className="text-[10px] text-muted-foreground truncate">
+                                    {acct.institution ? `${acct.institution} · ` : ''}
+                                    {acct.isMultiCurrency ? 'Multi' : acct.currency}
+                                    {acct.ownership ? ` · ${acct.ownership}` : ''}
+                                  </p>
                                 </div>
-                              )}
-                              {showUsd && (
-                                <div>
-                                  <div className="text-[10px] text-muted-foreground font-semibold uppercase tracking-wider mb-0.5">USD</div>
-                                  <div className="font-mono text-sm font-semibold">{formatCurrency(v.usdTotal, 'USD')}</div>
-                                  <p className="text-[10px] text-muted-foreground mt-0.5">Sec: {formatCurrency(v.usdMv, 'USD')}</p>
-                                  <p className="text-[10px] text-muted-foreground">Cash: {formatCurrency(v.usdCash, 'USD')}</p>
-                                </div>
-                              )}
-                              <div className="border-l border-border pl-6">
-                                <div className="text-[10px] text-muted-foreground font-semibold uppercase tracking-wider mb-0.5">Total ({homeCurrency})</div>
-                                <div className="font-mono text-sm font-semibold">{formatCurrency(v.totalHomeCurrency, homeCurrency)}</div>
-                                <p className="text-[10px] text-muted-foreground mt-0.5">Cash: {formatCurrency(homeCurrency === 'CAD' ? v.cadCash + v.usdCash * (usdCadRate || 1) : v.usdCash + v.cadCash / (usdCadRate || 1), homeCurrency)}</p>
+                              </div>
+                              <div className="flex gap-0.5">
+                                <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => openEditAccount(acct)} data-testid={`button-edit-account-${acct.id}`}>
+                                  <Pencil className="h-3 w-3" />
+                                </Button>
+                                <Button variant="ghost" size="icon" className="h-6 w-6 text-destructive hover:bg-destructive/10" onClick={() => deleteAccount(acct.id)} data-testid={`button-delete-account-${acct.id}`}>
+                                  <Trash2 className="h-3 w-3" />
+                                </Button>
                               </div>
                             </div>
-                            <div className="flex gap-1">
-                              <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => openEditAccount(acct)} data-testid={`button-edit-account-${acct.id}`}>
-                                <Pencil className="h-3.5 w-3.5" />
-                              </Button>
-                              <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive hover:text-destructive" onClick={() => deleteAccount(acct.id)} data-testid={`button-delete-account-${acct.id}`}>
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </Button>
+                            
+                            <div className="flex items-center justify-between text-[11px] border-t border-border/30 pt-1.5 font-mono text-muted-foreground">
+                              <span>Total ({homeCurrency})</span>
+                              <span className="font-semibold text-foreground">{formatCurrency(v.totalHomeCurrency, homeCurrency)}</span>
                             </div>
                           </div>
-                        </div>
-                      );
-                    })}
-                    <Button variant="outline" size="sm" className="w-full mt-2" onClick={() => openNewAccount(portfolio.id)} data-testid={`button-add-account-${portfolio.id}`}>
-                      <Plus className="h-3.5 w-3.5 mr-1" /> Add Account
-                    </Button>
+                        );
+                      })
+                    )}
                   </div>
-                </CardContent>
-              )}
+                </div>
+                
+                <Button variant="outline" size="sm" className="w-full mt-3 h-8 text-xs border-dashed border-2 hover:border-solid" onClick={() => openNewAccount(portfolio.id)} data-testid={`button-add-account-${portfolio.id}`}>
+                  <Plus className="h-3.5 w-3.5 mr-1" /> Add Account
+                </Button>
+              </CardContent>
             </Card>
           );
         })}
@@ -510,6 +538,22 @@ export default function Portfolios() {
                 <Label>Institution</Label>
                 <Input data-testid="input-account-institution" value={accountForm.institution} onChange={e => setAccountForm(f => ({ ...f, institution: e.target.value }))} placeholder="e.g. Questrade" />
               </div>
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <Label>Ownership</Label>
+                  <Button variant="link" className="h-auto p-0 text-xs text-blue-500 hover:text-blue-600" onClick={(e) => { e.preventDefault(); setCustomOwnershipOpen(true); }}>
+                    Customize
+                  </Button>
+                </div>
+                <Select value={accountForm.ownership || 'Individual'} onValueChange={v => setAccountForm(f => ({ ...f, ownership: v }))}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {ownershipTypes.map(t => (
+                      <SelectItem key={t} value={t}>{t}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
             </div>
             {accountForm.type === 'RESP' && (
               <div className="space-y-1.5">
@@ -574,6 +618,44 @@ export default function Portfolios() {
           <DialogFooter>
             <Button variant="outline" onClick={() => setBulkEditAccountsOpen(false)}>Cancel</Button>
             <Button onClick={bulkSaveAccounts}>Apply to {selectedAccounts.size} accounts</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Custom Ownership Manager Dialog */}
+      <Dialog open={customOwnershipOpen} onOpenChange={setCustomOwnershipOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Customize Ownership Types</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4 py-2">
+            <div className="flex gap-2">
+              <Input
+                placeholder="New ownership name, e.g. Joint Wife"
+                value={newOwnershipName}
+                onChange={e => setNewOwnershipName(e.target.value)}
+                onKeyDown={e => e.key === 'Enter' && addCustomOwnership()}
+              />
+              <Button onClick={addCustomOwnership}>Add</Button>
+            </div>
+            
+            <div className="border rounded-md divide-y divide-border/60 max-h-48 overflow-y-auto bg-muted/10">
+              {ownershipTypes.map(name => (
+                <div key={name} className="flex items-center justify-between p-2 text-sm">
+                  <span>{name}</span>
+                  {name !== 'Individual' ? (
+                    <Button variant="ghost" size="sm" className="h-7 px-2 text-destructive hover:bg-destructive/10" onClick={() => removeCustomOwnership(name)}>
+                      Delete
+                    </Button>
+                  ) : (
+                    <span className="text-[10px] text-muted-foreground font-semibold px-2">System Default</span>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+          <DialogFooter>
+            <Button onClick={() => setCustomOwnershipOpen(false)}>Done</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

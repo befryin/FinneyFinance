@@ -10,6 +10,74 @@ import { cn } from '@/lib/utils';
 import { APP_NAME } from '@/config';
 import { useAuth } from '@/contexts/AuthContext';
 
+const ImportExpensesIcon = (props: React.ComponentProps<'svg'>) => (
+  <svg
+    xmlns="http://www.w3.org/2000/svg"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    {...props}
+  >
+    <path d="M12 1v22M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" opacity="0.4" />
+    <path d="M18 10V4m0 0l-3 3m3-3l3 3" />
+  </svg>
+);
+
+const ExportExpensesIcon = (props: React.ComponentProps<'svg'>) => (
+  <svg
+    xmlns="http://www.w3.org/2000/svg"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    {...props}
+  >
+    <path d="M12 1v22M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" opacity="0.4" />
+    <path d="M18 4v6m0 0l-3-3m3 3l3-3" />
+  </svg>
+);
+
+const ImportInvestmentsIcon = (props: React.ComponentProps<'svg'>) => (
+  <svg
+    xmlns="http://www.w3.org/2000/svg"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    {...props}
+  >
+    <path d="M3 3v18h10" opacity="0.4" />
+    <path d="M12 17v-8" opacity="0.4" />
+    <path d="M7 17v-4" opacity="0.4" />
+    <path d="M18 10V4m0 0l-3 3m3-3l3 3" />
+  </svg>
+);
+
+const ExportInvestmentsIcon = (props: React.ComponentProps<'svg'>) => (
+  <svg
+    xmlns="http://www.w3.org/2000/svg"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    {...props}
+  >
+    <path d="M3 3v18h10" opacity="0.4" />
+    <path d="M12 17v-8" opacity="0.4" />
+    <path d="M7 17v-4" opacity="0.4" />
+    <path d="M18 4v6m0 0l-3-3m3 3l3-3" />
+  </svg>
+);
+
 const OVERVIEW_NAV_ITEMS = [
   { path: '/', label: 'Home', icon: Home },
 ];
@@ -33,10 +101,10 @@ const FINANCE_NAV_ITEMS = [
 ];
 
 const TOOLS_NAV_ITEMS = [
-  { path: '/import-expenses', label: 'Import Expenses', icon: FileUp },
-  { path: '/export-expenses', label: 'Export Expenses', icon: FileDown },
-  { path: '/import', label: 'Import Investments', icon: Upload },
-  { path: '/export', label: 'Export Investments', icon: Download },
+  { path: '/import-expenses', label: 'Import Expenses', icon: ImportExpensesIcon },
+  { path: '/export-expenses', label: 'Export Expenses', icon: ExportExpensesIcon },
+  { path: '/import', label: 'Import Investments', icon: ImportInvestmentsIcon },
+  { path: '/export', label: 'Export Investments', icon: ExportInvestmentsIcon },
   { path: '/settings', label: 'Settings', icon: Settings },
 ];
 
@@ -54,7 +122,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   const renderNavGroup = (
     title: string,
     sectionKey: string,
-    items: typeof OVERVIEW_NAV_ITEMS,
+    items: Array<{ path: string; label: string; icon: React.ComponentType<any> }>,
     isCollapsed: boolean,
     onItemClick?: () => void
   ) => {

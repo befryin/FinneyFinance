@@ -86,6 +86,7 @@ export default function Transactions() {
   // Bulk selection
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [bulkEditOpen, setBulkEditOpen] = useState(false);
+  const [bulkDeleteConfirmOpen, setBulkDeleteConfirmOpen] = useState(false);
   const [bulkForm, setBulkForm] = useState<{
     accountId?: string;
     type?: string;
@@ -261,8 +262,8 @@ export default function Transactions() {
     }
   }
 
-  async function bulkDelete() {
-    if (!confirm(`Delete ${selectedIds.size} transactions?`)) return;
+  async function executeBulkDelete() {
+    setBulkDeleteConfirmOpen(false);
     const ids = Array.from(selectedIds);
     const chunkSize = 20;
     for (let i = 0; i < ids.length; i += chunkSize) {
@@ -775,7 +776,7 @@ export default function Transactions() {
           {selectedIds.size > 0 ? (
             <div className="flex items-center gap-2">
               <Button size="sm" variant="outline" onClick={() => setBulkEditOpen(true)}>Bulk Edit {selectedIds.size} Selected</Button>
-              <Button size="sm" variant="destructive" onClick={bulkDelete}>Delete {selectedIds.size} Selected</Button>
+              <Button size="sm" variant="destructive" onClick={() => setBulkDeleteConfirmOpen(true)}>Delete {selectedIds.size} Selected</Button>
               <Button size="sm" variant="ghost" className="h-8 text-xs" onClick={() => setSelectedIds(new Set())}>Clear Selection</Button>
             </div>
           ) : (
@@ -852,11 +853,12 @@ export default function Transactions() {
                   </>
                 )}
                 <th className="text-left px-3 py-2.5 text-xs font-medium text-muted-foreground">Classification</th>
+                <th className="text-center px-3 py-2.5 w-16 text-xs font-medium text-muted-foreground">Delete</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border/50">
               {paged.length === 0 && (
-                <tr><td colSpan={13} className="text-center py-12 text-muted-foreground">No transactions found</td></tr>
+                <tr><td colSpan={14 + (isFilteredBySingleAccount ? (selectedAccount?.isMultiCurrency ? 2 : 1) : 0)} className="text-center py-12 text-muted-foreground">No transactions found</td></tr>
               )}
               {paged.map(t => {
                 const sec = t.securityId ? secMap.get(t.securityId) : null;
@@ -891,9 +893,6 @@ export default function Transactions() {
                         </Button>
                         <Button variant="ghost" size="icon" className="h-7 w-7 text-blue-500 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/20" onClick={() => duplicateTx(t)} title="Duplicate Transaction">
                           <Copy className="h-3.5 w-3.5" />
-                        </Button>
-                        <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive hover:bg-destructive/10" onClick={() => deleteTx(t.id)} data-testid={`button-delete-tx-${t.id}`} title="Delete Transaction">
-                          <Trash2 className="h-3.5 w-3.5" />
                         </Button>
                       </div>
                     </td>
@@ -955,6 +954,11 @@ export default function Transactions() {
                       </>
                     )}
                     <td className="px-3 py-2 text-xs text-muted-foreground">{t.distributionClassification || '—'}</td>
+                    <td className="px-3 py-2 text-center">
+                      <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive hover:bg-destructive/10" onClick={() => deleteTx(t.id)} data-testid={`button-delete-tx-${t.id}`} title="Delete Transaction">
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </td>
                   </tr>
                 );
               })}
@@ -973,6 +977,22 @@ export default function Transactions() {
           </div>
         </div>
       )}
+
+      {/* Bulk Delete Confirm Dialog */}
+      <Dialog open={bulkDeleteConfirmOpen} onOpenChange={setBulkDeleteConfirmOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Confirm Bulk Delete</DialogTitle>
+          </DialogHeader>
+          <div className="py-2 text-sm text-muted-foreground">
+            Are you sure you want to delete the {selectedIds.size} selected transaction{selectedIds.size !== 1 ? 's' : ''}? This action cannot be undone.
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setBulkDeleteConfirmOpen(false)}>Cancel</Button>
+            <Button variant="destructive" onClick={executeBulkDelete}>Delete</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Bulk Edit Dialog */}
       <Dialog open={bulkEditOpen} onOpenChange={setBulkEditOpen}>

@@ -78,18 +78,25 @@ export function xirr(flows: Array<{ date: Date; amount: number }>, guess = 0.1):
 export function buildXirrFlows(
   transactions: Transaction[],
   currentValue: number,
+  isSecurityLevel: boolean = false,
 ): Array<{ date: Date; amount: number }> {
   const flows: Array<{ date: Date; amount: number }> = [];
 
   for (const t of transactions) {
-    if (t.type === 'Contribution' || t.type === 'Transfer In' || t.type === 'Deposit' || t.type === 'Cash') {
-      flows.push({ date: new Date(t.date), amount: -Math.abs(t.amount) });
-    } else if (t.type === 'Buy') {
-      flows.push({ date: new Date(t.date), amount: -Math.abs(t.amount) });
-    } else if (t.type === 'Sell' || t.type === 'Withdrawal' || t.type === 'Transfer Out') {
-      flows.push({ date: new Date(t.date), amount: Math.abs(t.amount) });
-    } else if (t.type === 'Dividend' || t.type === 'Interest' || t.type === 'Distribution') {
-      flows.push({ date: new Date(t.date), amount: Math.abs(t.amount) });
+    if (isSecurityLevel) {
+      if (t.type === 'Buy' || t.type === 'Contribution' || t.type === 'Transfer In' || t.type === 'Deposit' || t.type === 'Cash') {
+        flows.push({ date: new Date(t.date), amount: -Math.abs(t.amount) });
+      } else if (t.type === 'Sell' || t.type === 'Withdrawal' || t.type === 'Transfer Out') {
+        flows.push({ date: new Date(t.date), amount: Math.abs(t.amount) });
+      } else if (t.type === 'Dividend' || t.type === 'Interest' || t.type === 'Distribution') {
+        flows.push({ date: new Date(t.date), amount: Math.abs(t.amount) });
+      }
+    } else {
+      if (t.type === 'Contribution' || t.type === 'Transfer In' || t.type === 'Deposit' || t.type === 'Cash') {
+        flows.push({ date: new Date(t.date), amount: -Math.abs(t.amount) });
+      } else if (t.type === 'Withdrawal' || t.type === 'Transfer Out') {
+        flows.push({ date: new Date(t.date), amount: Math.abs(t.amount) });
+      }
     }
   }
 

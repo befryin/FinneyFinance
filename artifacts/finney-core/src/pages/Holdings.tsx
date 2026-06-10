@@ -1360,19 +1360,14 @@ export default function Holdings() {
                   </PieChart>
                 </ResponsiveContainer>
               </div>
-              <div className="flex flex-col gap-1 max-h-[85px] overflow-y-auto pr-1 text-[10px]">
-                {categoryBreakdown.slice(0, 4).map((item, idx) => (
+              <div className="grid grid-cols-2 gap-x-4 gap-y-1 max-h-[85px] overflow-y-auto pr-1 text-[10px]">
+                {categoryBreakdown.map((item, idx) => (
                   <div key={idx} className="flex items-center gap-1.5 whitespace-nowrap text-muted-foreground font-medium">
                     <span className="w-2 h-2 rounded-full flex-shrink-0" style={{ backgroundColor: item.color }} />
-                    <span className="truncate max-w-[90px] text-foreground">{item.name}</span>
+                    <span className="truncate max-w-[120px] text-foreground" title={item.name}>{item.name}</span>
                     <span className="font-mono text-foreground font-bold">{item.percentage.toFixed(0)}%</span>
                   </div>
                 ))}
-                {categoryBreakdown.length > 4 && (
-                  <div className="text-[9px] text-muted-foreground/60 italic pl-3">
-                    + {categoryBreakdown.length - 4} more
-                  </div>
-                )}
               </div>
             </>
           ) : (

@@ -1,6 +1,6 @@
 import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports } from '../hooks/useFinanceData';
 import { useFormDraft } from '../hooks/useFormDraft';
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import { db, type ContributionRecord, type Account } from '@/lib/db';
 import { formatCurrency } from '@/lib/csvUtils';
 import { Plus, Pencil, Trash2 } from 'lucide-react';
@@ -28,16 +28,75 @@ function ContribTab({ type, accounts }: { type: 'RRSP' | 'TFSA' | 'RESP'; accoun
   const [form, setForm, clearDraft] = useFormDraft<ContribForm & { id?: string }>(`finney_contrib_draft_${type}`, blankForm());
 
   const allContributions = useContributions().data || [];
+  const { data: allTransactions } = useTransactions('all');
   const eligibleAccounts = accounts.filter(a => a.type === type);
-  const records = allContributions.filter(c => c.type === type).sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+  const eligibleAccountIds = useMemo(() => new Set(eligibleAccounts.map(a => a.id)), [eligibleAccounts]);
 
-  const byYear = new Map<number, number>();
-  for (const r of (records || [])) {
-    byYear.set(r.year, (byYear.get(r.year) || 0) + r.amount);
-  }
-  const years = Array.from(new Set((records || []).map(r => r.year))).sort().reverse();
+  const [filterAccount, setFilterAccount] = useState<string>('all');
+  const [filterOwner, setFilterOwner] = useState<string>('all');
+  const [filterYear, setFilterYear] = useState<string>('all');
+
+  const mergedRecords = useMemo(() => {
+    const manualRecords = (allContributions || []).filter(c => c.type === type).map(r => ({ ...r, isTransactionBacked: false }));
+    const txRecords = (allTransactions || [])
+      .filter(t => t.type === 'Contribution' && eligibleAccountIds.has(t.accountId))
+      .map(t => {
+        const acct = eligibleAccounts.find(a => a.id === t.accountId);
+        return {
+          id: `tx-${t.id}`,
+          accountId: t.accountId,
+          year: parseInt(t.date.substring(0, 4)) || new Date(t.date).getFullYear(),
+          amount: t.amount,
+          date: t.date.split('T')[0],
+          beneficiary: acct?.beneficiary || '',
+          type: type as any,
+          isTransactionBacked: true,
+        };
+      });
+
+    return [...manualRecords, ...txRecords].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+  }, [allContributions, allTransactions, eligibleAccountIds, type, eligibleAccounts]);
+
+  const uniqueAccounts = useMemo(() => {
+    return eligibleAccounts.filter(a => mergedRecords.some(r => r.accountId === a.id));
+  }, [eligibleAccounts, mergedRecords]);
+
+  const uniqueOwners = useMemo(() => {
+    return Array.from(new Set(eligibleAccounts.map(a => a.ownership || 'Individual').filter(Boolean)));
+  }, [eligibleAccounts]);
+
+  const uniqueYears = useMemo(() => {
+    return Array.from(new Set(mergedRecords.map(r => r.year))).sort((a, b) => b - a);
+  }, [mergedRecords]);
+
+  const filteredRecords = useMemo(() => {
+    return mergedRecords.filter(r => {
+      const acct = eligibleAccounts.find(a => a.id === r.accountId);
+      if (!acct) return false;
+
+      if (filterAccount !== 'all' && r.accountId !== filterAccount) return false;
+      if (filterOwner !== 'all' && (acct.ownership || 'Individual') !== filterOwner) return false;
+      if (filterYear !== 'all' && String(r.year) !== filterYear) return false;
+
+      return true;
+    });
+  }, [mergedRecords, filterAccount, filterOwner, filterYear, eligibleAccounts]);
+
+  const byYear = useMemo(() => {
+    const m = new Map<number, number>();
+    for (const r of filteredRecords) {
+      m.set(r.year, (m.get(r.year) || 0) + r.amount);
+    }
+    return m;
+  }, [filteredRecords]);
+
+  const years = useMemo(() => {
+    return Array.from(new Set(filteredRecords.map(r => r.year))).sort().reverse();
+  }, [filteredRecords]);
+
   const currentYear = new Date().getFullYear();
   const currentYearTotal = byYear.get(currentYear) || 0;
+  const totalAllYears = Array.from(byYear.values()).reduce((s, v) => s + v, 0);
 
   // Room limits
   const roomLimits: Record<string, number> = { TFSA: 7000, RESP: 50000 };
@@ -92,7 +151,7 @@ function ContribTab({ type, accounts }: { type: 'RRSP' | 'TFSA' | 'RESP'; accoun
         </div>
         <div className="rounded-lg border border-border p-4">
           <p className="text-xs text-muted-foreground uppercase tracking-wide">Total All Years</p>
-          <p className="text-2xl font-bold mt-1">{formatCurrency(Array.from(byYear.values()).reduce((s, v) => s + v, 0))}</p>
+          <p className="text-2xl font-bold mt-1">{formatCurrency(totalAllYears)}</p>
           <p className="text-xs text-muted-foreground mt-1">{eligibleAccounts.length} account{eligibleAccounts.length !== 1 ? 's' : ''}</p>
         </div>
       </div>
@@ -110,6 +169,54 @@ function ContribTab({ type, accounts }: { type: 'RRSP' | 'TFSA' | 'RESP'; accoun
           </div>
         </div>
       )}
+
+      {/* Filters */}
+      <div className="flex flex-wrap items-center gap-4 bg-muted/20 border border-border/60 p-3 rounded-lg text-xs">
+        <div className="flex flex-col gap-1 min-w-[150px]">
+          <Label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Account Name</Label>
+          <Select value={filterAccount} onValueChange={setFilterAccount}>
+            <SelectTrigger className="h-8 text-xs bg-card"><SelectValue placeholder="All Accounts" /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All Accounts</SelectItem>
+              {uniqueAccounts.map(a => (
+                <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        
+        <div className="flex flex-col gap-1 min-w-[120px]">
+          <Label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Owner</Label>
+          <Select value={filterOwner} onValueChange={setFilterOwner}>
+            <SelectTrigger className="h-8 text-xs bg-card"><SelectValue placeholder="All Owners" /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All Owners</SelectItem>
+              {uniqueOwners.map(o => (
+                <SelectItem key={o} value={o}>{o}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        
+        <div className="flex flex-col gap-1 min-w-[100px]">
+          <Label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Tax Year</Label>
+          <Select value={filterYear} onValueChange={setFilterYear}>
+            <SelectTrigger className="h-8 text-xs bg-card"><SelectValue placeholder="All Years" /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All Years</SelectItem>
+              {uniqueYears.map(yr => (
+                <SelectItem key={yr} value={String(yr)}>{yr}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+
+        {(filterAccount !== 'all' || filterOwner !== 'all' || filterYear !== 'all') && (
+          <Button variant="ghost" size="sm" className="h-8 mt-auto text-xs" onClick={() => { setFilterAccount('all'); setFilterOwner('all'); setFilterYear('all'); }}>
+            Clear Filters
+          </Button>
+        )}
+      </div>
 
       <div className="flex justify-between items-center">
         <h3 className="font-semibold text-sm">Contribution Records</h3>
@@ -129,10 +236,10 @@ function ContribTab({ type, accounts }: { type: 'RRSP' | 'TFSA' | 'RESP'; accoun
             <th className="px-2 py-2.5"></th>
           </tr></thead>
           <tbody>
-            {(records || []).length === 0 && (
+            {filteredRecords.length === 0 && (
               <tr><td colSpan={type === 'RESP' ? 6 : 5} className="text-center py-10 text-muted-foreground text-xs">No contributions recorded</td></tr>
             )}
-            {(records || []).map(r => {
+            {filteredRecords.map(r => {
               const acct = accounts.find(a => a.id === r.accountId);
               return (
                 <tr key={r.id} data-testid={`row-contrib-${r.id}`} className="border-b border-border last:border-0 hover:bg-muted/20">
@@ -142,9 +249,17 @@ function ContribTab({ type, accounts }: { type: 'RRSP' | 'TFSA' | 'RESP'; accoun
                   {type === 'RESP' && <td className="px-3 py-2 text-xs">{r.beneficiary || '—'}</td>}
                   <td className="px-3 py-2 text-right text-xs font-mono font-semibold">{formatCurrency(r.amount)}</td>
                   <td className="px-2 py-2">
-                    <div className="flex gap-1">
-                      <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => openEdit(r)} data-testid={`button-edit-contrib-${r.id}`}><Pencil className="h-3 w-3" /></Button>
-                      <Button variant="ghost" size="icon" className="h-6 w-6 text-destructive" onClick={() => del(r.id)} data-testid={`button-delete-contrib-${r.id}`}><Trash2 className="h-3 w-3" /></Button>
+                    <div className="flex gap-1 items-center justify-end">
+                      {!r.isTransactionBacked ? (
+                        <>
+                          <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => openEdit(r as any)} data-testid={`button-edit-contrib-${r.id}`}><Pencil className="h-3 w-3" /></Button>
+                          <Button variant="ghost" size="icon" className="h-6 w-6 text-destructive" onClick={() => del(r.id)} data-testid={`button-delete-contrib-${r.id}`}><Trash2 className="h-3.5 w-3.5" /></Button>
+                        </>
+                      ) : (
+                        <span className="text-[9px] font-bold text-muted-foreground/80 bg-muted px-1.5 py-0.5 rounded-sm select-none" title="Pulled from investment transaction. Edit on Transactions page.">
+                          Tx-Backed
+                        </span>
+                      )}
                     </div>
                   </td>
                 </tr>

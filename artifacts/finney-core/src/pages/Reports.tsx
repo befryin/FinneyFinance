@@ -521,7 +521,7 @@ export default function Reports() {
   const mwrTx = useMemo(() => {
     return filteredTx.map(t => ({ ...t, amount: t.baseAmount }));
   }, [filteredTx]);
-  const mwrFlows = buildXirrFlows(mwrTx, totalPortfolioValue);
+  const mwrFlows = buildXirrFlows(mwrTx, totalPortfolioValue, securityFilter !== 'all');
   const mwr = xirr(mwrFlows);
 
   // ── Income ────────────────────────────────────────────────────────────────

@@ -695,6 +695,64 @@ router.post("/securities/:id/update-allocation", async (req: AuthRequest, res) =
   }
 });
 
+// POST /securities/merge
+router.post("/securities/merge", async (req: AuthRequest, res) => {
+  const { sourceId, destinationId, nameOption, newName, newSymbol } = req.body;
+  if (!sourceId || !destinationId) {
+    res.status(400).json({ error: "Source and destination security IDs are required" });
+    return;
+  }
+
+  try {
+    const srcSec = await db.select().from(securities).where(eq(securities.id, sourceId)).get();
+    const destSec = await db.select().from(securities).where(eq(securities.id, destinationId)).get();
+
+    if (!srcSec || !destSec) {
+      res.status(404).json({ error: "Source or destination security not found" });
+      return;
+    }
+
+    let finalName = destSec.name;
+    let finalSymbol = destSec.symbol;
+
+    if (nameOption === 'source') {
+      finalName = srcSec.name;
+      finalSymbol = srcSec.symbol;
+    } else if (nameOption === 'new') {
+      if (!newName || !newSymbol) {
+        res.status(400).json({ error: "New name and symbol are required for nameOption 'new'" });
+        return;
+      }
+      finalName = newName;
+      finalSymbol = newSymbol;
+    }
+
+    // Update destination security
+    await db.update(securities).set({ name: finalName, symbol: finalSymbol }).where(eq(securities.id, destinationId));
+
+    // Update transactions referencing source to destination
+    await db.update(transactions).set({ securityId: destinationId }).where(eq(transactions.securityId, sourceId));
+
+    // Delete source security
+    await db.delete(securities).where(eq(securities.id, sourceId));
+
+    // Clean up holdings and recalculate
+    const affectedTx = await db.select({ accountId: transactions.accountId }).from(transactions).where(eq(transactions.securityId, destinationId));
+    const affectedAccounts = Array.from(new Set(affectedTx.map(t => t.accountId)));
+
+    await db.delete(holdings).where(eq(holdings.securityId, sourceId));
+    await db.delete(holdings).where(eq(holdings.securityId, destinationId));
+
+    for (const accountId of affectedAccounts) {
+      await recalculateAccountHoldings(accountId);
+    }
+
+    res.json({ success: true });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // POST /securities/:id/update-security-info
 router.post("/securities/:id/update-security-info", async (req: AuthRequest, res) => {
   const id = req.params.id as string;

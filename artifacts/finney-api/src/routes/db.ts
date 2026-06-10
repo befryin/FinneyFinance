@@ -3,9 +3,29 @@ import * as schema from "@workspace/db";
 import { db } from "@workspace/db";
 import { eq, inArray, and, getTableColumns } from "drizzle-orm";
 import { requireAuth, AuthRequest } from "../middlewares/auth";
+import crypto from "crypto";
 
 const router = Router();
 router.use(requireAuth);
+
+async function logAudit(req: AuthRequest, action: string, tableName: string, recordId: string, oldData: any, newData: any) {
+  if (tableName === 'auditTrail' || tableName === 'audit_trail') return;
+  try {
+    await db.insert(schema.auditTrail).values({
+      id: crypto.randomUUID(),
+      timestamp: new Date().toISOString(),
+      userId: req.user?.id || null,
+      username: req.user?.username || null,
+      action,
+      tableName,
+      recordId: recordId || "N/A",
+      oldData: oldData ? JSON.stringify(oldData) : null,
+      newData: newData ? JSON.stringify(newData) : null,
+    });
+  } catch (err: any) {
+    console.error("Failed to write to audit trail:", err.message);
+  }
+}
 
 function getTable(tableName: string) {
   const table = (schema as any)[tableName];
@@ -165,7 +185,8 @@ async function checkEditAccess(req: any, table: any, bodyOrId: any) {
   
   if (!accountIdToCheck && !portfolioIdToCheck && bodyOrId.id) {
     // We are deleting or patching, need to find the record first
-    const record = await db.select().from(table).where(eq(table.id, bodyOrId.id)).get();
+    const rows = await db.select().from(table).where(eq(table.id, bodyOrId.id));
+    const record = rows[0] || null;
     if (record) {
       accountIdToCheck = record.accountId;
       portfolioIdToCheck = record.portfolioId;
@@ -209,6 +230,11 @@ router.post("/:table", async (req: AuthRequest, res) => {
     }
     const serializedBody = serializeStringColumns(table, req.body);
     await db.insert(table).values(serializedBody);
+
+    // Audit Log
+    const recordId = req.body.id || "N/A";
+    await logAudit(req, "insert", tableParam, recordId, null, req.body);
+
     res.json({ success: true });
     return;
   } catch (err: any) {
@@ -223,13 +249,15 @@ router.post("/:table/bulk", async (req: AuthRequest, res) => {
     const tableParam = req.params.table as string;
     const table = getTable(tableParam);
     if (Array.isArray(req.body) && req.body.length > 0) {
-      // Just check the first item for now to save performance, assuming homogeneous payload
       if (!(await checkEditAccess(req, table, req.body[0]))) {
         res.status(403).json({ error: "Forbidden" });
         return;
       }
       const normalizedPayload = normalizeBulkPayload(table, req.body);
       await db.insert(table).values(normalizedPayload);
+
+      // Audit Log
+      await logAudit(req, "bulk_insert", tableParam, "bulk", null, req.body);
     }
     res.json({ success: true });
     return;
@@ -250,11 +278,16 @@ router.put("/:table/bulk", async (req: AuthRequest, res) => {
         return;
       }
       const ids = req.body.map(item => item.id).filter(Boolean);
+      let oldItems: any[] = [];
       if (ids.length > 0 && table.id) {
+        oldItems = await db.select().from(table).where(inArray(table.id, ids));
         await db.delete(table).where(inArray(table.id, ids));
       }
       const normalizedPayload = normalizeBulkPayload(table, req.body);
       await db.insert(table).values(normalizedPayload);
+
+      // Audit Log
+      await logAudit(req, "bulk_update", tableParam, "bulk", oldItems, req.body);
     }
     res.json({ success: true });
     return;
@@ -273,8 +306,20 @@ router.patch("/:table/:id", async (req: AuthRequest, res) => {
       res.status(403).json({ error: "Forbidden" });
       return;
     }
+
+    // Fetch old record
+    let oldRecord = null;
+    if (table.id) {
+      const rows = await db.select().from(table).where(eq(table.id, req.params.id));
+      oldRecord = rows[0] || null;
+    }
+
     const serializedBody = serializeStringColumns(table, req.body);
     await db.update(table).set(serializedBody).where(eq(table.id, req.params.id));
+
+    // Audit Log
+    await logAudit(req, "update", tableParam, req.params.id as string, oldRecord, req.body);
+
     res.json({ success: true });
     return;
   } catch (err: any) {
@@ -292,7 +337,19 @@ router.delete("/:table/:id", async (req: AuthRequest, res) => {
       res.status(403).json({ error: "Forbidden" });
       return;
     }
+
+    // Fetch old record
+    let oldRecord = null;
+    if (table.id) {
+      const rows = await db.select().from(table).where(eq(table.id, req.params.id));
+      oldRecord = rows[0] || null;
+    }
+
     await db.delete(table).where(eq(table.id, req.params.id));
+
+    // Audit Log
+    await logAudit(req, "delete", tableParam, req.params.id as string, oldRecord, null);
+
     res.json({ success: true });
     return;
   } catch (err: any) {
@@ -403,12 +460,24 @@ router.delete("/:table", async (req: AuthRequest, res) => {
       }
     }
 
+    // Capture old records
+    let oldRecords: any[] = [];
+    let query = db.select().from(table);
+    if (filters.length > 0) {
+      // @ts-ignore
+      query = query.where(filters.length === 1 ? filters[0] : and(...filters));
+    }
+    oldRecords = await query;
+
     if (filters.length > 0) {
       // @ts-ignore
       await db.delete(table).where(filters.length === 1 ? filters[0] : and(...filters));
     } else {
       await db.delete(table);
     }
+    
+    // Audit Log
+    await logAudit(req, "bulk_delete", tableParam, "bulk", oldRecords, null);
     
     res.json({ success: true });
     return;

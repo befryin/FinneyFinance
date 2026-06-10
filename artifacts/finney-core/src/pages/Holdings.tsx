@@ -1,11 +1,11 @@
 import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useAppSettings, useAssetCategories } from '../hooks/useFinanceData';
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useRefreshTimer } from '../hooks/useRefreshTimer';
 import { useQueryClient } from '@tanstack/react-query';
 import { db } from '@/lib/db';
 import { formatCurrency, formatPercent, formatNumber } from '@/lib/csvUtils';
 import { refreshAllPrices, fetchHistoricalPrices } from '@/lib/marketData';
-import { RefreshCw, TrendingUp, TrendingDown, Link2, Info, Globe, ChevronUp, ChevronDown, ArrowUpDown } from 'lucide-react';
+import { RefreshCw, TrendingUp, TrendingDown, Link2, Info, Globe, ChevronUp, ChevronDown, ChevronRight, ArrowUpDown } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Badge } from '@/components/ui/badge';
@@ -226,7 +226,10 @@ export default function Holdings() {
   const { toast } = useToast();
   const [portfolioFilter, setPortfolioFilter] = useState<string>('all');
   const [accountFilter, setAccountFilter] = useState<string>('all');
+  const [ownershipFilter, setOwnershipFilter] = useState<string>('all');
+  const [institutionFilter, setInstitutionFilter] = useState<string>('all');
   const [consolidated, setConsolidated] = useState(false);
+  const [collapsedAccounts, setCollapsedAccounts] = useState<Record<string, boolean>>({});
   const [isBlurred, setIsBlurred] = useState(() => {
     const remember = localStorage.getItem('finney_remember_blur_state') === 'true';
     if (remember) {
@@ -326,6 +329,10 @@ export default function Holdings() {
   const baseHoldings = (holdings || []).filter(h => {
     if (!filteredAccountIds.has(h.accountId)) return false;
     if (accountFilter !== 'all' && h.accountId !== accountFilter) return false;
+    const acct = accountMap.get(h.accountId);
+    if (!acct) return false;
+    if (ownershipFilter !== 'all' && acct.ownership !== ownershipFilter) return false;
+    if (institutionFilter !== 'all' && acct.institution !== institutionFilter) return false;
     return true;
   });
 
@@ -450,12 +457,53 @@ export default function Holdings() {
         return sortDir === 'asc' ? valA.localeCompare(valB) : valB.localeCompare(valA);
       }
       
-      // Numbers or other types
       if (valA < valB) return sortDir === 'asc' ? -1 : 1;
       if (valA > valB) return sortDir === 'asc' ? 1 : -1;
       return 0;
     });
-  }, [rows, sortCol, sortDir]);
+  }, [rows, sortCol, sortDir, accountMap, securityMap, priceMap]);
+
+  const uniqueOwnerships = useMemo(() => {
+    const set = new Set<string>();
+    for (const a of filteredAccounts) {
+      if (a.ownership) set.add(a.ownership);
+    }
+    return Array.from(set);
+  }, [filteredAccounts]);
+
+  const uniqueInstitutions = useMemo(() => {
+    const set = new Set<string>();
+    for (const a of filteredAccounts) {
+      if (a.institution) set.add(a.institution);
+    }
+    return Array.from(set);
+  }, [filteredAccounts]);
+
+  const grouped = useMemo(() => {
+    if (consolidated) return null;
+    const groups: Record<string, { account: any; rows: typeof sortedRows; totalBook: number; totalMarket: number; totalGain: number }> = {};
+    for (const row of sortedRows) {
+      const acctId = row.accountId;
+      if (!groups[acctId]) {
+        groups[acctId] = {
+          account: row.acct,
+          rows: [],
+          totalBook: 0,
+          totalMarket: 0,
+          totalGain: 0
+        };
+      }
+      groups[acctId].rows.push(row);
+      groups[acctId].totalBook += row.homeBookValue;
+      groups[acctId].totalMarket += row.homeMarketValue;
+      groups[acctId].totalGain += row.gain;
+    }
+    return groups;
+  }, [sortedRows, consolidated]);
+
+  const toggleAccountCollapse = (acctId: string) => {
+    setCollapsedAccounts(prev => ({ ...prev, [acctId]: !prev[acctId] }));
+  };
 
   const totalMarket = rows.reduce((s, r) => s + r.homeMarketValue, 0);
   const totalBook = rows.reduce((s, r) => s + r.homeBookValue, 0);
@@ -1160,7 +1208,7 @@ export default function Holdings() {
       </div>
 
       {/* Filters */}
-      <div className="flex items-center gap-3">
+      <div className="flex items-center flex-wrap gap-3">
         <Select value={portfolioFilter} onValueChange={setPortfolioFilter}>
           <SelectTrigger className="w-44" data-testid="select-portfolio-filter">
             <SelectValue placeholder="All Portfolios" />
@@ -1183,6 +1231,28 @@ export default function Holdings() {
             ))}
           </SelectContent>
         </Select>
+        <Select value={ownershipFilter} onValueChange={setOwnershipFilter}>
+          <SelectTrigger className="w-40">
+            <SelectValue placeholder="All Ownership" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All Ownership</SelectItem>
+            {uniqueOwnerships.map(o => (
+              <SelectItem key={o} value={o}>{o}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Select value={institutionFilter} onValueChange={setInstitutionFilter}>
+          <SelectTrigger className="w-40">
+            <SelectValue placeholder="All Institutions" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All Institutions</SelectItem>
+            {uniqueInstitutions.map(i => (
+              <SelectItem key={i} value={i}>{i}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
         <button
           onClick={() => setConsolidated(!consolidated)}
           data-testid="toggle-consolidated"
@@ -1193,6 +1263,27 @@ export default function Holdings() {
         >
           {consolidated ? 'Consolidated' : 'By Account'}
         </button>
+        {accountFilter !== 'all' && (
+          <Link href={`/transactions?account=${accountFilter}`} className="text-xs text-blue-500 hover:text-blue-600 font-semibold flex items-center gap-1 hover:underline ml-1">
+            Go to Transactions
+            <ChevronRight className="h-3.5 w-3.5" />
+          </Link>
+        )}
+        {(portfolioFilter !== 'all' || accountFilter !== 'all' || ownershipFilter !== 'all' || institutionFilter !== 'all') && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              setPortfolioFilter('all');
+              setAccountFilter('all');
+              setOwnershipFilter('all');
+              setInstitutionFilter('all');
+            }}
+            className="h-9 px-2 text-xs text-muted-foreground hover:text-foreground"
+          >
+            Clear Filters
+          </Button>
+        )}
       </div>
 
       {/* Summary row with Mini Pie Chart */}
@@ -1208,10 +1299,20 @@ export default function Holdings() {
           </div>
           <div>
             <p className="text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1 flex items-center gap-1">Capital Invested <span className="text-[9px] lowercase opacity-70">(net deposits)</span></p>
-            <p className={cn(
-              "text-2xl font-extrabold tracking-tight num transition-all duration-300",
-              isBlurred && "filter blur-md select-none pointer-events-none"
-            )}>{formatCurrency(totalCapitalInvested, homeCurrency)}</p>
+            <div className="flex items-baseline gap-2">
+              <p className={cn(
+                "text-2xl font-extrabold tracking-tight num transition-all duration-300",
+                isBlurred && "filter blur-md select-none pointer-events-none"
+              )}>{formatCurrency(totalCapitalInvested, homeCurrency)}</p>
+              {!isBlurred && (
+                <span className={cn(
+                  "text-xs font-bold px-1.5 py-0.5 rounded-sm font-mono",
+                  (totalCapitalInvested > 0 ? ((totalMarket - totalCapitalInvested) / totalCapitalInvested) * 100 : 0) >= 0 ? "bg-emerald-500/10 text-emerald-500" : "bg-rose-500/10 text-rose-500"
+                )}>
+                  {(totalCapitalInvested > 0 ? ((totalMarket - totalCapitalInvested) / totalCapitalInvested) * 100 : 0) >= 0 ? '+' : ''}{(totalCapitalInvested > 0 ? ((totalMarket - totalCapitalInvested) / totalCapitalInvested) * 100 : 0).toFixed(2)}%
+                </span>
+              )}
+            </div>
           </div>
           <div>
             <p className="text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1 flex items-center gap-1">Book Value <span className="text-[9px] lowercase opacity-70">(inc. reinvestments)</span></p>
@@ -1462,140 +1563,325 @@ export default function Holdings() {
                   <td colSpan={consolidated ? 12 : 13} className="text-center py-12 text-muted-foreground">No holdings found</td>
                 </tr>
               )}
-              {sortedRows.map(h => (
-                <tr key={h.id} data-testid={`row-holding-${h.id}`}
-                  className="border-b border-border last:border-0 hover:bg-muted/30 transition-colors">
-                  {!consolidated && (
-                    <td className="px-3 py-2">
-                      <div>
-                        <p className="text-xs font-medium">{h.acct?.name}</p>
-                        <p className="text-xs text-muted-foreground">{h.acct?.type}</p>
+              {consolidated ? (
+                sortedRows.map(h => (
+                  <tr key={h.id} data-testid={`row-holding-${h.id}`}
+                    className="border-b border-border last:border-0 hover:bg-muted/30 transition-colors">
+                    {!consolidated && (
+                      <td className="px-3 py-2">
+                        <div>
+                          <p className="text-xs font-medium">{h.acct?.name}</p>
+                          <p className="text-xs text-muted-foreground">{h.acct?.type}</p>
+                        </div>
+                      </td>
+                    )}
+                    <td 
+                      className="px-3 py-2 cursor-pointer hover:bg-muted/50 group transition-colors"
+                      onClick={() => {
+                        const sec = securityMap.get(h.securityId);
+                        openSecurityPanel(h.sec?.symbol || '', h.sec?.name || '', sec ? mapExchangeToGoogle(sec.exchange) : undefined);
+                      }}
+                    >
+                      <div className="flex items-center justify-between">
+                        <div>
+                          <p className="text-xs max-w-[160px] truncate group-hover:text-primary font-medium transition-colors">{h.sec?.name || 'Unknown'}</p>
+                          <p className="text-xs text-muted-foreground">{h.sec?.type}</p>
+                        </div>
                       </div>
                     </td>
-                  )}
-                  <td 
-                    className="px-3 py-2 cursor-pointer hover:bg-muted/50 group transition-colors"
-                    onClick={() => {
+                    <td className="px-3 py-2 cursor-pointer" onClick={() => {
                       const sec = securityMap.get(h.securityId);
                       openSecurityPanel(h.sec?.symbol || '', h.sec?.name || '', sec ? mapExchangeToGoogle(sec.exchange) : undefined);
-                    }}
-                  >
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <p className="text-xs max-w-[160px] truncate group-hover:text-primary font-medium transition-colors">{h.sec?.name || 'Unknown'}</p>
-                        <p className="text-xs text-muted-foreground">{h.sec?.type}</p>
+                    }}>
+                      {h.sec?.homepageUrl ? (
+                        <a 
+                          href={h.sec.homepageUrl} 
+                          target="_blank" 
+                          rel="noopener noreferrer" 
+                          onClick={(e) => e.stopPropagation()}
+                          className="inline-flex items-center gap-1 font-mono text-xs font-semibold bg-muted px-1.5 py-0.5 rounded hover:bg-primary hover:text-primary-foreground transition-colors"
+                        >
+                          {h.sec?.symbol}
+                          <Link2 className="h-3 w-3" />
+                        </a>
+                      ) : (
+                        <span className="font-mono text-xs font-semibold bg-muted px-1.5 py-0.5 rounded hover:bg-primary hover:text-primary-foreground transition-colors">{h.sec?.symbol}</span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2">
+                      {renderAssetClassBadges(h.sec)}
+                    </td>
+                    <td className="px-3 py-2 text-right font-mono text-xs">{formatNumber(h.shares, 4)}</td>
+                    <td className="px-3 py-2 text-right font-mono text-xs">{formatCurrency(h.averageCost, (h.sec?.currency || h.acct?.currency) as 'CAD' | 'USD')}</td>
+                    <td className="px-3 py-2 text-right font-mono text-xs">
+                      <div className={cn("transition-all duration-300", isBlurred && "filter blur-md select-none pointer-events-none")}>
+                        <div>{formatCurrency(h.bookValue, (h.sec?.currency || h.acct?.currency) as 'CAD' | 'USD')}</div>
+                        {((h.sec?.currency || h.acct?.currency) !== homeCurrency) && (
+                          <div className="text-[9px] text-muted-foreground font-normal">{formatCurrency(h.homeBookValue, homeCurrency)}</div>
+                        )}
                       </div>
-                    </div>
-                  </td>
-                  <td className="px-3 py-2 cursor-pointer" onClick={() => {
-                    const sec = securityMap.get(h.securityId);
-                    openSecurityPanel(h.sec?.symbol || '', h.sec?.name || '', sec ? mapExchangeToGoogle(sec.exchange) : undefined);
-                  }}>
-                    {h.sec?.homepageUrl ? (
-                      <a 
-                        href={h.sec.homepageUrl} 
-                        target="_blank" 
-                        rel="noopener noreferrer" 
-                        onClick={(e) => e.stopPropagation()}
-                        className="inline-flex items-center gap-1 font-mono text-xs font-semibold bg-muted px-1.5 py-0.5 rounded hover:bg-primary hover:text-primary-foreground transition-colors"
+                    </td>
+                    <td className="px-3 py-2 text-right font-mono text-xs">
+                      {h.price ? (
+                        <div className="flex items-center justify-end gap-1 group/price">
+                          <span>{formatCurrency(h.price.price, h.price.currency)}</span>
+                          <Button 
+                            variant="ghost" 
+                            size="icon" 
+                            className="h-4 w-4 opacity-0 group-hover/price:opacity-100 p-0 text-muted-foreground hover:text-primary transition-opacity cursor-pointer"
+                            title="Manually edit price"
+                            onClick={() => handlePromptManualPrice(h.sec?.symbol || '', h.price?.price ?? 0, h.price?.currency ?? 'USD')}
+                          >
+                            <Edit className="h-3 w-3" />
+                          </Button>
+                        </div>
+                      ) : (
+                        <div className="flex items-center justify-end gap-1 group/price">
+                          <span className="text-muted-foreground">—</span>
+                          <Button 
+                            variant="ghost" 
+                            size="icon" 
+                            className="h-4 w-4 opacity-0 group-hover/price:opacity-100 p-0 text-muted-foreground hover:text-primary transition-opacity cursor-pointer"
+                            title="Manually enter price"
+                            onClick={() => handlePromptManualPrice(h.sec?.symbol || '', 0, h.sec?.currency || 'USD')}
+                          >
+                            <Edit className="h-3 w-3" />
+                          </Button>
+                        </div>
+                      )}
+                    </td>
+                    <td className="px-3 py-2 text-right font-mono text-xs font-medium">
+                      <div className={cn("transition-all duration-300", isBlurred && "filter blur-md select-none pointer-events-none")}>
+                        <div>{formatCurrency(h.marketValue, h.price?.currency || h.sec?.currency)}</div>
+                        {((h.price?.currency || h.sec?.currency) !== homeCurrency) && (
+                          <div className="text-[9px] text-muted-foreground font-normal">{formatCurrency(h.homeMarketValue, homeCurrency)}</div>
+                        )}
+                      </div>
+                    </td>
+                    <td className={cn('px-3 py-2 text-right font-mono text-xs font-semibold', h.gain >= 0 ? 'text-emerald-600' : 'text-rose-600')}>
+                      <span className={cn("transition-all duration-300 block", isBlurred && "filter blur-md select-none pointer-events-none")}>
+                        {h.gain >= 0 ? '+' : ''}{formatCurrency(h.gain, homeCurrency)}
+                      </span>
+                    </td>
+                    <td className={cn('px-3 py-2 text-right text-xs font-semibold flex items-center justify-end gap-1', h.gainPct >= 0 ? 'text-emerald-600' : 'text-rose-600')}>
+                      <div className={cn("transition-all duration-300 flex items-center justify-end gap-1", isBlurred && "filter blur-md select-none pointer-events-none")}>
+                        {h.gainPct >= 0 ? <TrendingUp className="h-3 w-3" /> : <TrendingDown className="h-3 w-3" />}
+                        {formatPercent(h.gainPct)}
+                      </div>
+                    </td>
+                    <td className={cn('px-3 py-2 text-right font-mono text-xs', (h.price?.change || 0) >= 0 ? 'text-emerald-600' : 'text-rose-600')}>
+                      {h.price ? `${(h.price.change || 0) >= 0 ? '+' : ''}${formatPercent(h.price.changePct || 0)}` : '—'}
+                    </td>
+                    <td className="px-3 py-2 text-center">
+                      <div className="flex items-center justify-center gap-1">
+                        <Button variant="ghost" size="icon" className="h-7 w-7" asChild title="View Transactions">
+                          <Link href={`/transactions?security=${h.securityId}`}>
+                            <History className="h-3.5 w-3.5" />
+                          </Link>
+                        </Button>
+                        <Button variant="ghost" size="icon" className="h-7 w-7" asChild title="Capital Gains Report">
+                          <Link href={`/reports?tab=capgains&security=${h.securityId}`}>
+                            <Coins className="h-3.5 w-3.5" />
+                          </Link>
+                        </Button>
+                        <Button variant="ghost" size="icon" className="h-7 w-7" asChild title="Performance Report">
+                          <Link href={`/reports?tab=performance&security=${h.securityId}`}>
+                            <LineChart className="h-3.5 w-3.5" />
+                          </Link>
+                        </Button>
+                        <Button variant="ghost" size="icon" className="h-7 w-7" asChild title="Income Report">
+                          <Link href={`/reports?tab=income&security=${h.securityId}`}>
+                            <DollarSign className="h-3.5 w-3.5" />
+                          </Link>
+                        </Button>
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              ) : (
+                grouped && Object.entries(grouped).map(([acctId, group]) => {
+                  const isCollapsed = !!collapsedAccounts[acctId];
+                  return (
+                    <React.Fragment key={acctId}>
+                      {/* Collapsible Account Header Row */}
+                      <tr 
+                        className="bg-muted/40 hover:bg-muted/65 transition-colors border-t border-b border-border/80 font-medium cursor-pointer select-none" 
+                        onClick={() => toggleAccountCollapse(acctId)}
                       >
-                        {h.sec?.symbol}
-                        <Link2 className="h-3 w-3" />
-                      </a>
-                    ) : (
-                      <span className="font-mono text-xs font-semibold bg-muted px-1.5 py-0.5 rounded hover:bg-primary hover:text-primary-foreground transition-colors">{h.sec?.symbol}</span>
-                    )}
-                  </td>
-                  <td className="px-3 py-2">
-                    {renderAssetClassBadges(h.sec)}
-                  </td>
-                  <td className="px-3 py-2 text-right font-mono text-xs">{formatNumber(h.shares, 4)}</td>
-                  <td className="px-3 py-2 text-right font-mono text-xs">{formatCurrency(h.averageCost, (h.sec?.currency || h.acct?.currency) as 'CAD' | 'USD')}</td>
-                  <td className="px-3 py-2 text-right font-mono text-xs">
-                    <div className={cn("transition-all duration-300", isBlurred && "filter blur-md select-none pointer-events-none")}>
-                      <div>{formatCurrency(h.bookValue, (h.sec?.currency || h.acct?.currency) as 'CAD' | 'USD')}</div>
-                      {((h.sec?.currency || h.acct?.currency) !== homeCurrency) && (
-                        <div className="text-[9px] text-muted-foreground font-normal">{formatCurrency(h.homeBookValue, homeCurrency)}</div>
-                      )}
-                    </div>
-                  </td>
-                  <td className="px-3 py-2 text-right font-mono text-xs">
-                    {h.price ? (
-                      <div className="flex items-center justify-end gap-1 group/price">
-                        <span>{formatCurrency(h.price.price, h.price.currency)}</span>
-                        <Button 
-                          variant="ghost" 
-                          size="icon" 
-                          className="h-4 w-4 opacity-0 group-hover/price:opacity-100 p-0 text-muted-foreground hover:text-primary transition-opacity cursor-pointer"
-                          title="Manually edit price"
-                          onClick={() => handlePromptManualPrice(h.sec?.symbol || '', h.price?.price ?? 0, h.price?.currency ?? 'USD')}
-                        >
-                          <Edit className="h-3 w-3" />
-                        </Button>
-                      </div>
-                    ) : (
-                      <div className="flex items-center justify-end gap-1 group/price">
-                        <span className="text-muted-foreground">—</span>
-                        <Button 
-                          variant="ghost" 
-                          size="icon" 
-                          className="h-4 w-4 opacity-0 group-hover/price:opacity-100 p-0 text-muted-foreground hover:text-primary transition-opacity cursor-pointer"
-                          title="Manually enter price"
-                          onClick={() => handlePromptManualPrice(h.sec?.symbol || '', 0, h.sec?.currency || 'USD')}
-                        >
-                          <Edit className="h-3 w-3" />
-                        </Button>
-                      </div>
-                    )}
-                  </td>
-                  <td className="px-3 py-2 text-right font-mono text-xs font-medium">
-                    <div className={cn("transition-all duration-300", isBlurred && "filter blur-md select-none pointer-events-none")}>
-                      <div>{formatCurrency(h.marketValue, h.price?.currency || h.sec?.currency)}</div>
-                      {((h.price?.currency || h.sec?.currency) !== homeCurrency) && (
-                        <div className="text-[9px] text-muted-foreground font-normal">{formatCurrency(h.homeMarketValue, homeCurrency)}</div>
-                      )}
-                    </div>
-                  </td>
-                  <td className={cn('px-3 py-2 text-right font-mono text-xs font-semibold', h.gain >= 0 ? 'text-emerald-600' : 'text-rose-600')}>
-                    <span className={cn("transition-all duration-300 block", isBlurred && "filter blur-md select-none pointer-events-none")}>
-                      {h.gain >= 0 ? '+' : ''}{formatCurrency(h.gain, homeCurrency)}
-                    </span>
-                  </td>
-                  <td className={cn('px-3 py-2 text-right text-xs font-semibold flex items-center justify-end gap-1', h.gainPct >= 0 ? 'text-emerald-600' : 'text-rose-600')}>
-                    <div className={cn("transition-all duration-300 flex items-center justify-end gap-1", isBlurred && "filter blur-md select-none pointer-events-none")}>
-                      {h.gainPct >= 0 ? <TrendingUp className="h-3 w-3" /> : <TrendingDown className="h-3 w-3" />}
-                      {formatPercent(h.gainPct)}
-                    </div>
-                  </td>
-                  <td className={cn('px-3 py-2 text-right font-mono text-xs', (h.price?.change || 0) >= 0 ? 'text-emerald-600' : 'text-rose-600')}>
-                    {h.price ? `${(h.price.change || 0) >= 0 ? '+' : ''}${formatPercent(h.price.changePct || 0)}` : '—'}
-                  </td>
-                  <td className="px-3 py-2 text-center">
-                    <div className="flex items-center justify-center gap-1">
-                      <Button variant="ghost" size="icon" className="h-7 w-7" asChild title="View Transactions">
-                        <Link href={`/transactions?security=${h.securityId}`}>
-                          <History className="h-3.5 w-3.5" />
-                        </Link>
-                      </Button>
-                      <Button variant="ghost" size="icon" className="h-7 w-7" asChild title="Capital Gains Report">
-                        <Link href={`/reports?tab=capgains&security=${h.securityId}`}>
-                          <Coins className="h-3.5 w-3.5" />
-                        </Link>
-                      </Button>
-                      <Button variant="ghost" size="icon" className="h-7 w-7" asChild title="Performance Report">
-                        <Link href={`/reports?tab=performance&security=${h.securityId}`}>
-                          <LineChart className="h-3.5 w-3.5" />
-                        </Link>
-                      </Button>
-                      <Button variant="ghost" size="icon" className="h-7 w-7" asChild title="Income Report">
-                        <Link href={`/reports?tab=income&security=${h.securityId}`}>
-                          <DollarSign className="h-3.5 w-3.5" />
-                        </Link>
-                      </Button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
+                        <td colSpan={6} className="px-4 py-2.5">
+                          <div className="flex items-center gap-2">
+                            {isCollapsed ? <ChevronRight className="h-4 w-4 text-muted-foreground" /> : <ChevronDown className="h-4 w-4 text-muted-foreground" />}
+                            <span className="font-bold text-sm text-foreground">{group.account?.name || 'Unknown Account'}</span>
+                            <span className="text-[10px] bg-muted px-1.5 py-0.5 rounded font-mono uppercase text-muted-foreground">{group.account?.type}</span>
+                            {group.account?.institution && (
+                              <span className="text-[10px] bg-muted px-1.5 py-0.5 rounded font-mono uppercase text-muted-foreground">{group.account?.institution}</span>
+                            )}
+                            {group.account?.ownership && (
+                              <span className="text-[10px] bg-blue-500/10 text-blue-600 dark:text-blue-400 px-1.5 py-0.5 rounded font-mono uppercase font-bold">{group.account?.ownership}</span>
+                            )}
+                            <span className="text-xs text-muted-foreground font-normal">({group.rows.length} assets)</span>
+                          </div>
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-mono text-xs font-bold text-foreground">
+                          <div className={cn("transition-all duration-300", isBlurred && "filter blur-md select-none pointer-events-none")}>
+                            {formatCurrency(group.totalBook, homeCurrency)}
+                          </div>
+                        </td>
+                        <td></td>
+                        <td className="px-3 py-2.5 text-right font-mono text-xs font-bold text-foreground">
+                          <div className={cn("transition-all duration-300", isBlurred && "filter blur-md select-none pointer-events-none")}>
+                            {formatCurrency(group.totalMarket, homeCurrency)}
+                          </div>
+                        </td>
+                        <td className={cn("px-3 py-2.5 text-right font-mono text-xs font-bold", group.totalGain >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400")}>
+                          <div className={cn("transition-all duration-300", isBlurred && "filter blur-md select-none pointer-events-none")}>
+                            {group.totalGain >= 0 ? '+' : ''}{formatCurrency(group.totalGain, homeCurrency)}
+                          </div>
+                        </td>
+                        <td className={cn("px-3 py-2.5 text-right font-mono text-xs font-bold", group.totalGain >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400")}>
+                          <div className={cn("transition-all duration-300 flex items-center justify-end gap-1", isBlurred && "filter blur-md select-none pointer-events-none")}>
+                            {group.totalGain >= 0 ? <TrendingUp className="h-3 w-3" /> : <TrendingDown className="h-3 w-3" />}
+                            {formatPercent(group.totalBook > 0 ? (group.totalGain / group.totalBook) * 100 : 0)}
+                          </div>
+                        </td>
+                        <td></td>
+                        <td></td>
+                      </tr>
+
+                      {/* Group Child Rows */}
+                      {!isCollapsed && group.rows.map(h => (
+                        <tr key={h.id} data-testid={`row-holding-${h.id}`}
+                          className="border-b border-border last:border-0 hover:bg-muted/20 transition-colors">
+                          <td className="px-3 py-2">
+                            <div className="flex items-center pl-4 text-xs text-muted-foreground/30 font-mono">└─</div>
+                          </td>
+                          <td 
+                            className="px-3 py-2 cursor-pointer hover:bg-muted/50 group transition-colors"
+                            onClick={() => {
+                              const sec = securityMap.get(h.securityId);
+                              openSecurityPanel(h.sec?.symbol || '', h.sec?.name || '', sec ? mapExchangeToGoogle(sec.exchange) : undefined);
+                            }}
+                          >
+                            <div className="flex items-center justify-between">
+                              <div>
+                                <p className="text-xs max-w-[160px] truncate group-hover:text-primary font-medium transition-colors">{h.sec?.name || 'Unknown'}</p>
+                                <p className="text-xs text-muted-foreground">{h.sec?.type}</p>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="px-3 py-2 cursor-pointer" onClick={() => {
+                            const sec = securityMap.get(h.securityId);
+                            openSecurityPanel(h.sec?.symbol || '', h.sec?.name || '', sec ? mapExchangeToGoogle(sec.exchange) : undefined);
+                          }}>
+                            {h.sec?.homepageUrl ? (
+                              <a 
+                                href={h.sec.homepageUrl} 
+                                target="_blank" 
+                                rel="noopener noreferrer" 
+                                onClick={(e) => e.stopPropagation()}
+                                className="inline-flex items-center gap-1 font-mono text-xs font-semibold bg-muted px-1.5 py-0.5 rounded hover:bg-primary hover:text-primary-foreground transition-colors"
+                              >
+                                {h.sec?.symbol}
+                                <Link2 className="h-3 w-3" />
+                              </a>
+                            ) : (
+                              <span className="font-mono text-xs font-semibold bg-muted px-1.5 py-0.5 rounded hover:bg-primary hover:text-primary-foreground transition-colors">{h.sec?.symbol}</span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2">
+                            {renderAssetClassBadges(h.sec)}
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono text-xs">{formatNumber(h.shares, 4)}</td>
+                          <td className="px-3 py-2 text-right font-mono text-xs">{formatCurrency(h.averageCost, (h.sec?.currency || h.acct?.currency) as 'CAD' | 'USD')}</td>
+                          <td className="px-3 py-2 text-right font-mono text-xs">
+                            <div className={cn("transition-all duration-300", isBlurred && "filter blur-md select-none pointer-events-none")}>
+                              <div>{formatCurrency(h.bookValue, (h.sec?.currency || h.acct?.currency) as 'CAD' | 'USD')}</div>
+                              {((h.sec?.currency || h.acct?.currency) !== homeCurrency) && (
+                                <div className="text-[9px] text-muted-foreground font-normal">{formatCurrency(h.homeBookValue, homeCurrency)}</div>
+                              )}
+                            </div>
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono text-xs">
+                            {h.price ? (
+                              <div className="flex items-center justify-end gap-1 group/price">
+                                <span>{formatCurrency(h.price.price, h.price.currency)}</span>
+                                <Button 
+                                  variant="ghost" 
+                                  size="icon" 
+                                  className="h-4 w-4 opacity-0 group-hover/price:opacity-100 p-0 text-muted-foreground hover:text-primary transition-opacity cursor-pointer"
+                                  title="Manually edit price"
+                                  onClick={() => handlePromptManualPrice(h.sec?.symbol || '', h.price?.price ?? 0, h.price?.currency ?? 'USD')}
+                                >
+                                  <Edit className="h-3 w-3" />
+                                </Button>
+                              </div>
+                            ) : (
+                              <div className="flex items-center justify-end gap-1 group/price">
+                                <span className="text-muted-foreground">—</span>
+                                <Button 
+                                  variant="ghost" 
+                                  size="icon" 
+                                  className="h-4 w-4 opacity-0 group-hover/price:opacity-100 p-0 text-muted-foreground hover:text-primary transition-opacity cursor-pointer"
+                                  title="Manually enter price"
+                                  onClick={() => handlePromptManualPrice(h.sec?.symbol || '', 0, h.sec?.currency || 'USD')}
+                                >
+                                  <Edit className="h-3 w-3" />
+                                </Button>
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono text-xs font-medium">
+                            <div className={cn("transition-all duration-300", isBlurred && "filter blur-md select-none pointer-events-none")}>
+                              <div>{formatCurrency(h.marketValue, h.price?.currency || h.sec?.currency)}</div>
+                              {((h.price?.currency || h.sec?.currency) !== homeCurrency) && (
+                                <div className="text-[9px] text-muted-foreground font-normal">{formatCurrency(h.homeMarketValue, homeCurrency)}</div>
+                              )}
+                            </div>
+                          </td>
+                          <td className={cn('px-3 py-2 text-right font-mono text-xs font-semibold', h.gain >= 0 ? 'text-emerald-600' : 'text-rose-600')}>
+                            <span className={cn("transition-all duration-300 block", isBlurred && "filter blur-md select-none pointer-events-none")}>
+                              {h.gain >= 0 ? '+' : ''}{formatCurrency(h.gain, homeCurrency)}
+                            </span>
+                          </td>
+                          <td className={cn('px-3 py-2 text-right text-xs font-semibold flex items-center justify-end gap-1', h.gainPct >= 0 ? 'text-emerald-600' : 'text-rose-600')}>
+                            <div className={cn("transition-all duration-300 flex items-center justify-end gap-1", isBlurred && "filter blur-md select-none pointer-events-none")}>
+                              {h.gainPct >= 0 ? <TrendingUp className="h-3 w-3" /> : <TrendingDown className="h-3 w-3" />}
+                              {formatPercent(h.gainPct)}
+                            </div>
+                          </td>
+                          <td className={cn('px-3 py-2 text-right font-mono text-xs', (h.price?.change || 0) >= 0 ? 'text-emerald-600' : 'text-rose-600')}>
+                            {h.price ? `${(h.price.change || 0) >= 0 ? '+' : ''}${formatPercent(h.price.changePct || 0)}` : '—'}
+                          </td>
+                          <td className="px-3 py-2 text-center">
+                            <div className="flex items-center justify-center gap-1">
+                              <Button variant="ghost" size="icon" className="h-7 w-7" asChild title="View Transactions">
+                                <Link href={`/transactions?security=${h.securityId}`}>
+                                  <History className="h-3.5 w-3.5" />
+                                </Link>
+                              </Button>
+                              <Button variant="ghost" size="icon" className="h-7 w-7" asChild title="Capital Gains Report">
+                                <Link href={`/reports?tab=capgains&security=${h.securityId}`}>
+                                  <Coins className="h-3.5 w-3.5" />
+                                </Link>
+                              </Button>
+                              <Button variant="ghost" size="icon" className="h-7 w-7" asChild title="Performance Report">
+                                <Link href={`/reports?tab=performance&security=${h.securityId}`}>
+                                  <LineChart className="h-3.5 w-3.5" />
+                                </Link>
+                              </Button>
+                              <Button variant="ghost" size="icon" className="h-7 w-7" asChild title="Income Report">
+                                <Link href={`/reports?tab=income&security=${h.securityId}`}>
+                                  <DollarSign className="h-3.5 w-3.5" />
+                                </Link>
+                              </Button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </React.Fragment>
+                  );
+                })
+              )}
             </tbody>
           </table>
         </div>

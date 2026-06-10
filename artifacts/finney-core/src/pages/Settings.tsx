@@ -2,7 +2,7 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { db } from '@/lib/db';
 import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useAssetCategories, useAppSettings } from '../hooks/useFinanceData';
-import { AlertTriangle, Download, Upload, Trash2, Globe, Link2, RefreshCw, Edit, Plus, X, Eye, EyeOff } from 'lucide-react';
+import { AlertTriangle, Download, Upload, Trash2, Globe, Link2, RefreshCw, Edit, Plus, X, Eye, EyeOff, ChevronDown } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -11,7 +11,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import { useToast } from '@/hooks/use-toast';
 import { Separator } from '@/components/ui/separator';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { RssFeedSettings } from '@/components/RssFeedSettings';
 import { UserAdminSettings } from '@/components/UserAdminSettings';
 import { TransactionTypesSettings } from '@/components/TransactionTypesSettings';
@@ -19,6 +19,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { EditSecurityDialog } from '@/components/EditSecurityDialog';
 import { apiFetch } from '@/lib/api';
 import { Badge } from '@/components/ui/badge';
+import { SearchableSelect } from '@/components/SearchableSelect';
+import { cn } from '@/lib/utils';
 
 // Asset Categories settings editor
 function AssetCategoriesSettings() {
@@ -513,6 +515,17 @@ export default function SettingsPage() {
   const [showDangerZone, setShowDangerZone] = useState(false);
   const [showFmpApiKey, setShowFmpApiKey] = useState(false);
   
+  const [confirmText, setConfirmText] = useState('');
+  const [wipeStep, setWipeStep] = useState(1);
+  const [showAuditModal, setShowAuditModal] = useState(false);
+
+  useEffect(() => {
+    if (!clearDialog) {
+      setConfirmText('');
+      setWipeStep(1);
+    }
+  }, [clearDialog]);
+
   const portfolios = usePortfolios().data || [];
   const accounts = useAccounts().data || [];
   const appSettings = useAppSettings();
@@ -523,6 +536,26 @@ export default function SettingsPage() {
       setAppSettingsState(appSettings.data);
     }
   }, [appSettings.data]);
+
+  const targetName = useMemo(() => {
+    if (clearScope.type === 'portfolio' && clearScope.id) {
+      return portfolios.find(p => p.id === clearScope.id)?.name || '';
+    }
+    if (clearScope.type === 'account' && clearScope.id) {
+      return accounts.find(a => a.id === clearScope.id)?.name || '';
+    }
+    return '';
+  }, [clearScope, portfolios, accounts]);
+
+  const isDeleteDisabled = useMemo(() => {
+    if (clearScope.type === 'all') {
+      return wipeStep !== 2 || confirmText !== 'WIPE ENTIRE DATABASE';
+    }
+    if (clearScope.type === 'portfolio' || clearScope.type === 'account') {
+      return !clearScope.id || confirmText !== targetName;
+    }
+    return true;
+  }, [clearScope, wipeStep, confirmText, targetName]);
 
   const saveSettings = async (updates: any) => {
     const newSettings = { ...appSettingsState, ...updates };
@@ -709,10 +742,11 @@ export default function SettingsPage() {
       </div>
 
       <Tabs defaultValue="general">
-        <TabsList className="grid grid-cols-5 max-w-[700px]">
+        <TabsList className="grid grid-cols-6 max-w-[850px]">
           <TabsTrigger value="general">General</TabsTrigger>
           <TabsTrigger value="holdings">Holdings & Assets</TabsTrigger>
           <TabsTrigger value="investments">Investments</TabsTrigger>
+          <TabsTrigger value="securities">Manage Securities</TabsTrigger>
           <TabsTrigger value="data">Data Management</TabsTrigger>
           <TabsTrigger value="user">User Management</TabsTrigger>
         </TabsList>
@@ -974,113 +1008,135 @@ export default function SettingsPage() {
           <TransactionTypesSettings />
         </TabsContent>
 
+        {/* MANAGE SECURITIES */}
+        <TabsContent value="securities" className="mt-4 space-y-5">
+          <ManageSecuritiesTab />
+        </TabsContent>
+
         {/* DATA MANAGEMENT */}
         <TabsContent value="data" className="mt-4 space-y-5">
           <div className="grid md:grid-cols-2 gap-5">
-            <Card className="h-fit">
-              <CardHeader className="pb-2">
-                <CardTitle className="text-base">Data Backup & Recovery</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-3.5">
-                <div className="flex items-center justify-between py-1.5">
-                  <div>
-                    <p className="text-sm font-medium">Export Backup</p>
-                    <p className="text-xs text-muted-foreground">Download all your data as a JSON file</p>
+            <div className="space-y-5">
+              <Card className="h-fit">
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-base">Data Backup & Recovery</CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-3.5">
+                  <div className="flex items-center justify-between py-1.5">
+                    <div>
+                      <p className="text-sm font-medium">Export Backup</p>
+                      <p className="text-xs text-muted-foreground">Download all your data as a JSON file</p>
+                    </div>
+                    <Button variant="outline" size="sm" onClick={exportBackup} data-testid="button-export-backup">
+                      <Download className="h-3.5 w-3.5 mr-1.5" /> Export
+                    </Button>
                   </div>
-                  <Button variant="outline" size="sm" onClick={exportBackup} data-testid="button-export-backup">
-                    <Download className="h-3.5 w-3.5 mr-1.5" /> Export
-                  </Button>
-                </div>
-                <Separator />
-                <div className="flex items-center justify-between py-1.5">
-                  <div>
-                    <p className="text-sm font-medium">Import Backup</p>
-                    <p className="text-xs text-muted-foreground">Restore from a previously exported JSON backup</p>
+                  <Separator />
+                  <div className="flex items-center justify-between py-1.5">
+                    <div>
+                      <p className="text-sm font-medium">Import Backup</p>
+                      <p className="text-xs text-muted-foreground">Restore from a previously exported JSON backup</p>
+                    </div>
+                    <Button variant="outline" size="sm" onClick={() => document.getElementById('backup-import')?.click()} data-testid="button-import-backup">
+                      <Upload className="h-3.5 w-3.5 mr-1.5" /> Import
+                    </Button>
                   </div>
-                  <Button variant="outline" size="sm" onClick={() => document.getElementById('backup-import')?.click()} data-testid="button-import-backup">
-                    <Upload className="h-3.5 w-3.5 mr-1.5" /> Import
+                  <input id="backup-import" type="file" accept=".json" className="hidden"
+                    onChange={e => { if (e.target.files?.[0]) importBackup(e.target.files[0]); }} />
+                </CardContent>
+              </Card>
+
+              <Card className="h-fit">
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-base flex items-center gap-2">
+                    <RefreshCw className="h-4 w-4 text-primary" /> Audit Trail Log
+                  </CardTitle>
+                  <CardDescription className="text-xs">Track edits, creations, and deletions made to transaction data.</CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <Button variant="outline" size="sm" onClick={() => setShowAuditModal(true)} className="w-full">
+                    Open Audit Trail Viewer
                   </Button>
-                </div>
-                <input id="backup-import" type="file" accept=".json" className="hidden"
-                  onChange={e => { if (e.target.files?.[0]) importBackup(e.target.files[0]); }} />
-              </CardContent>
-            </Card>
+                </CardContent>
+              </Card>
+            </div>
 
             <div className="space-y-5">
               <div className="border border-destructive/20 rounded-lg p-5 bg-destructive/5 space-y-4">
                 <div className="flex items-center justify-between">
                   <div>
                     <h4 className="text-sm font-semibold text-destructive flex items-center gap-1.5">
-                      <AlertTriangle className="h-4.5 w-4.5 text-destructive" /> Danger Zone
+                      <AlertTriangle className="h-4.5 w-4.5 text-destructive" /> Transaction history clearing
                     </h4>
-                    <p className="text-xs text-muted-foreground">Wipe database tables or clear database records</p>
+                    <p className="text-xs text-muted-foreground">Wipe records of transactions from a specific account or portfolio.</p>
                   </div>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setShowDangerZone(!showDangerZone)}
-                    className="border-destructive/30 hover:bg-destructive/10 hover:text-destructive"
-                  >
-                    {showDangerZone ? 'Hide Danger Zone' : 'Show Danger Zone'}
-                  </Button>
                 </div>
 
-                {showDangerZone && (
-                  <div className="space-y-4 pt-3 border-t border-destructive/15 animate-in fade-in slide-in-from-top-1 duration-200">
-                    <div className="flex items-center justify-between py-1">
-                      <div>
-                        <p className="text-sm font-semibold text-destructive">Wipe Database</p>
-                        <p className="text-xs text-muted-foreground">Clear transactions or reset the app database</p>
-                      </div>
-                      <Button variant="destructive" size="sm" onClick={() => { setClearScope({type: ''}); setClearDialog(true); }} data-testid="button-clear-data">
-                        <Trash2 className="h-3.5 w-3.5 mr-1.5" /> Reset Options...
-                      </Button>
-                    </div>
-                    <Separator className="bg-destructive/15" />
-                    <div className="space-y-2">
-                      <p className="text-xs text-muted-foreground font-semibold">Immediate Reset Dropdown:</p>
-                      <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-                        <Select value={clearScope.type || 'none'} onValueChange={(v: any) => setClearScope({type: v === 'none' ? '' : v})}>
+                <div className="space-y-4 pt-3 border-t border-destructive/15">
+                  <div className="space-y-2">
+                    <p className="text-xs text-muted-foreground font-semibold">Select Scope to Clear:</p>
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                      <Select value={clearScope.type || 'none'} onValueChange={(v: any) => setClearScope({type: v === 'none' ? '' : v, id: ''})}>
+                        <SelectTrigger className="w-[180px]">
+                          <SelectValue placeholder="Select Option" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="none">Select Option</SelectItem>
+                          <SelectItem value="account">Specific Account</SelectItem>
+                          <SelectItem value="portfolio">Specific Portfolio</SelectItem>
+                        </SelectContent>
+                      </Select>
+                      
+                      {clearScope.type === 'portfolio' && (
+                        <Select value={clearScope.id || ''} onValueChange={(v) => setClearScope({...clearScope, id: v})}>
                           <SelectTrigger className="w-[180px]">
-                            <SelectValue placeholder="Select Option" />
+                            <SelectValue placeholder="Select Portfolio" />
                           </SelectTrigger>
                           <SelectContent>
-                            <SelectItem value="none">Select Option</SelectItem>
-                            <SelectItem value="account">Specific Account</SelectItem>
-                            <SelectItem value="portfolio">Specific Portfolio</SelectItem>
-                            <SelectItem value="all">Entire Database</SelectItem>
+                            {portfolios.map(p => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
                           </SelectContent>
                         </Select>
-                        
-                        {clearScope.type === 'portfolio' && (
-                          <Select value={clearScope.id || ''} onValueChange={(v) => setClearScope({...clearScope, id: v})}>
-                            <SelectTrigger className="w-[180px]">
-                              <SelectValue placeholder="Select Portfolio" />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {portfolios.map(p => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
-                            </SelectContent>
-                          </Select>
-                        )}
-                        {clearScope.type === 'account' && (
-                          <Select value={clearScope.id || ''} onValueChange={(v) => setClearScope({...clearScope, id: v})}>
-                            <SelectTrigger className="w-[180px]">
-                              <SelectValue placeholder="Select Account" />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {accounts.map(a => <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>)}
-                            </SelectContent>
-                          </Select>
-                        )}
+                      )}
+                      {clearScope.type === 'account' && (
+                        <Select value={clearScope.id || ''} onValueChange={(v) => setClearScope({...clearScope, id: v})}>
+                          <SelectTrigger className="w-[180px]">
+                            <SelectValue placeholder="Select Account" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {accounts.map(a => <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>)}
+                          </SelectContent>
+                        </Select>
+                      )}
 
-                        <Button variant="destructive" onClick={() => setClearDialog(true)} disabled={!clearScope.type || (clearScope.type !== 'all' && !clearScope.id)}>
-                          <Trash2 className="h-3.5 w-3.5 mr-1.5" /> Clear...
-                        </Button>
-                      </div>
+                      <Button variant="destructive" onClick={() => setClearDialog(true)} disabled={!clearScope.type || !clearScope.id}>
+                        <Trash2 className="h-3.5 w-3.5 mr-1.5" /> Clear...
+                      </Button>
                     </div>
                   </div>
-                )}
+                </div>
               </div>
+
+              {/* Advanced settings with details element to collapse/segregate Wipe Entire Database */}
+              <details className="group border border-destructive/20 rounded-lg bg-destructive/5 overflow-hidden">
+                <summary className="flex items-center justify-between p-4 cursor-pointer select-none">
+                  <div className="flex items-center gap-1.5">
+                    <AlertTriangle className="h-4.5 w-4.5 text-destructive" />
+                    <span className="text-sm font-semibold text-destructive font-medium">Advanced settings (Danger Zone)</span>
+                  </div>
+                  <ChevronDown className="h-4 w-4 text-destructive transition-transform group-open:rotate-180" />
+                </summary>
+                <div className="p-4 pt-0 border-t border-destructive/15 space-y-4">
+                  <div className="flex items-center justify-between py-2">
+                    <div>
+                      <p className="text-sm font-semibold text-destructive">Wipe Entire Database</p>
+                      <p className="text-xs text-muted-foreground">Clear all portfolios, accounts, securities, transactions, holdings, and records.</p>
+                    </div>
+                    <Button variant="destructive" size="sm" onClick={() => { setClearScope({type: 'all'}); setClearDialog(true); }}>
+                      Wipe Database...
+                    </Button>
+                  </div>
+                </div>
+              </details>
             </div>
           </div>
         </TabsContent>
@@ -1095,55 +1151,505 @@ export default function SettingsPage() {
         <DialogContent>
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-destructive">
-              <AlertTriangle className="h-5 w-5" /> Clear Data
+              <AlertTriangle className="h-5 w-5" /> Confirm Clear Action
             </DialogTitle>
           </DialogHeader>
-          <div className="py-2 space-y-4">
-            <div className="space-y-1.5">
-              <Label>Scope Type</Label>
-              <Select value={clearScope.type || 'none'} onValueChange={(v: any) => setClearScope({type: v === 'none' ? '' : v, id: ''})}>
-                <SelectTrigger><SelectValue placeholder="Select Option" /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="none">Select Option</SelectItem>
-                  <SelectItem value="account">Specific Account</SelectItem>
-                  <SelectItem value="portfolio">Specific Portfolio</SelectItem>
-                  <SelectItem value="all">Entire Database</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            
-            {clearScope.type === 'all' && (
-              <p className="text-sm text-destructive font-medium mt-4">
-                This will permanently delete all portfolios, accounts, securities, transactions, holdings, and contribution records. This action cannot be undone. Export a backup first if you want to keep your data.
-              </p>
-            )}
-            
-            {(clearScope.type === 'portfolio' || clearScope.type === 'account') && (
-              <div className="space-y-1.5 mt-4">
-                <Label>Target</Label>
-                <Select value={clearScope.id || ''} onValueChange={v => setClearScope(s => ({...s, id: v}))}>
-                  <SelectTrigger><SelectValue placeholder={`Select ${clearScope.type}...`} /></SelectTrigger>
-                  <SelectContent>
-                    {clearScope.type === 'portfolio' 
-                      ? portfolios.map(p => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)
-                      : accounts.map(a => <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>)
-                    }
-                  </SelectContent>
-                </Select>
-                <p className="text-xs text-muted-foreground mt-2">
-                  The {clearScope.type} will remain, but its transaction history will be wiped.
+
+          {clearScope.type === 'all' ? (
+            wipeStep === 1 ? (
+              <div className="py-2 space-y-4">
+                <p className="text-sm text-destructive font-semibold">
+                  ⚠️ WARNING: You are about to permanently WIPE the entire database.
                 </p>
+                <p className="text-xs text-muted-foreground">
+                  This will delete all portfolios, accounts, securities, transactions, holdings, and contribution records. This action cannot be undone. Export a backup first if you want to save your data.
+                </p>
+                <DialogFooter className="pt-2">
+                  <Button variant="outline" onClick={() => setClearDialog(false)}>Cancel</Button>
+                  <Button variant="destructive" onClick={() => setWipeStep(2)}>
+                    Proceed to Confirmation
+                  </Button>
+                </DialogFooter>
               </div>
-            )}
+            ) : (
+              <div className="py-2 space-y-4">
+                <p className="text-sm text-destructive font-semibold">
+                  ⚠️ FINAL CONFIRMATION:
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  Please type <b>WIPE ENTIRE DATABASE</b> exactly as shown in the box below to execute.
+                </p>
+                <Input 
+                  value={confirmText} 
+                  onChange={e => setConfirmText(e.target.value)} 
+                  placeholder="WIPE ENTIRE DATABASE" 
+                  className="border-destructive/30"
+                  autoFocus
+                />
+                <DialogFooter className="pt-2">
+                  <Button variant="outline" onClick={() => setClearDialog(false)}>Cancel</Button>
+                  <Button variant="destructive" onClick={clearData} disabled={clearing || isDeleteDisabled}>
+                    {clearing ? 'Wiping...' : 'WIPE DATABASE NOW'}
+                  </Button>
+                </DialogFooter>
+              </div>
+            )
+          ) : (
+            <div className="py-2 space-y-4">
+              <p className="text-sm text-destructive font-semibold">
+                Confirm clearing transaction history for {clearScope.type} <b>{targetName}</b>.
+              </p>
+              <p className="text-xs text-muted-foreground">
+                The {clearScope.type} will remain in your database, but its entire transaction history will be permanently wiped.
+              </p>
+              <p className="text-xs text-muted-foreground">
+                Please type the exact name <b>{targetName}</b> in the box below to confirm:
+              </p>
+              <Input 
+                value={confirmText} 
+                onChange={e => setConfirmText(e.target.value)} 
+                placeholder={targetName} 
+                className="border-destructive/30"
+                autoFocus
+              />
+              <DialogFooter className="pt-2">
+                <Button variant="outline" onClick={() => setClearDialog(false)}>Cancel</Button>
+                <Button variant="destructive" onClick={clearData} disabled={clearing || isDeleteDisabled}>
+                  {clearing ? 'Clearing...' : 'Yes, Clear Transaction History'}
+                </Button>
+              </DialogFooter>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      <AuditTrailModal open={showAuditModal} onOpenChange={setShowAuditModal} />
+    </div>
+  );
+}
+
+// -------------------------------------------------------------
+// SECURITIES DIRECTORY & MERGING SECTION
+// -------------------------------------------------------------
+function ManageSecuritiesTab() {
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+  const securities = useSecurities().data || [];
+  const assetCategories = useAssetCategories().data || [];
+  
+  const [search, setSearch] = useState('');
+  const [page, setPage] = useState(0);
+  const PAGE_SIZE = 15;
+  
+  const [selectedSec, setSelectedSec] = useState<any>(null);
+  const [mergeDialogOpen, setMergeDialogOpen] = useState(false);
+  const [mergeSourceId, setMergeSourceId] = useState('');
+  const [mergeDestId, setMergeDestId] = useState('');
+  const [mergeNameOption, setMergeNameOption] = useState<'destination' | 'source' | 'new'>('destination');
+  const [mergeNewName, setMergeNewName] = useState('');
+  const [mergeNewSymbol, setMergeNewSymbol] = useState('');
+  const [mergeConfirmText, setMergeConfirmText] = useState('');
+
+  const filteredSec = useMemo(() => {
+    const q = search.toLowerCase().trim();
+    if (!q) return securities;
+    return securities.filter(s => 
+      s.symbol.toLowerCase().includes(q) || 
+      s.name.toLowerCase().includes(q) || 
+      (s.type || '').toLowerCase().includes(q)
+    );
+  }, [securities, search]);
+
+  const totalPages = Math.ceil(filteredSec.length / PAGE_SIZE);
+  const pagedSec = useMemo(() => {
+    return filteredSec.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
+  }, [filteredSec, page]);
+
+  useEffect(() => {
+    setPage(0);
+  }, [search]);
+
+  const sourceSec = useMemo(() => securities.find(s => s.id === mergeSourceId), [securities, mergeSourceId]);
+  const destSec = useMemo(() => securities.find(s => s.id === mergeDestId), [securities, mergeDestId]);
+
+  async function handleMerge() {
+    if (!mergeSourceId || !mergeDestId) return;
+    try {
+      await apiFetch(`/finance/securities/merge`, {
+        method: 'POST',
+        body: JSON.stringify({
+          sourceId: mergeSourceId,
+          destinationId: mergeDestId,
+          nameOption: mergeNameOption,
+          newName: mergeNewName,
+          newSymbol: mergeNewSymbol
+        })
+      });
+      toast({ title: 'Securities merged successfully' });
+      setMergeDialogOpen(false);
+      setMergeSourceId('');
+      setMergeDestId('');
+      setMergeConfirmText('');
+      queryClient.invalidateQueries({ queryKey: ['securities'] });
+      queryClient.invalidateQueries({ queryKey: ['transactions'] });
+      queryClient.invalidateQueries({ queryKey: ['holdings'] });
+    } catch (err: any) {
+      toast({ title: 'Failed to merge securities', description: err.message, variant: 'destructive' });
+    }
+  }
+
+  return (
+    <Card>
+      <CardHeader className="pb-2 flex flex-row items-center justify-between space-y-0">
+        <div>
+          <CardTitle className="text-base">Securities Directory</CardTitle>
+          <CardDescription className="text-xs">Manage names, symbols, types, and merge duplicate security entries.</CardDescription>
+        </div>
+        <Button size="sm" onClick={() => setMergeDialogOpen(true)} className="h-8 text-xs">
+          Merge Securities...
+        </Button>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <div className="flex items-center gap-2">
+          <Input 
+            placeholder="Search securities by symbol, name..." 
+            value={search} 
+            onChange={e => setSearch(e.target.value)} 
+            className="h-9 text-xs w-72"
+          />
+        </div>
+        
+        <div className="rounded-md border overflow-x-auto">
+          <table className="w-full text-xs min-w-[600px]">
+            <thead className="bg-muted text-muted-foreground">
+              <tr>
+                <th className="text-left px-3 py-2.5 font-semibold w-[20%]">Ticker</th>
+                <th className="text-left px-3 py-2.5 font-semibold w-[40%]">Security Name</th>
+                <th className="text-left px-3 py-2.5 font-semibold w-[15%]">Type</th>
+                <th className="text-left px-3 py-2.5 font-semibold w-[10%]">Currency</th>
+                <th className="text-right px-3 py-2.5 font-semibold w-[15%]">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y">
+              {pagedSec.map(sec => (
+                <tr key={sec.id} className="hover:bg-muted/30">
+                  <td className="px-3 py-2 font-mono font-bold">{sec.symbol}</td>
+                  <td className="px-3 py-2 font-medium">{sec.name}</td>
+                  <td className="px-3 py-2">{sec.type}</td>
+                  <td className="px-3 py-2 font-mono">{sec.currency}</td>
+                  <td className="px-3 py-2 text-right">
+                    <div className="flex justify-end gap-1.5">
+                      <Button size="sm" variant="secondary" className="h-7 text-[10px] px-2" onClick={() => setSelectedSec(sec)}>
+                        Edit
+                      </Button>
+                      <Button size="sm" variant="outline" className="h-7 text-[10px] px-2 text-amber-600 hover:text-amber-700" onClick={() => { setMergeSourceId(sec.id); setMergeDialogOpen(true); }}>
+                        Merge...
+                      </Button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+              {pagedSec.length === 0 && (
+                <tr>
+                  <td colSpan={5} className="text-center py-6 text-muted-foreground text-xs">No securities found matching search criteria.</td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        {totalPages > 1 && (
+          <div className="flex items-center justify-between border-t border-border pt-3">
+            <span className="text-xs text-muted-foreground">Showing {page * PAGE_SIZE + 1}–{Math.min(filteredSec.length, (page + 1) * PAGE_SIZE)} of {filteredSec.length}</span>
+            <div className="flex items-center gap-2">
+              <Button size="sm" variant="outline" onClick={() => setPage(p => Math.max(0, p - 1))} disabled={page === 0}>Previous</Button>
+              <span className="text-xs">Page {page + 1} of {totalPages}</span>
+              <Button size="sm" variant="outline" onClick={() => setPage(p => Math.min(totalPages - 1, p + 1))} disabled={page === totalPages - 1}>Next</Button>
+            </div>
+          </div>
+        )}
+
+        <EditSecurityDialog 
+          open={!!selectedSec} 
+          onOpenChange={(open) => !open && setSelectedSec(null)} 
+          security={selectedSec}
+          onSave={async (updatedSec) => {
+            await apiFetch(`/db/securities/${updatedSec.id}`, {
+              method: 'PATCH',
+              body: JSON.stringify(updatedSec)
+            });
+            queryClient.invalidateQueries({ queryKey: ['securities'] });
+            setSelectedSec(null);
+            toast({ title: `Saved security details for ${updatedSec.symbol}` });
+          }}
+        />
+
+        <Dialog open={mergeDialogOpen} onOpenChange={setMergeDialogOpen}>
+          <DialogContent className="max-w-[480px]">
+            <DialogHeader>
+              <DialogTitle>Merge Securities</DialogTitle>
+              <CardDescription>Merge transactions and price caches of a duplicate security entry into another.</CardDescription>
+            </DialogHeader>
+            <div className="py-2 space-y-4">
+              <div className="space-y-1">
+                <Label className="text-xs">Source Security (will be DELETED)</Label>
+                <SearchableSelect 
+                  options={securities.map(s => ({ value: s.id, label: `${s.symbol} — ${s.name}` }))}
+                  value={mergeSourceId}
+                  onValueChange={setMergeSourceId}
+                  placeholder="Select source..."
+                  searchPlaceholder="Search ticker/name..."
+                />
+              </div>
+
+              <div className="space-y-1">
+                <Label className="text-xs">Destination Security (will REMAIN)</Label>
+                <SearchableSelect 
+                  options={securities.filter(s => s.id !== mergeSourceId).map(s => ({ value: s.id, label: `${s.symbol} — ${s.name}` }))}
+                  value={mergeDestId}
+                  onValueChange={setMergeDestId}
+                  placeholder="Select destination..."
+                  searchPlaceholder="Search ticker/name..."
+                />
+              </div>
+
+              {sourceSec && destSec && (
+                <div className="space-y-2 border-t pt-3">
+                  <Label className="text-xs font-semibold">Merge Naming Option</Label>
+                  <div className="space-y-2 text-xs">
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input 
+                        type="radio" 
+                        name="nameOption" 
+                        checked={mergeNameOption === 'destination'} 
+                        onChange={() => setMergeNameOption('destination')}
+                        className="h-4 w-4"
+                      />
+                      <span>Keep Destination details: <b>{destSec.name} ({destSec.symbol})</b></span>
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input 
+                        type="radio" 
+                        name="nameOption" 
+                        checked={mergeNameOption === 'source'} 
+                        onChange={() => setMergeNameOption('source')}
+                        className="h-4 w-4"
+                      />
+                      <span>Keep Source details: <b>{sourceSec.name} ({sourceSec.symbol})</b></span>
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input 
+                        type="radio" 
+                        name="nameOption" 
+                        checked={mergeNameOption === 'new'} 
+                        onChange={() => setMergeNameOption('new')}
+                        className="h-4 w-4"
+                      />
+                      <span>Use brand new name and symbol</span>
+                    </label>
+                  </div>
+
+                  {mergeNameOption === 'new' && (
+                    <div className="grid grid-cols-2 gap-3 pl-6 pt-1">
+                      <div className="space-y-1">
+                        <Label className="text-[10px]">New Ticker</Label>
+                        <Input value={mergeNewSymbol} onChange={e => setMergeNewSymbol(e.target.value.toUpperCase())} placeholder="e.g. VBAL.TO" className="h-8 text-xs" />
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-[10px]">New Name</Label>
+                        <Input value={mergeNewName} onChange={e => setMergeNewName(e.target.value)} placeholder="e.g. Vanguard Balanced ETF" className="h-8 text-xs" />
+                      </div>
+                    </div>
+                  )}
+                  
+                  <div className="bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900 p-3 rounded text-[11px] text-amber-800 dark:text-amber-300">
+                    <p className="font-semibold mb-1">⚠️ Warning on merge:</p>
+                    All historical transactions referencing <b>{sourceSec.symbol}</b> will be updated to point to <b>{destSec.symbol}</b>. The security <b>{sourceSec.symbol}</b> will be deleted from the database.
+                  </div>
+
+                  <div className="space-y-1 pt-2">
+                    <Label className="text-[10px] text-destructive font-semibold">Type "MERGE" in all caps to confirm:</Label>
+                    <Input value={mergeConfirmText} onChange={e => setMergeConfirmText(e.target.value)} placeholder="MERGE" className="h-8 text-xs border-destructive/30" />
+                  </div>
+                </div>
+              )}
+            </div>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => { setMergeDialogOpen(false); setMergeConfirmText(''); }}>Cancel</Button>
+              <Button 
+                variant="destructive" 
+                onClick={handleMerge} 
+                disabled={!mergeSourceId || !mergeDestId || mergeConfirmText !== 'MERGE' || (mergeNameOption === 'new' && (!mergeNewName.trim() || !mergeNewSymbol.trim()))}
+              >
+                Merge Securities
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      </CardContent>
+    </Card>
+  );
+}
+
+// -------------------------------------------------------------
+// AUDIT TRAIL LOG VIEWER MODAL
+// -------------------------------------------------------------
+function AuditTrailModal({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  const { data: rawLogs = [], isLoading } = useQuery({
+    queryKey: ['auditTrail'],
+    queryFn: () => apiFetch('/db/auditTrail?sort=-timestamp')
+  });
+
+  const [search, setSearch] = useState('');
+  const [actionFilter, setActionFilter] = useState('all');
+  const [tableFilter, setTableFilter] = useState('all');
+  const [selectedLog, setSelectedLog] = useState<any>(null);
+
+  const filteredLogs = useMemo(() => {
+    return rawLogs.filter((log: any) => {
+      if (actionFilter !== 'all' && log.action !== actionFilter) return false;
+      if (tableFilter !== 'all' && log.tableName !== tableFilter) return false;
+      
+      const q = search.toLowerCase().trim();
+      if (q) {
+        const usernameMatch = log.username ? log.username.toLowerCase().includes(q) : false;
+        const tableMatch = log.tableName.toLowerCase().includes(q);
+        const actionMatch = log.action.toLowerCase().includes(q);
+        const idMatch = log.recordId.toLowerCase().includes(q);
+        const oldMatch = log.oldData ? log.oldData.toLowerCase().includes(q) : false;
+        const newMatch = log.newData ? log.newData.toLowerCase().includes(q) : false;
+        
+        return usernameMatch || tableMatch || actionMatch || idMatch || oldMatch || newMatch;
+      }
+      
+      return true;
+    });
+  }, [rawLogs, search, actionFilter, tableFilter]);
+
+  const uniqueTables = useMemo(() => {
+    return Array.from(new Set(rawLogs.map((l: any) => l.tableName))).sort() as string[];
+  }, [rawLogs]);
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-[90vw] md:max-w-[80vw] max-h-[90vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle className="text-lg font-bold flex items-center gap-2">
+            <RefreshCw className="h-5 w-5 text-primary" /> Database Audit Trail
+          </DialogTitle>
+          <CardDescription>View historical database mutations, record creations, updates, and deletions.</CardDescription>
+        </DialogHeader>
+
+        <div className="space-y-4 py-2">
+          {/* Filters */}
+          <div className="flex flex-wrap items-center gap-3">
+            <Input 
+              placeholder="Search username, table, record details..."
+              value={search}
+              onChange={e => setSearch(e.target.value)}
+              className="h-8 text-xs w-64 bg-background"
+            />
+            <Select value={actionFilter} onValueChange={setActionFilter}>
+              <SelectTrigger className="h-8 text-xs w-36"><SelectValue placeholder="All Actions" /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Actions</SelectItem>
+                <SelectItem value="insert">Insert</SelectItem>
+                <SelectItem value="update">Update</SelectItem>
+                <SelectItem value="delete">Delete</SelectItem>
+                <SelectItem value="bulk_insert">Bulk Insert</SelectItem>
+                <SelectItem value="bulk_update">Bulk Update</SelectItem>
+                <SelectItem value="bulk_delete">Bulk Delete</SelectItem>
+              </SelectContent>
+            </Select>
+            <Select value={tableFilter} onValueChange={setTableFilter}>
+              <SelectTrigger className="h-8 text-xs w-44"><SelectValue placeholder="All Tables" /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Tables</SelectItem>
+                {uniqueTables.map(t => <SelectItem key={t} value={t}>{t}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
+
+          {/* Table */}
+          <div className="rounded-md border overflow-x-auto max-h-[50vh] custom-scrollbar">
+            <table className="w-full text-xs text-left">
+              <thead className="bg-muted text-muted-foreground sticky top-0">
+                <tr>
+                  <th className="px-3 py-2">Timestamp</th>
+                  <th className="px-3 py-2">Username</th>
+                  <th className="px-3 py-2">Action</th>
+                  <th className="px-3 py-2">Table</th>
+                  <th className="px-3 py-2">Record ID</th>
+                  <th className="px-3 py-2 text-right">Details</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y text-foreground/90">
+                {isLoading ? (
+                  <tr><td colSpan={6} className="text-center py-8 text-muted-foreground">Loading audit logs...</td></tr>
+                ) : filteredLogs.length === 0 ? (
+                  <tr><td colSpan={6} className="text-center py-8 text-muted-foreground">No audit entries found matching filters.</td></tr>
+                ) : (
+                  filteredLogs.map((log: any) => (
+                    <tr key={log.id} className="hover:bg-muted/30">
+                      <td className="px-3 py-2 font-mono whitespace-nowrap">{new Date(log.timestamp).toLocaleString()}</td>
+                      <td className="px-3 py-2 font-medium">{log.username || 'System'}</td>
+                      <td className="px-3 py-2">
+                        <Badge variant="outline" className={cn(
+                          "text-[10px] px-1.5 py-0.5 border-0 font-medium",
+                          log.action === 'insert' || log.action === 'bulk_insert' ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/20 dark:text-emerald-400" :
+                          log.action === 'update' || log.action === 'bulk_update' ? "bg-blue-50 text-blue-700 dark:bg-blue-950/20 dark:text-blue-400" :
+                          "bg-rose-50 text-rose-700 dark:bg-rose-950/20 dark:text-rose-400"
+                        )}>{log.action}</Badge>
+                      </td>
+                      <td className="px-3 py-2 font-mono font-semibold">{log.tableName}</td>
+                      <td className="px-3 py-2 font-mono text-[10px] truncate max-w-[120px]" title={log.recordId}>{log.recordId}</td>
+                      <td className="px-3 py-2 text-right">
+                        {(log.oldData || log.newData) && (
+                          <Button size="sm" variant="ghost" className="h-6 text-[10px]" onClick={() => setSelectedLog(log)}>
+                            View Diff
+                          </Button>
+                        )}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => onOpenChange(false)}>Close</Button>
+        </DialogFooter>
+      </DialogContent>
+
+      {/* Diffs Dialog */}
+      <Dialog open={!!selectedLog} onOpenChange={open => !open && setSelectedLog(null)}>
+        <DialogContent className="max-w-[70vw] max-h-[80vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>State Comparison (Diff)</DialogTitle>
+            <CardDescription className="font-mono">
+              Action: {selectedLog?.action} | Table: {selectedLog?.tableName} | ID: {selectedLog?.recordId}
+            </CardDescription>
+          </DialogHeader>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 py-4">
+            <div className="space-y-1.5 font-medium">
+              <Label className="text-xs font-bold text-rose-600">Old Record State (Before)</Label>
+              <pre className="bg-rose-50 dark:bg-rose-950/20 text-rose-700 dark:text-rose-400 p-3 rounded-lg text-[10px] font-mono overflow-auto max-h-[450px]">
+                {selectedLog?.oldData ? JSON.stringify(JSON.parse(selectedLog.oldData), null, 2) : '— No Old Data (New Creation) —'}
+              </pre>
+            </div>
+            <div className="space-y-1.5 font-medium">
+              <Label className="text-xs font-bold text-emerald-600">New Record State (After)</Label>
+              <pre className="bg-emerald-50 dark:bg-emerald-950/20 text-emerald-700 dark:text-emerald-400 p-3 rounded-lg text-[10px] font-mono overflow-auto max-h-[450px]">
+                {selectedLog?.newData ? JSON.stringify(JSON.parse(selectedLog.newData), null, 2) : '— No New Data (Deletion) —'}
+              </pre>
+            </div>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setClearDialog(false)}>Cancel</Button>
-            <Button variant="destructive" onClick={clearData} disabled={clearing || (clearScope.type !== 'all' && !clearScope.id)} data-testid="button-confirm-clear">
-              {clearing ? 'Clearing...' : 'Yes, Delete Selected'}
-            </Button>
+            <Button variant="outline" onClick={() => setSelectedLog(null)}>Back to Logs</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
+    </Dialog>
   );
 }

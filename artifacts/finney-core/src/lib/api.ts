@@ -19,6 +19,10 @@ export async function apiFetch(endpoint: string, options: RequestInit = {}) {
 
   if (!response.ok) {
     const errorData = await response.json().catch(() => ({}));
+    if (response.status === 401 || errorData.error === "Invalid token" || errorData.error === "Unauthorized") {
+      localStorage.removeItem("finney_token");
+      window.location.href = "/login";
+    }
     throw new Error(errorData.error || `Request failed: ${response.statusText}`);
   }
 

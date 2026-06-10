@@ -4,7 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useState, useMemo, useEffect, useCallback } from 'react';
 import { db, type LedgerTransaction, type LedgerSplit } from '@/lib/db';
 import { formatCurrency } from '@/lib/csvUtils';
-import { Plus, Pencil, Trash2, ReceiptText, ArrowRightLeft, Search, Filter, ChevronDown, ChevronUp, ArrowUpDown, SlidersHorizontal, X, Check, ChevronsUpDown } from 'lucide-react';
+import { Plus, Pencil, Trash2, ReceiptText, ArrowRightLeft, Search, Filter, ChevronDown, ChevronUp, ArrowUpDown, SlidersHorizontal, X, Check, ChevronsUpDown, Copy, Undo2 } from 'lucide-react';
 import { Link } from 'wouter';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -19,7 +19,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Command, CommandInput, CommandList, CommandEmpty, CommandGroup, CommandItem } from '@/components/ui/command';
 import { cn } from '@/lib/utils';
 import { Checkbox } from '@/components/ui/checkbox';
-
+import { SearchableSelect } from '@/components/SearchableSelect';
 
 type SplitForm = { categoryId: string; amount: number; memo: string; accountId?: string };
 type TransactionForm = {
@@ -50,6 +50,16 @@ export default function Ledger() {
   const [payeeFilter, setPayeeFilter] = useState<string>('all');
   const [categoryOpen, setCategoryOpen] = useState(false);
   const [payeeOpen, setPayeeOpen] = useState(false);
+  const [addAnother, setAddAnother] = useState(false);
+  
+  // Undo state
+  const [lastMutation, setLastMutation] = useState<{
+    type: 'add' | 'edit' | 'delete';
+    tx: LedgerTransaction;
+    oldTx?: LedgerTransaction;
+    splits?: LedgerSplit[];
+    oldSplits?: LedgerSplit[];
+  } | null>(null);
   
   // Advanced filters
   const [advancedSearchOpen, setAdvancedSearchOpen] = useState(false);
@@ -71,8 +81,6 @@ export default function Ledger() {
   const [bulkCategoryOpen, setBulkCategoryOpen] = useState(false);
   const [bulkPayeeOpen, setBulkPayeeOpen] = useState(false);
   const [bulkPayeeSearch, setBulkPayeeSearch] = useState('');
-
-
 
   const accounts = useAccounts().data || [];
   const categories = useCategories().data || [];
@@ -195,7 +203,6 @@ export default function Ledger() {
       if (valA < valB) return sortDir === 'asc' ? -1 : 1;
       if (valA > valB) return sortDir === 'asc' ? 1 : -1;
       
-      // Secondary sort by date desc if sorted by something else
       if (sortCol !== 'date') {
         return new Date(b.date).getTime() - new Date(a.date).getTime();
       }
@@ -333,7 +340,6 @@ export default function Ledger() {
     }
   };
 
-
   function openNew() {
     const sortedTxs = [...transactions].sort((a, b) => {
       const dateCompare = b.date.localeCompare(a.date);
@@ -377,17 +383,78 @@ export default function Ledger() {
     setDialog({ open: true, editing: t, editingSplits: txSplits });
   }
 
+  function duplicateTx(t: LedgerTransaction) {
+    const txSplits = splits.filter(s => s.transactionId === t.id);
+    setForm({
+      accountId: t.accountId,
+      date: t.date,
+      payee: t.payee,
+      amount: t.amount,
+      categoryId: t.isSplit ? 'split' : (t.transferAccountId ? 'transfer' : (t.categoryId || '')),
+      transferAccountId: t.transferAccountId || '',
+      memo: t.memo || '',
+      status: t.status as any,
+      splits: txSplits.map(s => ({ categoryId: s.categoryId, amount: s.amount, memo: s.memo || '' })),
+    });
+    setDialog({ open: true }); // Editing is undefined, making it a new record
+    toast({ title: 'Pre-filled for duplication' });
+  }
+
+  async function handleUndo() {
+    if (!lastMutation) return;
+    const { type, tx, oldTx, splits: mSplits, oldSplits } = lastMutation;
+    try {
+      if (type === 'add') {
+        await db.ledgerTransactions.delete(tx.id);
+        await db.ledgerSplits.where('transactionId').equals(tx.id).delete();
+        toast({ title: 'Undo successful: Transaction removed' });
+      } else if (type === 'edit' && oldTx) {
+        await db.ledgerTransactions.update(oldTx.id, oldTx);
+        // Delete current splits
+        await db.ledgerSplits.where('transactionId').equals(tx.id).delete();
+        // Restore old splits
+        if (oldSplits) {
+          for (const s of oldSplits) {
+            await db.ledgerSplits.add(s);
+          }
+        }
+        toast({ title: 'Undo successful: Reverted transaction changes' });
+      } else if (type === 'delete') {
+        await db.ledgerTransactions.add(tx);
+        if (mSplits) {
+          for (const s of mSplits) {
+            await db.ledgerSplits.add(s);
+          }
+        }
+        toast({ title: 'Undo successful: Restored deleted transaction' });
+      }
+
+      await queryClient.invalidateQueries({ queryKey: ['ledgerTransactions'] });
+      await queryClient.invalidateQueries({ queryKey: ['ledgerSplits'] });
+      await queryClient.invalidateQueries({ queryKey: ['accounts'] });
+      setLastMutation(null);
+    } catch (err: any) {
+      toast({ title: 'Undo failed', description: err.message, variant: 'destructive' });
+    }
+  }
+
   async function remove(t: LedgerTransaction) {
     if (!confirm('Are you sure you want to delete this transaction?')) return;
     try {
+      const txSplits = splits.filter(s => s.transactionId === t.id);
       if (t.isSplit) {
-        const txSplits = splits.filter(s => s.transactionId === t.id);
         for (const s of txSplits) {
           await db.ledgerSplits.delete(s.id);
         }
       }
       await db.ledgerTransactions.delete(t.id);
       
+      setLastMutation({
+        type: 'delete',
+        tx: t,
+        splits: txSplits
+      });
+
       await queryClient.invalidateQueries({ queryKey: ['ledgerTransactions'] });
       await queryClient.invalidateQueries({ queryKey: ['ledgerSplits'] });
       await queryClient.invalidateQueries({ queryKey: ['accounts'] });
@@ -434,7 +501,7 @@ export default function Ledger() {
     }
     
     try {
-      const txData: Omit<LedgerTransaction, 'id' | 'createdAt'> = {
+      const txData: any = {
         accountId: form.accountId,
         date: form.date,
         payee: form.payee,
@@ -448,6 +515,7 @@ export default function Ledger() {
       };
       
       const txId = dialog.editing?.id || crypto.randomUUID();
+      const currentSplits = splits.filter(s => s.transactionId === txId);
       
       if (dialog.editing) {
         await db.ledgerTransactions.update(txId, txData);
@@ -456,11 +524,23 @@ export default function Ledger() {
             await db.ledgerSplits.delete(s.id);
           }
         }
+        setLastMutation({
+          type: 'edit',
+          tx: { id: txId, ...txData },
+          oldTx: dialog.editing,
+          oldSplits: dialog.editingSplits
+        });
       } else {
-        await db.ledgerTransactions.add({
+        const newTx = {
           id: txId,
           ...txData,
           createdAt: new Date().toISOString(),
+        };
+        await db.ledgerTransactions.add(newTx);
+        setLastMutation({
+          type: 'add',
+          tx: newTx,
+          splits: isSplit ? form.splits.map(s => ({ id: '', transactionId: txId, categoryId: s.categoryId, amount: s.amount, memo: s.memo })) : undefined
         });
       }
       
@@ -480,15 +560,24 @@ export default function Ledger() {
       await queryClient.invalidateQueries({ queryKey: ['ledgerSplits'] });
       await queryClient.invalidateQueries({ queryKey: ['accounts'] });
       
-      clearDraft();
-      setDialog({ open: false });
-      toast({ title: dialog.editing ? 'Transaction updated' : 'Transaction added' });
+      if (addAnother) {
+        setForm(f => ({
+          ...defaultTxForm,
+          accountId: f.accountId,
+          date: f.date,
+          categoryId: f.categoryId,
+          transferAccountId: f.transferAccountId
+        }));
+        toast({ title: 'Saved. Ready for next transaction.' });
+      } else {
+        clearDraft();
+        setDialog({ open: false });
+      }
     } catch (e: any) {
       toast({ title: 'Error saving transaction', description: e.message, variant: 'destructive' });
     }
   }
 
-// ... skipped down to UI ...
   return (
     <div className="p-6 space-y-5 h-full flex flex-col">
       <div className="flex items-center justify-between">
@@ -512,6 +601,12 @@ export default function Ledger() {
           <p className="text-muted-foreground text-sm">All transactions across your accounts</p>
         </div>
         <div className="flex gap-2">
+          {lastMutation && (
+            <Button size="sm" variant="outline" onClick={handleUndo} className="border-amber-500 text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/20 flex items-center gap-1.5">
+              <Undo2 className="h-3.5 w-3.5" />
+              Undo Last ({lastMutation.type})
+            </Button>
+          )}
           <Button size="sm" variant="outline" asChild>
             <Link href="/import">Import Transactions</Link>
           </Button>
@@ -805,51 +900,18 @@ export default function Ledger() {
         )}
       </div>
 
-      {isFiltered && (
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div className="bg-emerald-50/50 dark:bg-emerald-950/10 border border-emerald-100 dark:border-emerald-900/50 p-3 rounded-lg shadow-sm">
-            <p className="text-[10px] text-emerald-800 dark:text-emerald-400 font-bold uppercase tracking-wider">Filtered Inflow</p>
-            <div className="text-sm font-bold text-emerald-600 dark:text-emerald-400 font-mono mt-1">
-              {Object.entries(filteredInflow).map(([ccy, val]) => (
-                <div key={ccy}>{formatCurrency(val, ccy as any)}</div>
-              ))}
-              {Object.keys(filteredInflow).length === 0 && <div>{formatCurrency(0, 'CAD')}</div>}
-            </div>
-          </div>
-          <div className="bg-rose-50/50 dark:bg-rose-950/10 border border-rose-100 dark:border-rose-900/50 p-3 rounded-lg shadow-sm">
-            <p className="text-[10px] text-rose-800 dark:text-rose-400 font-bold uppercase tracking-wider">Filtered Outflow</p>
-            <div className="text-sm font-bold text-rose-600 dark:text-rose-400 font-mono mt-1">
-              {Object.entries(filteredOutflow).map(([ccy, val]) => (
-                <div key={ccy}>{formatCurrency(val, ccy as any)}</div>
-              ))}
-              {Object.keys(filteredOutflow).length === 0 && <div>{formatCurrency(0, 'CAD')}</div>}
-            </div>
-          </div>
-          <div className="bg-blue-50/50 dark:bg-blue-950/10 border border-blue-100 dark:border-blue-900/50 p-3 rounded-lg shadow-sm">
-            <p className="text-[10px] text-blue-800 dark:text-blue-400 font-bold uppercase tracking-wider">Filtered Net Change</p>
-            <div className="text-sm font-bold text-blue-600 dark:text-blue-400 font-mono mt-1">
-              {Object.entries(subTotals).map(([ccy, val]) => (
-                <div key={ccy}>{formatCurrency(val, ccy as any)}</div>
-              ))}
-              {Object.keys(subTotals).length === 0 && <div>{formatCurrency(0, 'CAD')}</div>}
-            </div>
-          </div>
-        </div>
-      )}
-
       {selectedTxIds.size > 0 && (
         <div className="bg-blue-50/40 border border-blue-200 dark:border-blue-800/60 dark:bg-blue-950/10 p-4 rounded-lg flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-sm animate-in fade-in duration-200">
           <div className="flex items-center gap-2">
             <span className="font-semibold text-sm text-blue-800 dark:text-blue-300">
               {filteredTx.filter(t => selectedTxIds.has(t.id)).length} of {selectedTxIds.size} selected transactions match active filters
             </span>
-            <Button variant="ghost" size="sm" className="h-7 text-xs text-blue-600 dark:text-blue-400" onClick={() => setSelectedTxIds(new Set())}>
+            <Button variant="ghost" size="sm" className="h-7 text-xs text-blue-600 dark:text-blue-400 font-semibold" onClick={() => setSelectedTxIds(new Set())}>
               Clear selection
             </Button>
           </div>
           
           <div className="flex flex-wrap items-center gap-4 md:gap-6">
-            {/* Date Checkbox & Input */}
             <div className="flex items-center gap-2">
               <Checkbox 
                 id="bulk-edit-date" 
@@ -867,7 +929,6 @@ export default function Ledger() {
               )}
             </div>
 
-            {/* Payee Checkbox & Popover Search */}
             <div className="flex items-center gap-2">
               <Checkbox 
                 id="bulk-edit-payee" 
@@ -876,69 +937,18 @@ export default function Ledger() {
               />
               <Label htmlFor="bulk-edit-payee" className="text-xs font-semibold text-muted-foreground select-none cursor-pointer">Payee</Label>
               {bulkFields.payee && (
-                <Popover open={bulkPayeeOpen} onOpenChange={setBulkPayeeOpen}>
-                  <PopoverTrigger asChild>
-                    <Button
-                      variant="outline"
-                      role="combobox"
-                      aria-expanded={bulkPayeeOpen}
-                      className="w-[180px] h-8 justify-between text-left font-normal text-xs"
-                    >
-                      <span className="truncate">
-                        {bulkValues.payee || 'Select Payee'}
-                      </span>
-                      <ChevronsUpDown className="ml-2 h-3.5 w-3.5 shrink-0 opacity-50" />
-                    </Button>
-                  </PopoverTrigger>
-                  <PopoverContent className="w-[200px] p-0" align="start">
-                    <Command>
-                      <CommandInput 
-                        placeholder="Search payees..." 
-                        value={bulkPayeeSearch}
-                        onValueChange={setBulkPayeeSearch}
-                      />
-                      <CommandList>
-                        <CommandEmpty>No payee found.</CommandEmpty>
-                        <CommandGroup className="max-h-[300px] overflow-y-auto">
-                          {bulkPayeeSearch.trim() && !uniquePayees.includes(bulkPayeeSearch.trim()) && (
-                            <CommandItem
-                              value={bulkPayeeSearch.trim()}
-                              onSelect={() => {
-                                setBulkValues(prev => ({ ...prev, payee: bulkPayeeSearch.trim() }));
-                                setBulkPayeeOpen(false);
-                              }}
-                            >
-                              <Plus className="mr-2 h-4 w-4 text-primary" />
-                              Use custom: "{bulkPayeeSearch.trim()}"
-                            </CommandItem>
-                          )}
-                          {uniquePayees.map((p) => (
-                            <CommandItem
-                              key={p}
-                              value={p}
-                              onSelect={() => {
-                                setBulkValues(prev => ({ ...prev, payee: p }));
-                                setBulkPayeeOpen(false);
-                              }}
-                            >
-                              <Check
-                                className={cn(
-                                  "mr-2 h-4 w-4",
-                                  bulkValues.payee === p ? "opacity-100" : "opacity-0"
-                                )}
-                              />
-                              <span className="truncate">{p}</span>
-                            </CommandItem>
-                          ))}
-                        </CommandGroup>
-                      </CommandList>
-                    </Command>
-                  </PopoverContent>
-                </Popover>
+                <div className="w-[180px]">
+                  <SearchableSelect
+                    options={uniquePayees.map(p => ({ value: p, label: p }))}
+                    value={bulkValues.payee}
+                    onValueChange={v => setBulkValues(prev => ({ ...prev, payee: v }))}
+                    allowCustom
+                    placeholder="Select or type..."
+                  />
+                </div>
               )}
             </div>
 
-            {/* Category Checkbox & Popover Search */}
             <div className="flex items-center gap-2">
               <Checkbox 
                 id="bulk-edit-category" 
@@ -947,97 +957,178 @@ export default function Ledger() {
               />
               <Label htmlFor="bulk-edit-category" className="text-xs font-semibold text-muted-foreground select-none cursor-pointer">Category</Label>
               {bulkFields.category && (
-                <Popover open={bulkCategoryOpen} onOpenChange={setBulkCategoryOpen}>
-                  <PopoverTrigger asChild>
-                    <Button
-                      variant="outline"
-                      role="combobox"
-                      aria-expanded={bulkCategoryOpen}
-                      className="w-[180px] h-8 justify-between text-left font-normal text-xs"
-                    >
-                      <span className="truncate">
-                        {bulkValues.categoryId === 'uncategorized'
-                          ? 'Uncategorized'
-                          : categories.find(c => c.id === bulkValues.categoryId)
-                            ? (() => {
-                                const c = categories.find(c => c.id === bulkValues.categoryId)!;
-                                return c.group === c.name ? c.name : `${c.group}:${c.name}`;
-                              })()
-                            : 'Select Category'}
-                      </span>
-                      <ChevronsUpDown className="ml-2 h-3.5 w-3.5 shrink-0 opacity-50" />
-                    </Button>
-                  </PopoverTrigger>
-                  <PopoverContent className="w-[200px] p-0" align="start">
-                    <Command>
-                      <CommandInput placeholder="Search categories..." />
-                      <CommandList>
-                        <CommandEmpty>No category found.</CommandEmpty>
-                        <CommandGroup className="max-h-[300px] overflow-y-auto">
-                          <CommandItem
-                            value="uncategorized"
-                            onSelect={() => {
-                              setBulkValues(prev => ({ ...prev, categoryId: 'uncategorized' }));
-                              setBulkCategoryOpen(false);
-                            }}
-                          >
-                            <Check
-                              className={cn(
-                                "mr-2 h-4 w-4",
-                                bulkValues.categoryId === 'uncategorized' ? "opacity-100" : "opacity-0"
-                              )}
-                            />
-                            Uncategorized
-                          </CommandItem>
-                          {sortedCategoriesForDropdown.map((c) => (
-                            <CommandItem
-                              key={c.id}
-                              value={`${c.group}:${c.name}`}
-                              onSelect={() => {
-                                setBulkValues(prev => ({ ...prev, categoryId: c.id }));
-                                setBulkCategoryOpen(false);
-                              }}
-                            >
-                              <Check
-                                className={cn(
-                                  "mr-2 h-4 w-4",
-                                  bulkValues.categoryId === c.id ? "opacity-100" : "opacity-0"
-                                )}
-                              />
-                              <span className="truncate">
-                                {c.group === c.name ? c.name : `${c.group}:${c.name}`}
-                              </span>
-                            </CommandItem>
-                          ))}
-                        </CommandGroup>
-                      </CommandList>
-                    </Command>
-                  </PopoverContent>
-                </Popover>
+                <div className="w-[180px]">
+                  <SearchableSelect
+                    options={[
+                      { value: 'uncategorized', label: 'Uncategorized (Clear)' },
+                      ...sortedCategoriesForDropdown.map(c => ({
+                        value: c.id,
+                        label: c.group === c.name ? c.name : `${c.group}:${c.name}`
+                      }))
+                    ]}
+                    value={bulkValues.categoryId}
+                    onValueChange={v => setBulkValues(prev => ({ ...prev, categoryId: v }))}
+                    placeholder="Select category..."
+                  />
+                </div>
               )}
             </div>
-
+            
             <Button 
               size="sm" 
-              className="h-8 text-xs" 
+              className="h-8" 
+              onClick={handleBulkUpdate}
               disabled={
                 filteredTx.filter(t => selectedTxIds.has(t.id)).length === 0 ||
-                !Object.values(bulkFields).some(Boolean) ||
-                (bulkFields.date && !bulkValues.date) ||
-                (bulkFields.payee && !bulkValues.payee.trim()) ||
-                (bulkFields.category && !bulkValues.categoryId)
+                (!bulkFields.date && !bulkFields.payee && !bulkFields.category)
               }
-              onClick={handleBulkUpdate}
             >
-              Apply Bulk Changes
+              Apply Changes
             </Button>
           </div>
         </div>
       )}
 
+      {/* Summary Stats Cards */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <Card className="shadow-xs bg-muted/20">
+          <CardContent className="p-4 flex flex-col">
+            <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest">Inflow</span>
+            <div className="flex gap-4 mt-1">
+              {Object.entries(filteredInflow).map(([ccy, val]) => (
+                <span key={ccy} className="text-lg font-bold text-emerald-600 dark:text-emerald-400 font-mono">
+                  {formatCurrency(val, ccy as any)}
+                </span>
+              ))}
+              {Object.keys(filteredInflow).length === 0 && (
+                <span className="text-lg font-bold text-muted-foreground font-mono">{formatCurrency(0, 'CAD')}</span>
+              )}
+            </div>
+          </CardContent>
+        </Card>
+        <Card className="shadow-xs bg-muted/20">
+          <CardContent className="p-4 flex flex-col">
+            <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest">Outflow</span>
+            <div className="flex gap-4 mt-1">
+              {Object.entries(filteredOutflow).map(([ccy, val]) => (
+                <span key={ccy} className="text-lg font-bold text-rose-600 dark:text-rose-400 font-mono">
+                  {formatCurrency(val, ccy as any)}
+                </span>
+              ))}
+              {Object.keys(filteredOutflow).length === 0 && (
+                <span className="text-lg font-bold text-muted-foreground font-mono">{formatCurrency(0, 'CAD')}</span>
+              )}
+            </div>
+          </CardContent>
+        </Card>
+        <Card className="shadow-xs bg-muted/20">
+          <CardContent className="p-4 flex flex-col">
+            <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest">Net Change</span>
+            <div className="flex gap-4 mt-1">
+              {Object.entries(subTotals).map(([ccy, val]) => (
+                <span key={ccy} className={cn("text-lg font-bold font-mono", val >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400")}>
+                  {val >= 0 ? '+' : ''}{formatCurrency(val, ccy as any)}
+                </span>
+              ))}
+              {Object.keys(subTotals).length === 0 && (
+                <span className="text-lg font-bold text-muted-foreground font-mono">{formatCurrency(0, 'CAD')}</span>
+              )}
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Grid Container */}
+      <div className="flex-1 rounded-lg border border-border overflow-hidden bg-card">
+        <div className="h-full overflow-auto custom-scrollbar" style={{ maxHeight: "calc(100vh - 380px)" }}>
+          <table className="w-full text-sm relative">
+            <thead className="sticky top-0 bg-muted/95 backdrop-blur-xs z-10">
+              <tr className="border-b border-border text-xs font-semibold text-muted-foreground text-left">
+                <th className="px-4 py-3 text-center w-28">Actions</th>
+                <th className="px-4 py-3 text-left">Date</th>
+                <th className="px-4 py-3 text-left">Account</th>
+                <th className="px-4 py-3 text-left">Payee / Memo</th>
+                <th className="px-4 py-3 text-left">Category</th>
+                <th className="px-4 py-3 text-right">Amount</th>
+                <th className="px-4 py-3 text-right w-16">Delete</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border/50">
+              {paginatedTx.length === 0 && (
+                <tr>
+                  <td colSpan={7} className="text-center py-12 text-muted-foreground">No transactions found</td>
+                </tr>
+              )}
+              {paginatedTx.map(t => {
+                const acc = accMap.get(t.accountId);
+                const cat = catMap.get(t.categoryId || '');
+                const catDisplay = cat ? (cat.group === cat.name ? cat.name : `${cat.group}:${cat.name}`) : 'uncategorized';
+                
+                const isExpense = t.amount < 0;
+
+                return (
+                  <tr key={t.id} className="hover:bg-muted/30 transition-colors group">
+                    <td className="px-4 py-3 text-center">
+                      <div className="flex items-center justify-center gap-1">
+                        <Checkbox 
+                          checked={selectedTxIds.has(t.id)} 
+                          onCheckedChange={() => toggleSelect(t.id)}
+                          aria-label="Select row"
+                        />
+                        <Button variant="ghost" size="icon" className="h-7 w-7 opacity-0 group-hover:opacity-100 transition-opacity" onClick={() => {
+                            if ((t as any).isSplitItem) {
+                               const parent = transactions.find(x => x.id === (t as any).originalTransactionId);
+                               if (parent) openEdit(parent);
+                            } else {
+                               openEdit(t);
+                            }
+                          }} title="Edit">
+                          <Pencil className="h-3.5 w-3.5" />
+                        </Button>
+                        <Button variant="ghost" size="icon" className="h-7 w-7 text-blue-500 hover:text-blue-600 opacity-0 group-hover:opacity-100 transition-opacity" onClick={() => duplicateTx(t)} title="Duplicate">
+                          <Copy className="h-3.5 w-3.5" />
+                        </Button>
+                      </div>
+                    </td>
+                    <td className="px-4 py-3 whitespace-nowrap">{t.date}</td>
+                    <td className="px-4 py-3">{acc?.name || 'Unknown'}</td>
+                    <td className="px-4 py-3 font-medium">
+                      {t.payee}
+                      {t.memo && <div className="text-xs text-muted-foreground font-normal mt-0.5">{t.memo}</div>}
+                    </td>
+                    <td className="px-4 py-3">
+                      {t.isSplit ? (
+                        <Badge variant="outline" className="font-normal text-xs bg-slate-100 dark:bg-slate-800">Split</Badge>
+                      ) : t.transferAccountId ? (
+                        <Badge variant="secondary" className="font-normal text-xs flex w-fit items-center gap-1">
+                          <ArrowRightLeft className="h-3 w-3" /> Transfer
+                        </Badge>
+                      ) : (
+                        <span className="text-muted-foreground">{catDisplay}</span>
+                      )}
+                    </td>
+                    <td className={cn("px-4 py-3 text-right font-mono font-semibold", isExpense ? "text-rose-600 dark:text-rose-400" : "text-emerald-600 dark:text-emerald-400")}>
+                      {isExpense ? '' : '+'}{formatCurrency(t.amount, acc?.currency || 'CAD')}
+                    </td>
+                    <td className="px-4 py-3 text-right">
+                      <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive opacity-0 group-hover:opacity-100 transition-opacity" onClick={() => remove(t)}>
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Pagination Footer */}
       {totalPages > 1 && (
-        <div className="flex items-center justify-between">
-          <p className="text-xs text-muted-foreground">Showing {page * PAGE_SIZE + 1}–{Math.min((page + 1) * PAGE_SIZE, filteredTx.length)} of {filteredTx.length}</p>
+        <div className="flex items-center justify-between mt-2">
+          <p className="text-xs text-muted-foreground">
+            Showing {page * PAGE_SIZE + 1}–{Math.min((page + 1) * PAGE_SIZE, filteredTx.length)} of {filteredTx.length}
+          </p>
           <div className="flex gap-2">
             <Button variant="outline" size="sm" disabled={page === 0} onClick={() => setPage(p => p - 1)}>Previous</Button>
             <Button variant="outline" size="sm" disabled={page >= totalPages - 1} onClick={() => setPage(p => p + 1)}>Next</Button>
@@ -1045,188 +1136,42 @@ export default function Ledger() {
         </div>
       )}
 
-      <div className="flex-1 max-h-[calc(100vh-250px)] overflow-auto border rounded-lg bg-card relative">
-        <table className="w-full text-sm text-left relative">
-          <thead className="bg-muted/95 backdrop-blur supports-[backdrop-filter]:bg-muted/50 sticky top-0 z-20 shadow-sm text-muted-foreground font-medium">
-            <tr>
-              <th className="px-4 py-3 w-[85px] select-none text-center">
-                <div className="flex items-center justify-center gap-2">
-                  <Checkbox 
-                    checked={
-                      filteredTx.length > 0 && 
-                      filteredTx.every(t => selectedTxIds.has(t.id))
-                    }
-                    onCheckedChange={toggleSelectAll}
-                    aria-label="Select all"
-                  />
-                  <span className="text-[10px] uppercase font-bold text-muted-foreground">Edit</span>
-                </div>
-              </th>
-              <th className="px-4 py-3 cursor-pointer hover:bg-muted select-none group" onClick={() => handleSort('date')}>
-                <div className="flex items-center gap-1">
-                  Date
-                  {sortCol === 'date' ? (
-                    sortDir === 'asc' ? <ChevronUp className="h-3.5 w-3.5 text-primary" /> : <ChevronDown className="h-3.5 w-3.5 text-primary" />
-                  ) : (
-                    <ArrowUpDown className="h-3.5 w-3.5 opacity-0 group-hover:opacity-50" />
-                  )}
-                </div>
-              </th>
-              <th className="px-4 py-3 cursor-pointer hover:bg-muted select-none group" onClick={() => handleSort('account')}>
-                <div className="flex items-center gap-1">
-                  Account
-                  {sortCol === 'account' ? (
-                    sortDir === 'asc' ? <ChevronUp className="h-3.5 w-3.5 text-primary" /> : <ChevronDown className="h-3.5 w-3.5 text-primary" />
-                  ) : (
-                    <ArrowUpDown className="h-3.5 w-3.5 opacity-0 group-hover:opacity-50" />
-                  )}
-                </div>
-              </th>
-              <th className="px-4 py-3 cursor-pointer hover:bg-muted select-none group" onClick={() => handleSort('payee')}>
-                <div className="flex items-center gap-1">
-                  Payee
-                  {sortCol === 'payee' ? (
-                    sortDir === 'asc' ? <ChevronUp className="h-3.5 w-3.5 text-primary" /> : <ChevronDown className="h-3.5 w-3.5 text-primary" />
-                  ) : (
-                    <ArrowUpDown className="h-3.5 w-3.5 opacity-0 group-hover:opacity-50" />
-                  )}
-                </div>
-              </th>
-              <th className="px-4 py-3 cursor-pointer hover:bg-muted select-none group" onClick={() => handleSort('category')}>
-                <div className="flex items-center gap-1">
-                  Category
-                  {sortCol === 'category' ? (
-                    sortDir === 'asc' ? <ChevronUp className="h-3.5 w-3.5 text-primary" /> : <ChevronDown className="h-3.5 w-3.5 text-primary" />
-                  ) : (
-                    <ArrowUpDown className="h-3.5 w-3.5 opacity-0 group-hover:opacity-50" />
-                  )}
-                </div>
-              </th>
-              <th className="px-4 py-3 text-right cursor-pointer hover:bg-muted select-none group" onClick={() => handleSort('amount')}>
-                <div className="flex items-center justify-end gap-1">
-                  Amount
-                  {sortCol === 'amount' ? (
-                    sortDir === 'asc' ? <ChevronUp className="h-3.5 w-3.5 text-primary" /> : <ChevronDown className="h-3.5 w-3.5 text-primary" />
-                  ) : (
-                    <ArrowUpDown className="h-3.5 w-3.5 opacity-0 group-hover:opacity-50" />
-                  )}
-                </div>
-              </th>
-              <th className="px-4 py-3 text-right w-16"></th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-border">
-            {paginatedTx.length === 0 ? (
-              <tr>
-                <td colSpan={7} className="px-4 py-16 text-center text-muted-foreground">
-                  <ReceiptText className="h-8 w-8 mx-auto mb-2 opacity-40" />
-                  No transactions found.
-                </td>
-              </tr>
-            ) : paginatedTx.map(t => {
-              const acc = accMap.get(t.accountId);
-              const isExpense = t.amount < 0;
-              let catDisplay = '';
-              if (t.isSplit) {
-                catDisplay = 'Split';
-              } else if (t.transferAccountId) {
-                const trAcc = accMap.get(t.transferAccountId);
-                catDisplay = `Transfer ${isExpense ? 'to' : 'from'} ${trAcc?.name || 'Unknown'}`;
-              } else if (t.categoryId) {
-                const c = catMap.get(t.categoryId);
-                catDisplay = c ? (c.group === c.name ? c.name : `${c.group}:${c.name}`) : 'Uncategorized';
-              } else {
-                catDisplay = 'Uncategorized';
-              }
-
-              return (
-                <tr key={t.id} className="hover:bg-muted/30 transition-colors group">
-                  <td className="px-4 py-3 text-center">
-                    <div className="flex items-center justify-center gap-2">
-                      <Checkbox 
-                        checked={selectedTxIds.has(t.id)} 
-                        onCheckedChange={() => toggleSelect(t.id)}
-                        aria-label="Select row"
-                      />
-                      <Button variant="ghost" size="icon" className="h-7 w-7 opacity-0 group-hover:opacity-100 transition-opacity" onClick={() => {
-                          if ((t as any).isSplitItem) {
-                             const parent = transactions.find(x => x.id === (t as any).originalTransactionId);
-                             if (parent) openEdit(parent);
-                          } else {
-                             openEdit(t);
-                          }
-                        }}>
-                        <Pencil className="h-3.5 w-3.5" />
-                      </Button>
-                    </div>
-                  </td>
-                  <td className="px-4 py-3 whitespace-nowrap">{t.date}</td>
-                  <td className="px-4 py-3">{acc?.name || 'Unknown'}</td>
-                  <td className="px-4 py-3 font-medium">
-                    {t.payee}
-                    {t.memo && <div className="text-xs text-muted-foreground font-normal mt-0.5">{t.memo}</div>}
-                  </td>
-                  <td className="px-4 py-3">
-                    {t.isSplit ? (
-                      <Badge variant="outline" className="font-normal text-xs bg-slate-100 dark:bg-slate-800">Split</Badge>
-                    ) : t.transferAccountId ? (
-                      <Badge variant="secondary" className="font-normal text-xs flex w-fit items-center gap-1">
-                        <ArrowRightLeft className="h-3 w-3" /> Transfer
-                      </Badge>
-                    ) : (
-                      <span className="text-muted-foreground">{catDisplay}</span>
-                    )}
-                  </td>
-                  <td className={`px-4 py-3 text-right font-medium ${isExpense ? '' : 'text-emerald-600 dark:text-emerald-400'}`}>
-                    {formatCurrency(t.amount, acc?.currency || 'CAD')}
-                  </td>
-                  <td className="px-4 py-3 text-right">
-                    <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive opacity-0 group-hover:opacity-100 transition-opacity" onClick={() => remove(t)}>
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </Button>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-
+      {/* Add / Edit Dialog */}
       <Dialog open={dialog.open} onOpenChange={o => setDialog({ open: o })}>
-        <DialogContent className=" max-h-[90vh] overflow-y-auto">
+        <DialogContent className="max-w-[500px] max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{dialog.editing ? 'Edit Transaction' : 'New Transaction'}</DialogTitle>
           </DialogHeader>
+
+          {/* Account Context Visual Highlight Block */}
+          <div className="bg-purple-500/10 dark:bg-purple-500/20 border-2 border-purple-500/30 p-3.5 rounded-lg space-y-1.5 -mx-1 mt-1">
+            <Label className="text-purple-700 dark:text-purple-400 font-bold text-xs uppercase tracking-wider">Account</Label>
+            <Select value={form.accountId} onValueChange={v => setForm(f => ({ ...f, accountId: v }))}>
+              <SelectTrigger className="font-semibold text-foreground bg-background border-purple-500/30">
+                <SelectValue placeholder="Select account" />
+              </SelectTrigger>
+              <SelectContent>
+                {bankingAccounts.map(a => <SelectItem key={a.id} value={a.id} className="font-semibold">{a.name} ({a.currency})</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
+
           <div className="grid grid-cols-2 gap-4 py-4">
-            <div className="space-y-2">
-              <Label>Account</Label>
-              <Select value={form.accountId} onValueChange={v => setForm(f => ({ ...f, accountId: v }))}>
-                <SelectTrigger><SelectValue placeholder="Select account" /></SelectTrigger>
-                <SelectContent>
-                  {bankingAccounts.map(a => <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>)}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-2">
-              <Label>Date</Label>
-              <Input type="date" value={form.date} onChange={e => setForm(f => ({ ...f, date: e.target.value }))} />
-            </div>
             <div className="space-y-2 col-span-2">
               <Label>Payee</Label>
-              <Input value={form.payee} onChange={e => setForm(f => ({ ...f, payee: e.target.value }))} placeholder="Who or what is this transaction for?" />
+              <SearchableSelect
+                options={uniquePayees.map(p => ({ value: p, label: p }))}
+                value={form.payee}
+                onValueChange={v => setForm(f => ({ ...f, payee: v }))}
+                allowCustom
+                placeholder="Select or type payee..."
+                searchPlaceholder="Search payees..."
+              />
             </div>
             
             <div className="space-y-2">
-              <Label>Category</Label>
-              <Select value={form.categoryId} onValueChange={v => setForm(f => ({ ...f, categoryId: v }))}>
-                <SelectTrigger><SelectValue placeholder="Select category" /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="split">➗ Split Transaction...</SelectItem>
-                  <SelectItem value="transfer">🔄 Transfer to/from...</SelectItem>
-                  <div className="my-2 border-t" />
-                  {(categories || []).map(c => <SelectItem key={c.id} value={c.id}>{c.group === c.name ? c.name : `${c.group}:${c.name}`}</SelectItem>)}
-                </SelectContent>
-              </Select>
+              <Label>Date</Label>
+              <Input type="date" value={form.date} onChange={e => setForm(f => ({ ...f, date: e.target.value }))} />
             </div>
 
             <div className="space-y-2">
@@ -1239,15 +1184,34 @@ export default function Ledger() {
               <p className="text-[10px] text-muted-foreground">Tip: You can use math operators like 10+15</p>
             </div>
 
+            <div className="space-y-2 col-span-2">
+              <Label>Category</Label>
+              <SearchableSelect
+                options={[
+                  { value: 'split', label: '➗ Split Transaction...' },
+                  { value: 'transfer', label: '🔄 Transfer to/from...' },
+                  ...sortedCategoriesForDropdown.map(c => ({
+                    value: c.id,
+                    label: c.group === c.name ? c.name : `${c.group}:${c.name}`
+                  }))
+                ]}
+                value={form.categoryId}
+                onValueChange={v => setForm(f => ({ ...f, categoryId: v }))}
+                placeholder="Select category..."
+                searchPlaceholder="Search categories..."
+              />
+            </div>
+
             {form.categoryId === 'transfer' && (
               <div className="space-y-2 col-span-2 bg-muted/50 p-3 rounded-md border border-border/50">
                 <Label>Transfer Account</Label>
-                <Select value={form.transferAccountId} onValueChange={v => setForm(f => ({ ...f, transferAccountId: v }))}>
-                  <SelectTrigger><SelectValue placeholder="Select destination account" /></SelectTrigger>
-                  <SelectContent>
-                    {(accounts || []).filter(a => a.id !== form.accountId).map(a => <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>)}
-                  </SelectContent>
-                </Select>
+                <SearchableSelect
+                  options={(accounts || []).filter(a => a.id !== form.accountId).map(a => ({ value: a.id, label: `${a.name} (${a.currency})` }))}
+                  value={form.transferAccountId}
+                  onValueChange={v => setForm(f => ({ ...f, transferAccountId: v }))}
+                  placeholder="Select opposing account..."
+                  searchPlaceholder="Search accounts..."
+                />
               </div>
             )}
 
@@ -1256,18 +1220,23 @@ export default function Ledger() {
                 <div className="flex items-center justify-between">
                   <h4 className="text-sm font-semibold">Splits</h4>
                   <span className="text-xs text-muted-foreground">
-                    Remaining: {formatCurrency(form.amount - form.splits.reduce((s, split) => s + (split.amount || 0), 0))}
+                    Remaining: {formatCurrency(form.amount - form.splits.reduce((sum, split) => sum + (split.amount || 0), 0))}
                   </span>
                 </div>
                 {form.splits.map((split, i) => (
                   <div key={i} className="flex gap-2 items-start">
                     <div className="flex-1 space-y-1">
-                      <Select value={split.categoryId} onValueChange={v => updateSplit(i, 'categoryId', v)}>
-                        <SelectTrigger className="h-8 text-xs"><SelectValue placeholder="Category" /></SelectTrigger>
-                        <SelectContent>
-                          {(categories || []).map(c => <SelectItem key={c.id} value={c.id}>{c.group === c.name ? c.name : `${c.group}:${c.name}`}</SelectItem>)}
-                        </SelectContent>
-                      </Select>
+                      <SearchableSelect
+                        options={sortedCategoriesForDropdown.map(c => ({
+                          value: c.id,
+                          label: c.group === c.name ? c.name : `${c.group}:${c.name}`
+                        }))}
+                        value={split.categoryId}
+                        onValueChange={v => updateSplit(i, 'categoryId', v)}
+                        placeholder="Select category..."
+                        searchPlaceholder="Search categories..."
+                        className="h-8 text-xs py-0"
+                      />
                     </div>
                     <div className="w-24 space-y-1">
                       <MathInput 
@@ -1292,9 +1261,15 @@ export default function Ledger() {
               <Input value={form.memo} onChange={e => setForm(f => ({ ...f, memo: e.target.value }))} placeholder="Optional notes" />
             </div>
           </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setDialog({ open: false })}>Cancel</Button>
-            <Button onClick={save}>Save Transaction</Button>
+          <DialogFooter className="flex items-center justify-between sm:justify-between w-full border-t pt-4">
+            <div className="flex items-center gap-2">
+              <Checkbox id="ledger-add-another" checked={addAnother} onCheckedChange={(checked) => setAddAnother(!!checked)} />
+              <Label htmlFor="ledger-add-another" className="text-xs text-muted-foreground select-none cursor-pointer">Add another after saving</Label>
+            </div>
+            <div className="flex gap-2">
+              <Button variant="outline" onClick={() => setDialog({ open: false })}>Cancel</Button>
+              <Button onClick={save}>Save Transaction</Button>
+            </div>
           </DialogFooter>
         </DialogContent>
       </Dialog>

@@ -213,7 +213,7 @@ export default function ImportPage() {
     if (currentKey !== lastInitializedKey) {
       const initialSelected = new Set<number>();
       processedRowsWithDuplicateStatus.forEach((r: ParsedRow) => {
-        if (r.valid && !r.isDuplicate) {
+        if (r.valid) {
           initialSelected.add(r.originalIndex);
         }
       });
@@ -541,7 +541,7 @@ export default function ImportPage() {
       const initialSelected = new Set<number>();
       Object.keys(finalParsed).forEach(accId => {
         finalParsed[accId].forEach(r => {
-          if (r.valid && !r.isDuplicate) {
+          if (r.valid) {
             initialSelected.add(r.originalIndex);
           }
         });
@@ -606,7 +606,7 @@ export default function ImportPage() {
           finalName = isSynthetic ? `Synthetic Security (${symbol})` : `${symbol} (Auto-added)`;
         }
         const secType = isSynthetic ? 'Other' as const : 'Stock' as const;
-        const inferredCurrency = info.currency || (symbol.endsWith('.TO') || symbol.endsWith('.V') ? 'CAD' : 'USD');
+        const inferredCurrency = info.currency || (symbol && typeof symbol === 'string' && (symbol.endsWith('.TO') || symbol.endsWith('.V')) ? 'CAD' : 'USD');
 
         const newSec = {
           id: generateId(),
@@ -640,6 +640,8 @@ export default function ImportPage() {
           amount: r.amount,
           commission: r.commission ?? null,
           currency: r.currency || sec?.currency || 'CAD',
+          targetCurrency: r.targetCurrency || null,
+          targetAmount: r.targetAmount || null,
           description: r.notes || null,
           approved: true,
           createdAt: new Date().toISOString(),
@@ -751,7 +753,34 @@ export default function ImportPage() {
     const resolutions: Record<string, string> = {};
     
     for (const name of missing) {
-      const results = await searchSymbols(name);
+      const cleanName = name.toLowerCase().trim();
+      const localMatch = securities.find(s => {
+        if (!s.name) return false;
+        const dbName = s.name.toLowerCase().trim();
+        return dbName === cleanName || dbName.includes(cleanName) || cleanName.includes(dbName);
+      });
+
+      let results: SearchResult[] = [];
+      if (localMatch) {
+        results.push({
+          symbol: localMatch.symbol,
+          shortname: localMatch.name,
+          exchange: localMatch.exchange || 'Local',
+          type: localMatch.type || 'Stock'
+        });
+      }
+
+      try {
+        const yahooResults = await searchSymbols(name);
+        for (const yr of yahooResults) {
+          if (!results.some(r => r.symbol === yr.symbol)) {
+            results.push(yr);
+          }
+        }
+      } catch (err) {
+        console.error("Yahoo search failed for:", name, err);
+      }
+
       suggestions[name] = results;
       resolutions[name] = results.length > 0 ? results[0].symbol : '';
     }
@@ -929,7 +958,7 @@ export default function ImportPage() {
         const secType = isSynthetic ? 'Other' as const : 'Stock' as const;
         
         // Infer currency: use CSV currency if present, otherwise check for CAD exchange suffixes, else default to USD
-        const inferredCurrency = info.currency || (symbol.endsWith('.TO') || symbol.endsWith('.V') ? 'CAD' : 'USD');
+        const inferredCurrency = info.currency || (symbol && typeof symbol === 'string' && (symbol.endsWith('.TO') || symbol.endsWith('.V')) ? 'CAD' : 'USD');
 
         const newSec = {
           id: generateId(),
@@ -969,6 +998,8 @@ export default function ImportPage() {
           securityId: sec?.id || null, date: r.date!, type,
           shares: r.shares ?? null, pricePerShare: r.price ?? null, amount: r.amount!,
           commission: r.commission ?? null, currency: r.currency || sec?.currency || 'CAD',
+          targetCurrency: r.targetCurrency || null,
+          targetAmount: r.targetAmount || null,
           description: r.notes || null,
           distributionClassification: (r.classification as Transaction['distributionClassification']) || null,
           splitRatio: r.splitRatio ?? null,
@@ -1643,6 +1674,16 @@ export default function ImportPage() {
               />
             </div>
             <div className="flex items-center gap-2">
+              {selectedRowIndices.size > 0 && (
+                <Button 
+                  variant="ghost" 
+                  size="sm" 
+                  className="h-8 text-muted-foreground hover:text-foreground border border-border" 
+                  onClick={() => setSelectedRowIndices(new Set())}
+                >
+                  Clear Selection
+                </Button>
+              )}
               {filterTab === 'errors' && selectedErrorsCount > 0 && (
                 <Button 
                   variant="ghost" 

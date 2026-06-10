@@ -145,12 +145,24 @@ export default function ExpenseReports() {
               <div className="h-[300px]">
                 <ResponsiveContainer width="100%" height="100%">
                   <PieChart>
-                    <Pie data={expenses} cx="50%" cy="50%" innerRadius={70} outerRadius={100} dataKey="value" stroke="none">
+                    <Pie 
+                      data={expenses} 
+                      cx="50%" cy="50%" 
+                      innerRadius={70} outerRadius={90} 
+                      dataKey="value" stroke="none"
+                      label={({ percent }) => percent > 0.03 ? `${(percent * 100).toFixed(0)}%` : ''}
+                    >
                       {expenses.map((_, i) => (
                         <Cell key={i} fill={CHART_COLORS[i % CHART_COLORS.length]} />
                       ))}
                     </Pie>
-                    <RechartsTooltip formatter={(v: number) => formatCurrency(v)} contentStyle={{ borderRadius: 8 }} />
+                    <RechartsTooltip 
+                      formatter={(value: number, name: string) => {
+                        const pct = totalExpense > 0 ? (value / totalExpense) * 100 : 0;
+                        return [`${formatCurrency(value)} (${pct.toFixed(1)}%)`, name];
+                      }} 
+                      contentStyle={{ borderRadius: 8 }} 
+                    />
                     <Legend iconType="circle" iconSize={8} />
                   </PieChart>
                 </ResponsiveContainer>

@@ -323,6 +323,8 @@ const [period, setPeriod] = useState<string>('ytd');
     };
   }, [accounts, ledgerTx, ledgerSplits, categories, investmentTransactions, dateRange, usdCadRate, homeCurrency, groupingMode]);
 
+  const totalExpensesValue = useMemo(() => bankingData.expensesByCategory.reduce((sum, item) => sum + item.value, 0), [bankingData.expensesByCategory]);
+
   const totalNetWorth = investmentData.totalMarketValue + bankingData.totalCash;
 
   const accMap = new Map((accounts || []).map(a => [a.id, a]));
@@ -485,12 +487,13 @@ const [period, setPeriod] = useState<string>('ytd');
                     <Pie 
                       data={bankingData.expensesByCategory} 
                       cx="50%" cy="50%" 
-                      innerRadius={60} outerRadius={90} 
+                      innerRadius={60} outerRadius={80} 
                       dataKey="value" stroke="none"
                       onClick={(data) => {
                         setSelectedCategory(selectedCategory === data.name ? null : data.name);
                       }}
                       className="cursor-pointer"
+                      label={({ percent }) => percent > 0.03 ? `${(percent * 100).toFixed(0)}%` : ''}
                     >
                       {bankingData.expensesByCategory.map((entry, i) => (
                         <Cell 
@@ -501,7 +504,13 @@ const [period, setPeriod] = useState<string>('ytd');
                         />
                       ))}
                     </Pie>
-                    <RechartsTooltip formatter={(v: number) => formatCurrency(v, homeCurrency)} contentStyle={{ fontSize: 12, borderRadius: 6 }} />
+                    <RechartsTooltip 
+                      formatter={(value: number, name: string) => {
+                        const pct = totalExpensesValue > 0 ? (value / totalExpensesValue) * 100 : 0;
+                        return [`${formatCurrency(value, homeCurrency)} (${pct.toFixed(1)}%)`, name];
+                      }} 
+                      contentStyle={{ fontSize: 12, borderRadius: 6 }} 
+                    />
                   </PieChart>
                 </ResponsiveContainer>
               </div>

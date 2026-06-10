@@ -7,7 +7,7 @@ import { formatCurrency } from '@/lib/csvUtils';
 import { apiFetch } from '@/lib/api';
 import { calculateRunningBalances, getChronologicalOrder, sortTransactionsChronologically } from '@workspace/finance-logic';
 import { Link } from 'wouter';
-import { Plus, Pencil, Trash2, Search, Filter, ArrowUpDown, ChevronDown, ChevronUp , RefreshCw } from "lucide-react";
+import { Plus, Pencil, Trash2, Search, Filter, ArrowUpDown, ChevronDown, ChevronUp, RefreshCw, Copy, Undo2 } from "lucide-react";
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
@@ -18,13 +18,14 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
+import { SearchableSelect } from '@/components/SearchableSelect';
+import { MultiSelect } from '@/components/MultiSelect';
 
-// Dynamic types loaded from DB
-// const TX_TYPES = ['Buy', 'Sell', 'Dividend', 'Interest', 'Contribution', 'Withdrawal', 'Transfer In', 'Transfer Out', 'Distribution', 'Return of Capital', 'Capital Gain Distribution', 'Fee', 'Reinvested Dividend', 'currency_conversion', 'Cash', 'Stock Lending'] as const;
 const TYPE_COLORS: Record<string, string> = {
   Buy: 'bg-blue-100 text-blue-700', Sell: 'bg-rose-100 text-rose-700',
   Dividend: 'bg-emerald-100 text-emerald-700', Interest: 'bg-emerald-100 text-emerald-700',
   currency_conversion: 'bg-purple-100 text-purple-700',
+  'Currency Conversion': 'bg-purple-100 text-purple-700',
   Contribution: 'bg-violet-100 text-violet-700', Withdrawal: 'bg-orange-100 text-orange-700',
   Distribution: 'bg-amber-100 text-amber-700', 'Return of Capital': 'bg-gray-100 text-gray-700',
   'Capital Gain Distribution': 'bg-yellow-100 text-yellow-700', Fee: 'bg-red-100 text-red-700',
@@ -36,13 +37,18 @@ const TYPE_COLORS: Record<string, string> = {
 
 const PAGE_SIZE = 50;
 
-type TxForm = Omit<Transaction, 'id' | 'createdAt'> & { id?: string };
+type TxForm = Omit<Transaction, 'id' | 'createdAt'> & { 
+  id?: string;
+  transferAccountId?: string;
+  transferTransactionId?: string;
+};
 
 const blankForm = (): TxForm => ({
   accountId: '', securityId: '', date: new Date().toISOString().split('T')[0],
   type: 'Buy', shares: undefined, price: undefined, amount: 0, commission: undefined,
   currency: 'CAD', targetCurrency: 'USD', targetAmount: 0, notes: '', distributionClassification: undefined, taxYear: undefined,
   approved: true, importBatch: undefined,
+  transferAccountId: '', transferTransactionId: '',
 });
 
 export default function Transactions() {
@@ -50,22 +56,23 @@ export default function Transactions() {
   const queryClient = useQueryClient();
   const [page, setPage] = useState(0);
   const [search, setSearch] = useState('');
-  const [typeFilter, setTypeFilter] = useState('all');
-  const [accountFilter, setAccountFilter] = useState('all');
-  const [securityFilter, setSecurityFilter] = useState('all');
+  const [typeFilter, setTypeFilter] = useState<string[]>([]);
+  const [accountFilter, setAccountFilter] = useState<string[]>([]);
+  const [securityFilter, setSecurityFilter] = useState<string[]>([]);
   const [yearFilter, setYearFilter] = useState('all');
 
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const accId = params.get('account');
-    if (accId) setAccountFilter(accId);
-    const secId = params.get('security');
-    if (secId) setSecurityFilter(secId);
-  }, []);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [form, setForm, clearDraft] = useFormDraft<TxForm>('finney_tx_draft', blankForm());
-  
+  const [addAnother, setAddAnother] = useState(false);
+  const [lastMutation, setLastMutation] = useState<{
+    type: 'add' | 'edit' | 'delete';
+    tx: any;
+    oldTx?: any;
+    linkedTx?: any;
+    oldLinkedTx?: any;
+  } | null>(null);
+
   // Advanced filters
   const [minAmount, setMinAmount] = useState('');
   const [maxAmount, setMaxAmount] = useState('');
@@ -93,6 +100,7 @@ export default function Transactions() {
   const txTypesQuery = useTransactionTypes();
 
   const accounts = accountsQuery.data || [];
+  const investmentAccounts = accounts.filter(a => !['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit', 'Expenses'].includes(a.type as string));
   const securities = securitiesQuery.data || [];
   const allTx = allTxQuery.data || [];
   const txTypes = txTypesQuery.data || [];
@@ -104,21 +112,21 @@ export default function Transactions() {
   const secMap = useMemo(() => new Map((securities || []).map(s => [s.id, s])), [securities]);
   const acctMap = useMemo(() => new Map((accounts || []).map(a => [a.id, a])), [accounts]);
 
-  const safeAccountValue = useMemo(() => {
-    return (accountFilter === 'all' || accounts.some(a => a.id === accountFilter)) ? accountFilter : 'all';
-  }, [accountFilter, accounts]);
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const accId = params.get('account');
+    if (accId) setAccountFilter([accId]);
+    const secId = params.get('security');
+    if (secId) setSecurityFilter([secId]);
+  }, []);
 
-  const safeSecurityValue = useMemo(() => {
-    return (securityFilter === 'all' || securities.some(s => s.id === securityFilter)) ? securityFilter : 'all';
-  }, [securityFilter, securities]);
-
-  const isFilteredByAccount = accountFilter !== 'all';
-  const selectedAccount = useMemo(() => isFilteredByAccount ? accounts.find(a => a.id === accountFilter) : null, [accounts, accountFilter, isFilteredByAccount]);
+  const isFilteredBySingleAccount = accountFilter.length === 1;
+  const selectedAccount = useMemo(() => isFilteredBySingleAccount ? accounts.find(a => a.id === accountFilter[0]) : null, [accounts, accountFilter, isFilteredBySingleAccount]);
 
   const txBalances = useMemo(() => {
     const map = new Map<string, Record<string, number>>();
-    if (isFilteredByAccount && selectedAccount && allTx.length) {
-      const txsForAccount = allTx.filter(t => t.accountId === accountFilter);
+    if (isFilteredBySingleAccount && selectedAccount && allTx.length) {
+      const txsForAccount = allTx.filter(t => t.accountId === accountFilter[0]);
       const chronologicalTxs = sortTransactionsChronologically(txsForAccount as any, typeMap as any);
       
       let currentBalances: Record<string, number> = {};
@@ -128,18 +136,21 @@ export default function Transactions() {
       }
     }
     return map;
-  }, [allTx, accountFilter, isFilteredByAccount, selectedAccount, typeMap]);
-
-  const effectiveSortDir = sortDir;
+  }, [allTx, accountFilter, isFilteredBySingleAccount, selectedAccount, typeMap]);
 
   const filtered = useMemo(() => {
     return (allTx || []).filter(t => {
-      if (accountFilter !== 'all' && t.accountId !== accountFilter) return false;
-      if (securityFilter !== 'all' && t.securityId !== securityFilter) return false;
-      if (typeFilter !== 'all') {
+      if (accountFilter.length > 0 && !accountFilter.includes(t.accountId)) return false;
+      if (securityFilter.length > 0) {
+        if (!t.securityId || !securityFilter.includes(t.securityId)) return false;
+      }
+      if (typeFilter.length > 0) {
         const dbType = (t.type || '').toLowerCase();
-        const filter = typeFilter.toLowerCase();
-        if (dbType !== filter && dbType.replace('_', ' ') !== filter) return false;
+        const matches = typeFilter.some(tf => {
+          const filter = tf.toLowerCase();
+          return dbType === filter || dbType.replace('_', ' ') === filter;
+        });
+        if (!matches) return false;
       }
       if (yearFilter !== 'all' && !t.date.startsWith(yearFilter)) return false;
       if (minAmount && Math.abs(t.amount) < Number(minAmount)) return false;
@@ -191,6 +202,43 @@ export default function Transactions() {
   const totalPages = Math.ceil(filtered.length / PAGE_SIZE);
   const paged = filtered.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
 
+  const subtotalData = useMemo(() => {
+    const eligibleTypes = new Set(['cash', 'deposit', 'desposit', 'transfer in', 'transfer out', 'dividend', 'reinvested dividend', 'tax', 'fee', 'contribution', 'distribution', 'stock lending', 'withdrawal']);
+    const hasEligible = typeFilter.some(tf => eligibleTypes.has(tf.toLowerCase()));
+    if (!hasEligible) return null;
+
+    const totals: Record<string, { gross: number; net: number }> = {};
+    filtered.forEach(t => {
+      const ccy = t.currency || 'CAD';
+      if (!totals[ccy]) {
+        totals[ccy] = { gross: 0, net: 0 };
+      }
+      
+      const c = Math.abs(t.commission || 0);
+      const typeLower = t.type.toLowerCase();
+      const hasSharesAndPrice = t.shares && ((t as any).pricePerShare != null || t.price != null);
+      const amt = (hasSharesAndPrice && (typeLower === 'buy' || typeLower === 'sell'))
+        ? Math.abs(t.shares! * ((t as any).pricePerShare != null ? (t as any).pricePerShare : t.price!)!)
+        : Math.abs(t.amount || 0);
+      
+      let net = amt;
+      const tDef = typeMap.get(typeLower);
+      if (tDef) {
+        if (tDef.cashImpact === 'decrease') net = amt + c;
+        else if (tDef.cashImpact === 'increase') net = (amt - c);
+        else net = c;
+      }
+      if (tDef?.cashImpact === 'decrease' || tDef?.cashImpact === 'none') {
+        net = -net;
+      }
+
+      totals[ccy].gross += amt;
+      totals[ccy].net += net;
+    });
+
+    return totals;
+  }, [filtered, typeFilter, typeMap]);
+
   function toggleSort(col: string) {
     if (sortCol === col) setSortDir(d => d === 'asc' ? 'desc' : 'asc');
     else { setSortCol(col); setSortDir('asc'); }
@@ -234,8 +282,6 @@ export default function Transactions() {
     toast({ title: 'Transactions deleted' });
   }
 
-
-
   async function bulkSave() {
     const updates: Partial<Transaction> = {};
     if (bulkForm.accountId && bulkForm.accountId !== 'unchanged') updates.accountId = bulkForm.accountId;
@@ -259,7 +305,7 @@ export default function Transactions() {
       await Promise.all(chunk.map(id => db.transactions.update(id, updates)));
     }
     const accs = new Set(Array.from(selectedIds).map(id => allTx.find(x => x.id === id)?.accountId).filter(Boolean));
-    if (updates.accountId) accs.add(updates.accountId); // recalculate new account too
+    if (updates.accountId) accs.add(updates.accountId);
     
     for (const a of Array.from(accs)) {
       await apiFetch(`/finance/accounts/${a}/recalculate-holdings`, { method: 'POST' });
@@ -278,11 +324,15 @@ export default function Transactions() {
   const years = Array.from(new Set((allTx || []).map(t => t.date.substring(0, 4)))).sort().reverse();
 
   function openNew() {
-    if (form.id) {
-      setForm({ ...blankForm(), accountId: (accounts || [])[0]?.id || '' });
-    } else if (!form.accountId) {
-      setForm(f => ({ ...f, accountId: (accounts || [])[0]?.id || '' }));
-    }
+    const defaultAccountId = accountFilter.length === 1 ? accountFilter[0] : (investmentAccounts || [])[0]?.id || '';
+    const recentTx = allTx.find(x => x.accountId === defaultAccountId);
+    const defaultCurrency = recentTx ? recentTx.currency : 'CAD';
+
+    setForm({ 
+      ...blankForm(), 
+      accountId: defaultAccountId,
+      currency: defaultCurrency as any
+    });
     setDialogOpen(true);
   }
 
@@ -295,13 +345,72 @@ export default function Transactions() {
     setDialogOpen(true);
   }
 
+  function duplicateTx(t: Transaction) {
+    setForm({
+      ...t,
+      id: undefined,
+      notes: (t as any).description ?? t.notes,
+      price: (t as any).pricePerShare ?? t.price,
+      transferTransactionId: undefined // Clear link to make it independent duplicate unless user links it
+    });
+    setDialogOpen(true);
+    toast({ title: 'Pre-filled for duplication' });
+  }
+
+  async function handleUndo() {
+    if (!lastMutation) return;
+    const { type, tx, oldTx, linkedTx, oldLinkedTx } = lastMutation;
+    try {
+      if (type === 'add') {
+        await db.transactions.delete(tx.id);
+        if (linkedTx) {
+          await db.transactions.delete(linkedTx.id);
+        }
+        toast({ title: 'Undo successful: Transaction(s) removed' });
+      } else if (type === 'edit' && oldTx) {
+        await db.transactions.update(oldTx.id, oldTx);
+        if (oldLinkedTx) {
+          await db.transactions.update(oldLinkedTx.id, oldLinkedTx);
+        } else if (linkedTx) {
+          // If a linked tx was created during edit but didn't exist before
+          await db.transactions.delete(linkedTx.id);
+        }
+        toast({ title: 'Undo successful: Reverted transaction changes' });
+      } else if (type === 'delete') {
+        await db.transactions.add(tx);
+        if (linkedTx) {
+          await db.transactions.add(linkedTx);
+        }
+        toast({ title: 'Undo successful: Restored deleted transaction(s)' });
+      }
+
+      // Recalculate holdings for affected accounts
+      const affectedAccs = new Set<string>();
+      if (tx.accountId) affectedAccs.add(tx.accountId);
+      if (oldTx?.accountId) affectedAccs.add(oldTx.accountId);
+      if (linkedTx?.accountId) affectedAccs.add(linkedTx.accountId);
+      if (oldLinkedTx?.accountId) affectedAccs.add(oldLinkedTx.accountId);
+
+      for (const a of Array.from(affectedAccs)) {
+        await apiFetch(`/finance/accounts/${a}/recalculate-holdings`, { method: 'POST' });
+      }
+
+      await queryClient.invalidateQueries({ queryKey: ['transactions'] });
+      await queryClient.invalidateQueries({ queryKey: ['holdings'] });
+      await queryClient.invalidateQueries({ queryKey: ['accounts'] });
+      setLastMutation(null);
+    } catch (err: any) {
+      toast({ title: 'Undo failed', description: err.message, variant: 'destructive' });
+    }
+  }
+
   function handleAmountChange(val: string) {
     const amount = parseFloat(val) || 0;
     setForm(f => {
       const next = { ...f, amount };
       if (next.shares && !next.price) next.price = amount / next.shares;
       else if (next.price && !next.shares) next.shares = amount / next.price;
-      else if (next.shares && next.price) next.price = amount / next.shares; // If user forces amount change, adjust price
+      else if (next.shares && next.price) next.price = amount / next.shares;
       return next;
     });
   }
@@ -338,27 +447,137 @@ export default function Transactions() {
         currency: form.currency,
         targetCurrency: (form.type === 'currency_conversion' || form.type === 'Currency Conversion') ? form.targetCurrency : null,
         targetAmount: (form.type === 'currency_conversion' || form.type === 'Currency Conversion') ? Number(form.targetAmount) : null,
-        
         distributionClassification: form.distributionClassification || null,
         taxYear: form.taxYear ? Number(form.taxYear) : null,
         approved: form.approved, importBatch: form.importBatch || null,
       };
-      if (form.id) {
-        await db.transactions.update(form.id, data);
-        toast({ title: 'Transaction updated' });
+
+      const isTransfer = form.type === 'Transfer In' || form.type === 'Transfer Out';
+      let originalTx = form.id ? allTx.find(x => x.id === form.id) : undefined;
+      let originalLinkedTx: any = null;
+      let matchedLinkedTx: any = null;
+
+      if (isTransfer && form.transferAccountId) {
+        const linkId = form.transferTransactionId || crypto.randomUUID();
+        const firstId = form.id || crypto.randomUUID();
+        
+        let secondId: string = crypto.randomUUID();
+        if (form.id && originalTx?.transferTransactionId) {
+          const existingSecond = allTx.find(x => x.transferTransactionId === originalTx.transferTransactionId && x.id !== form.id);
+          if (existingSecond) {
+            secondId = existingSecond.id;
+            originalLinkedTx = existingSecond;
+          }
+        }
+
+        const firstTx = {
+          id: firstId,
+          ...data,
+          transferAccountId: form.transferAccountId,
+          transferTransactionId: linkId,
+          createdAt: originalTx?.createdAt || new Date().toISOString()
+        };
+
+        const secondTx = {
+          id: secondId,
+          accountId: form.transferAccountId,
+          securityId: form.securityId || null,
+          date: form.date,
+          type: form.type === 'Transfer In' ? 'Transfer Out' : 'Transfer In',
+          shares: form.shares ? Number(form.shares) : null,
+          pricePerShare: form.price ? Number(form.price) : null,
+          amount: -Number(form.amount),
+          commission: form.commission ? Number(form.commission) : null,
+          currency: form.currency,
+          targetCurrency: null,
+          targetAmount: null,
+          distributionClassification: form.distributionClassification || null,
+          taxYear: form.taxYear ? Number(form.taxYear) : null,
+          approved: form.approved,
+          importBatch: form.importBatch || null,
+          transferAccountId: form.accountId,
+          transferTransactionId: linkId,
+          createdAt: originalLinkedTx?.createdAt || new Date().toISOString()
+        };
+
+        matchedLinkedTx = secondTx;
+
+        if (form.id) {
+          await db.transactions.update(firstId, firstTx);
+          if (originalLinkedTx) {
+            await db.transactions.update(secondId, secondTx);
+          } else {
+            await db.transactions.add(secondTx);
+          }
+          setLastMutation({
+            type: 'edit',
+            tx: firstTx,
+            oldTx: originalTx,
+            linkedTx: secondTx,
+            oldLinkedTx: originalLinkedTx
+          });
+          toast({ title: 'Transfer updated' });
+        } else {
+          await db.transactions.add(firstTx);
+          await db.transactions.add(secondTx);
+          setLastMutation({
+            type: 'add',
+            tx: firstTx,
+            linkedTx: secondTx
+          });
+          toast({ title: 'Transfer added' });
+        }
+
+        await apiFetch(`/finance/accounts/${form.accountId}/recalculate-holdings`, { method: 'POST' });
+        await apiFetch(`/finance/accounts/${form.transferAccountId}/recalculate-holdings`, { method: 'POST' });
       } else {
-        await db.transactions.add({ id: crypto.randomUUID(), ...data, createdAt: new Date().toISOString() });
-        toast({ title: 'Transaction added' });
+        // Normal transaction
+        const finalData = {
+          ...data,
+          transferAccountId: null,
+          transferTransactionId: null
+        };
+
+        if (form.id) {
+          await db.transactions.update(form.id, finalData);
+          setLastMutation({
+            type: 'edit',
+            tx: { id: form.id, ...finalData },
+            oldTx: originalTx
+          });
+          toast({ title: 'Transaction updated' });
+        } else {
+          const newId = crypto.randomUUID();
+          const newTx = { id: newId, ...finalData, createdAt: new Date().toISOString() };
+          await db.transactions.add(newTx);
+          setLastMutation({
+            type: 'add',
+            tx: newTx
+          });
+          toast({ title: 'Transaction added' });
+        }
+
+        await apiFetch(`/finance/accounts/${form.accountId}/recalculate-holdings`, { method: 'POST' });
       }
-      
-      await apiFetch(`/finance/accounts/${form.accountId}/recalculate-holdings`, { method: 'POST' });
-      
+
       await queryClient.invalidateQueries({ queryKey: ['transactions'] });
       await queryClient.invalidateQueries({ queryKey: ['holdings'] });
       await queryClient.invalidateQueries({ queryKey: ['accounts'] });
       
-      clearDraft();
-      setDialogOpen(false);
+      if (addAnother) {
+        setForm(f => ({
+          ...blankForm(),
+          accountId: f.accountId,
+          date: f.date,
+          currency: f.currency,
+          type: f.type,
+          targetCurrency: f.targetCurrency
+        }));
+        toast({ title: 'Saved. Ready for next transaction.' });
+      } else {
+        clearDraft();
+        setDialogOpen(false);
+      }
     } finally {
       setIsSaving(false);
     }
@@ -366,21 +585,45 @@ export default function Transactions() {
 
   async function deleteTx(id: string) {
     const t = allTx.find(x => x.id === id);
+    if (!t) return;
+    
     await db.transactions.delete(id);
-    if (t?.accountId) {
+    let deletedMatched = false;
+    let matched: any = null;
+
+    if (t.transferTransactionId) {
+      matched = allTx.find(x => x.transferTransactionId === t.transferTransactionId && x.id !== id);
+      if (matched) {
+        await db.transactions.delete(matched.id);
+        deletedMatched = true;
+        if (matched.accountId) {
+          await apiFetch(`/finance/accounts/${matched.accountId}/recalculate-holdings`, { method: 'POST' });
+        }
+      }
+    }
+
+    if (t.accountId) {
       await apiFetch(`/finance/accounts/${t.accountId}/recalculate-holdings`, { method: 'POST' });
     }
-    
+
+    setLastMutation({
+      type: 'delete',
+      tx: t,
+      linkedTx: matched || undefined
+    });
+
     await queryClient.invalidateQueries({ queryKey: ['transactions'] });
     await queryClient.invalidateQueries({ queryKey: ['holdings'] });
     await queryClient.invalidateQueries({ queryKey: ['accounts'] });
     
-    toast({ title: 'Transaction deleted' });
+    toast({ title: deletedMatched ? 'Transfer transactions deleted' : 'Transaction deleted' });
   }
 
   if (isLoading) {
     return <div className="p-8 flex justify-center"><RefreshCw className="h-6 w-6 animate-spin text-muted-foreground" /></div>;
   }
+
+  const isAnyFilterActive = accountFilter.length > 0 || securityFilter.length > 0 || typeFilter.length > 0 || yearFilter !== 'all' || minAmount || maxAmount || startDate || endDate || search;
 
   return (
     <div className="p-6 space-y-5">
@@ -390,7 +633,7 @@ export default function Transactions() {
             <h1 className="text-2xl font-bold">Transactions</h1>
             <p className="text-muted-foreground text-sm">{filtered.length} transactions</p>
           </div>
-          {isFilteredByAccount && selectedAccount && (
+          {isFilteredBySingleAccount && selectedAccount && (
             <div className="ml-4 flex items-center gap-3 bg-muted/50 px-4 py-2 rounded-lg border text-sm">
               <span className="font-semibold text-foreground">{selectedAccount.name}</span>
               <span className="text-muted-foreground/40">|</span>
@@ -408,6 +651,12 @@ export default function Transactions() {
         </div>
         <div className="flex flex-col items-end gap-2">
           <div className="flex gap-2">
+            {lastMutation && (
+              <Button size="sm" variant="outline" onClick={handleUndo} className="border-amber-500 text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/20 flex items-center gap-1.5">
+                <Undo2 className="h-3.5 w-3.5" />
+                Undo Last ({lastMutation.type})
+              </Button>
+            )}
             <Button size="sm" variant="outline" asChild>
               <Link href="/import">Import Transactions</Link>
             </Button>
@@ -419,11 +668,12 @@ export default function Transactions() {
       </div>
 
       {/* Filters */}
-      <div className="flex flex-wrap gap-2 items-center">
+      <div className="flex flex-wrap gap-2.5 items-center">
         <div className="relative">
           <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
           <Input className="pl-8 w-48 h-8 text-sm" placeholder="Search symbol, name..." data-testid="input-search-transactions" value={search} onChange={e => { setSearch(e.target.value); setPage(0); }} />
         </div>
+        
         <Popover>
           <PopoverTrigger asChild>
             <Button variant="outline" size="sm" className="h-8 border-dashed">
@@ -456,32 +706,39 @@ export default function Transactions() {
                 </div>
               </div>
               <Button size="sm" variant="outline" className="w-full" onClick={() => { setMinAmount(''); setMaxAmount(''); setStartDate(''); setEndDate(''); }}>
-                Clear Filters
+                Clear Advanced
               </Button>
             </div>
           </PopoverContent>
         </Popover>
-        <Select value={safeAccountValue} onValueChange={v => { setAccountFilter(v); setPage(0); }}>
-          <SelectTrigger className="w-40 h-8 text-sm" data-testid="select-account-tx-filter"><SelectValue placeholder="All Accounts" /></SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All Accounts</SelectItem>
-            {(accounts || []).map(a => <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>)}
-          </SelectContent>
-        </Select>
-        <Select value={safeSecurityValue} onValueChange={v => { setSecurityFilter(v); setPage(0); }}>
-          <SelectTrigger className="w-48 h-8 text-sm" data-testid="select-security-tx-filter"><SelectValue placeholder="All Securities" /></SelectTrigger>
-          <SelectContent className="max-h-[300px]">
-            <SelectItem value="all">All Securities</SelectItem>
-            {(securities || []).map(s => <SelectItem key={s.id} value={s.id}>{s.symbol} — {s.name}</SelectItem>)}
-          </SelectContent>
-        </Select>
-        <Select value={typeFilter} onValueChange={v => { setTypeFilter(v); setPage(0); }}>
-          <SelectTrigger className="w-40 h-8 text-sm" data-testid="select-type-tx-filter"><SelectValue placeholder="All Types" /></SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All Types</SelectItem>
-            {dynamicTxTypes.map(t => <SelectItem key={t} value={t}>{t}</SelectItem>)}
-          </SelectContent>
-        </Select>
+
+        <div className="w-44">
+          <MultiSelect
+            options={(investmentAccounts || []).map(a => ({ value: a.id, label: a.name }))}
+            value={accountFilter}
+            onValueChange={v => { setAccountFilter(v); setPage(0); }}
+            placeholder="All Accounts"
+          />
+        </div>
+
+        <div className="w-48">
+          <MultiSelect
+            options={(securities || []).map(s => ({ value: s.id, label: `${s.symbol} — ${s.name}` }))}
+            value={securityFilter}
+            onValueChange={v => { setSecurityFilter(v); setPage(0); }}
+            placeholder="All Securities"
+          />
+        </div>
+
+        <div className="w-40">
+          <MultiSelect
+            options={dynamicTxTypes.map(t => ({ value: t, label: t }))}
+            value={typeFilter}
+            onValueChange={v => { setTypeFilter(v); setPage(0); }}
+            placeholder="All Types"
+          />
+        </div>
+
         <Select value={yearFilter} onValueChange={v => { setYearFilter(v); setPage(0); }}>
           <SelectTrigger className="w-28 h-8 text-sm" data-testid="select-year-tx-filter"><SelectValue placeholder="All Years" /></SelectTrigger>
           <SelectContent>
@@ -490,17 +747,56 @@ export default function Transactions() {
           </SelectContent>
         </Select>
 
+        {isAnyFilterActive && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              setAccountFilter([]);
+              setSecurityFilter([]);
+              setTypeFilter([]);
+              setYearFilter('all');
+              setMinAmount('');
+              setMaxAmount('');
+              setStartDate('');
+              setEndDate('');
+              setSearch('');
+              setPage(0);
+            }}
+            className="h-8 px-2 text-xs text-muted-foreground hover:text-foreground"
+          >
+            Clear Filters
+          </Button>
+        )}
       </div>
 
       <div className="flex flex-col md:flex-row gap-4 items-start md:items-center justify-between mt-4">
         <div className="flex items-center gap-2">
           {selectedIds.size > 0 ? (
-            <div className="flex gap-2">
+            <div className="flex items-center gap-2">
               <Button size="sm" variant="outline" onClick={() => setBulkEditOpen(true)}>Bulk Edit {selectedIds.size} Selected</Button>
               <Button size="sm" variant="destructive" onClick={bulkDelete}>Delete {selectedIds.size} Selected</Button>
+              <Button size="sm" variant="ghost" className="h-8 text-xs" onClick={() => setSelectedIds(new Set())}>Clear Selection</Button>
             </div>
           ) : (
-            <span className="text-sm text-muted-foreground">{filtered.length} transactions</span>
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="text-sm text-muted-foreground">{filtered.length} transactions</span>
+              {subtotalData && Object.keys(subtotalData).map(ccy => {
+                const { gross, net } = subtotalData[ccy];
+                return (
+                  <div key={ccy} className="flex items-center gap-2 px-2.5 py-1 bg-muted/60 dark:bg-muted/30 border border-border rounded-md text-xs font-mono">
+                    <span className="font-semibold text-muted-foreground uppercase">{ccy} Sub-total:</span>
+                    <span className="font-semibold text-foreground" title="Sum of Gross Amount">
+                      Gross: {formatCurrency(gross, ccy as any)}
+                    </span>
+                    <span className="text-muted-foreground">|</span>
+                    <span className={cn("font-bold", net >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400")} title="Sum of Net Amount (Cash Impact)">
+                      Net: {formatCurrency(net, ccy as any)}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
           )}
         </div>
         {totalPages > 1 && (
@@ -513,11 +809,12 @@ export default function Transactions() {
       </div>
 
       {/* Table */}
-      <div className="rounded-lg border border-border overflow-hidden">
-        <div className="max-h-[calc(100vh-250px)] overflow-auto">
+      <div className="rounded-lg border border-border overflow-hidden bg-card">
+        <div className="max-h-[calc(100vh-250px)] overflow-auto custom-scrollbar">
           <table className="w-full text-sm relative">
-            <thead className="sticky top-0 z-20 shadow-sm bg-muted/95 backdrop-blur supports-[backdrop-filter]:bg-muted/50">
+            <thead className="sticky top-0 z-20 shadow-sm bg-muted/95 backdrop-blur-xs">
               <tr className="border-b border-border group">
+                <th className="text-center px-3 py-2.5 w-16">Actions</th>
                 <th className="px-3 py-2.5 w-10">
                   <Checkbox checked={selectedIds.size === paged.length && paged.length > 0} onCheckedChange={toggleSelectAll} />
                 </th>
@@ -547,26 +844,59 @@ export default function Transactions() {
                 </th>
                 <th className="text-right px-3 py-2.5 text-xs font-medium text-muted-foreground">Commission</th>
                 <th className="text-right px-3 py-2.5 text-xs font-medium text-muted-foreground">Net Amount</th>
-                {isFilteredByAccount && !selectedAccount?.isMultiCurrency && <th className="text-right px-3 py-2.5 text-xs font-medium text-muted-foreground">Balance</th>}
-                {isFilteredByAccount && selectedAccount?.isMultiCurrency && (
+                {isFilteredBySingleAccount && !selectedAccount?.isMultiCurrency && <th className="text-right px-3 py-2.5 text-xs font-medium text-muted-foreground">Balance</th>}
+                {isFilteredBySingleAccount && selectedAccount?.isMultiCurrency && (
                   <>
                     <th className="text-right px-3 py-2.5 text-xs font-medium text-muted-foreground">Balance ({selectedAccount.currency})</th>
                     <th className="text-right px-3 py-2.5 text-xs font-medium text-muted-foreground">Balance ({selectedAccount.secondaryCurrency})</th>
                   </>
                 )}
                 <th className="text-left px-3 py-2.5 text-xs font-medium text-muted-foreground">Classification</th>
-                <th className="px-2 py-2.5"></th>
               </tr>
             </thead>
-            <tbody>
+            <tbody className="divide-y divide-border/50">
               {paged.length === 0 && (
-                <tr><td colSpan={11} className="text-center py-12 text-muted-foreground">No transactions found</td></tr>
+                <tr><td colSpan={13} className="text-center py-12 text-muted-foreground">No transactions found</td></tr>
               )}
               {paged.map(t => {
                 const sec = t.securityId ? secMap.get(t.securityId) : null;
                 const acct = acctMap.get(t.accountId);
+
+                const netVal = (() => {
+                  const c = Math.abs(t.commission || 0);
+                  const typeLower = t.type.toLowerCase();
+                  const hasSharesAndPrice = t.shares && ((t as any).pricePerShare != null || t.price != null);
+                  const amt = (hasSharesAndPrice && (typeLower === 'buy' || typeLower === 'sell'))
+                    ? Math.abs(t.shares! * ((t as any).pricePerShare != null ? (t as any).pricePerShare : t.price!)!)
+                    : Math.abs(t.amount || 0);
+                  let net = amt;
+                  const tDef = typeMap.get(typeLower);
+                  if (tDef) {
+                    if (tDef.cashImpact === 'decrease') net = amt + c;
+                    else if (tDef.cashImpact === 'increase') net = (amt - c);
+                    else net = c;
+                  }
+                  if (tDef?.cashImpact === 'decrease' || tDef?.cashImpact === 'none') {
+                    return -net;
+                  }
+                  return net;
+                })();
+
                 return (
                   <tr key={t.id} data-testid={`row-tx-${t.id}`} className="border-b border-border last:border-0 hover:bg-muted/30 transition-colors">
+                    <td className="px-2 py-2 text-center">
+                      <div className="flex items-center justify-center gap-0.5">
+                        <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => openEdit(t)} data-testid={`button-edit-tx-${t.id}`} title="Edit Transaction">
+                          <Pencil className="h-3.5 w-3.5" />
+                        </Button>
+                        <Button variant="ghost" size="icon" className="h-7 w-7 text-blue-500 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/20" onClick={() => duplicateTx(t)} title="Duplicate Transaction">
+                          <Copy className="h-3.5 w-3.5" />
+                        </Button>
+                        <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive hover:bg-destructive/10" onClick={() => deleteTx(t.id)} data-testid={`button-delete-tx-${t.id}`} title="Delete Transaction">
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                      </div>
+                    </td>
                     <td className="px-3 py-2">
                       <Checkbox checked={selectedIds.has(t.id)} onCheckedChange={() => toggleSelect(t.id)} />
                     </td>
@@ -579,11 +909,11 @@ export default function Transactions() {
                       {sec ? sec.name : <span className="text-muted-foreground">—</span>}
                     </td>
                     <td className="px-3 py-2">
-                      <Badge className={cn('text-xs border-0 px-1.5 py-0', TYPE_COLORS[t.type] || 'bg-gray-100 text-gray-700')}>{(t.type === 'currency_conversion' || t.type === 'Currency Conversion') ? 'Currency Conversion' : t.type}</Badge>
+                      <Badge className={cn('text-xs border-0 px-1.5 py-0', TYPE_COLORS[t.type] || 'bg-gray-100 text-gray-700')}>{(t.type === 'currency_conversion' || (t.type as string) === 'Currency Conversion') ? 'Currency Conversion' : t.type}</Badge>
                     </td>
-                    <td className="px-3 py-2 text-right text-xs font-mono">{(t.type === 'currency_conversion' || t.type === 'Currency Conversion') ? '—' : (t.shares != null ? t.shares : '—')}</td>
-                    <td className="px-3 py-2 text-right text-xs font-mono">{(t.type === 'currency_conversion' || t.type === 'Currency Conversion') ? (t.targetAmount && t.amount ? `${(Math.abs(t.targetAmount) / Math.abs(t.amount)).toFixed(4)} ${t.targetCurrency}/${t.currency}` : '—') : (((t as any).pricePerShare ?? t.price) != null ? formatCurrency(((t as any).pricePerShare ?? t.price), t.currency as "CAD" | "USD") : '—')}</td>
-                    <td className="px-3 py-2 text-right text-xs font-mono">{(t.type === 'currency_conversion' || t.type === 'Currency Conversion') ? (
+                    <td className="px-3 py-2 text-right text-xs font-mono">{(t.type === 'currency_conversion' || (t.type as string) === 'Currency Conversion') ? '—' : (t.shares != null ? t.shares : '—')}</td>
+                    <td className="px-3 py-2 text-right text-xs font-mono">{(t.type === 'currency_conversion' || (t.type as string) === 'Currency Conversion') ? (t.targetAmount && t.amount ? `${(Math.abs(t.targetAmount) / Math.abs(t.amount)).toFixed(4)} ${t.targetCurrency}/${t.currency}` : '—') : (((t as any).pricePerShare ?? t.price) != null ? formatCurrency(((t as any).pricePerShare ?? t.price), t.currency as "CAD" | "USD") : '—')}</td>
+                    <td className="px-3 py-2 text-right text-xs font-mono">{(t.type === 'currency_conversion' || (t.type as string) === 'Currency Conversion') ? (
                       <span className="flex flex-col items-end">
                         <span className="text-muted-foreground text-[10px]">{formatCurrency(-Math.abs(t.amount), t.currency as "CAD" | "USD")} ➔</span>
                         <span>{formatCurrency(Math.abs(t.targetAmount || 0), t.targetCurrency as "CAD" | "USD" || 'USD')}</span>
@@ -595,31 +925,14 @@ export default function Transactions() {
                       t.currency as "CAD" | "USD"
                     )}</td>
                     <td className="px-3 py-2 text-right text-xs font-mono">{t.commission ? formatCurrency(t.commission, t.currency as "CAD" | "USD") : '—'}</td>
-                    <td className="px-3 py-2 text-right text-xs font-mono font-semibold">{(t.type === 'currency_conversion' || t.type === 'Currency Conversion') ? '—' : (() => {
-                      const c = Math.abs(t.commission || 0);
-                      const typeLower = t.type.toLowerCase();
-                      const hasSharesAndPrice = t.shares && ((t as any).pricePerShare != null || t.price != null);
-                      const amt = (hasSharesAndPrice && (typeLower === 'buy' || typeLower === 'sell'))
-                        ? Math.abs(t.shares! * ((t as any).pricePerShare != null ? (t as any).pricePerShare : t.price!)!)
-                        : Math.abs(t.amount || 0);
-                      let net = amt;
-                      const tDef = typeMap.get(typeLower);
-                      if (tDef) {
-                        if (tDef.cashImpact === 'decrease') net = amt + c;
-                        else if (tDef.cashImpact === 'increase') net = (amt - c);
-                        else net = c;
-                      }
-                      if (tDef?.cashImpact === 'decrease' || tDef?.cashImpact === 'none') {
-                         if (net > 0) return formatCurrency(-net, t.currency as "CAD" | "USD");
-                         return formatCurrency(net, t.currency as "CAD" | "USD");
-                      }
-                      return formatCurrency(net, t.currency as "CAD" | "USD");
-                    })()}</td>
-                    {isFilteredByAccount && !selectedAccount?.isMultiCurrency && (
+                    <td className={cn("px-3 py-2 text-right text-xs font-mono font-semibold", netVal < 0 ? "text-rose-600 dark:text-rose-400" : "text-emerald-600 dark:text-emerald-400")}>
+                      {(t.type === 'currency_conversion' || (t.type as string) === 'Currency Conversion') ? '—' : formatCurrency(netVal, t.currency as "CAD" | "USD")}
+                    </td>
+                    {isFilteredBySingleAccount && !selectedAccount?.isMultiCurrency && (
                       <td className="px-3 py-2 text-right text-xs font-mono text-muted-foreground">
                         {txBalances.has(t.id) ? (
                           <div className="flex flex-col items-end">
-                            {(t.type === 'currency_conversion' || t.type === 'Currency Conversion') && t.targetCurrency ? (
+                            {(t.type === 'currency_conversion' || (t.type as string) === 'Currency Conversion') && t.targetCurrency ? (
                               <>
                                 <div>{formatCurrency(txBalances.get(t.id)![t.currency] || 0, t.currency as "CAD" | "USD")}</div>
                                 <div>{formatCurrency(txBalances.get(t.id)![t.targetCurrency] || 0, t.targetCurrency as "CAD" | "USD" | undefined)}</div>
@@ -631,7 +944,7 @@ export default function Transactions() {
                         ) : '—'}
                       </td>
                     )}
-                    {isFilteredByAccount && selectedAccount?.isMultiCurrency && (
+                    {isFilteredBySingleAccount && selectedAccount?.isMultiCurrency && (
                       <>
                         <td className="px-3 py-2 text-right text-xs font-mono text-muted-foreground">
                           {txBalances.has(t.id) ? formatCurrency(txBalances.get(t.id)![selectedAccount.currency] || 0, selectedAccount.currency) : '—'}
@@ -642,16 +955,6 @@ export default function Transactions() {
                       </>
                     )}
                     <td className="px-3 py-2 text-xs text-muted-foreground">{t.distributionClassification || '—'}</td>
-                    <td className="px-2 py-2">
-                      <div className="flex gap-1">
-                        <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => openEdit(t)} data-testid={`button-edit-tx-${t.id}`}>
-                          <Pencil className="h-3 w-3" />
-                        </Button>
-                        <Button variant="ghost" size="icon" className="h-6 w-6 text-destructive" onClick={() => deleteTx(t.id)} data-testid={`button-delete-tx-${t.id}`}>
-                          <Trash2 className="h-3 w-3" />
-                        </Button>
-                      </div>
-                    </td>
                   </tr>
                 );
               })}
@@ -671,6 +974,7 @@ export default function Transactions() {
         </div>
       )}
 
+      {/* Bulk Edit Dialog */}
       <Dialog open={bulkEditOpen} onOpenChange={setBulkEditOpen}>
         <DialogContent>
           <DialogHeader><DialogTitle>Bulk Edit Transactions</DialogTitle></DialogHeader>
@@ -732,22 +1036,45 @@ export default function Transactions() {
 
       {/* Add/Edit Dialog */}
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="">
-          <DialogHeader><DialogTitle>{form.id ? 'Edit Transaction' : 'New Transaction'}</DialogTitle></DialogHeader>
+        <DialogContent className="sm:max-w-[500px]">
+          <DialogHeader>
+            <DialogTitle>{form.id ? 'Edit Transaction' : 'New Transaction'}</DialogTitle>
+          </DialogHeader>
+
+          {/* Account Context Visual Highlight Block */}
+          <div className="bg-emerald-500/10 dark:bg-emerald-500/20 border-2 border-emerald-500/30 p-3 rounded-lg space-y-1.5 -mx-1 mt-1">
+            <Label className="text-emerald-700 dark:text-emerald-400 font-bold text-xs uppercase tracking-wider">Account</Label>
+            <Select value={form.accountId} onValueChange={v => setForm(f => {
+              const recentTx = allTx.find(x => x.accountId === v);
+              const defaultCurrency = recentTx ? recentTx.currency : 'CAD';
+              return { ...f, accountId: v, currency: defaultCurrency as any };
+            })}>
+              <SelectTrigger className="font-semibold text-foreground bg-background border-emerald-500/30" data-testid="select-tx-account">
+                <SelectValue placeholder="Select account" />
+              </SelectTrigger>
+              <SelectContent>
+                {investmentAccounts.map(a => <SelectItem key={a.id} value={a.id} className="font-semibold">{a.name} ({a.currency})</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
+
           <div className="grid grid-cols-2 gap-3 py-2">
             <div className="space-y-1.5">
               <Label>Date</Label>
               <Input type="date" data-testid="input-tx-date" value={form.date.split('T')[0]} onChange={e => setForm(f => ({ ...f, date: e.target.value }))} />
             </div>
+            
             <div className="space-y-1.5">
-              <Label>Type</Label>
-              <Select value={form.type} onValueChange={v => setForm(f => ({ ...f, type: v as Transaction['type'] }))}>
-                <SelectTrigger data-testid="select-tx-type"><SelectValue /></SelectTrigger>
-                <SelectContent className="max-h-[300px]">
-                  {dynamicTxTypes.map(t => <SelectItem key={t} value={t}>{t}</SelectItem>)}
-                </SelectContent>
-              </Select>
+              <Label>Transaction Type</Label>
+              <SearchableSelect
+                options={dynamicTxTypes.map(t => ({ value: t, label: t }))}
+                value={form.type}
+                onValueChange={v => setForm(f => ({ ...f, type: v as Transaction['type'] }))}
+                placeholder="Select type..."
+                searchPlaceholder="Search type..."
+              />
             </div>
+
             <div className="space-y-1.5">
               <Label>{(form.type === 'currency_conversion' || form.type === 'Currency Conversion') ? 'Source Currency (From)' : 'Currency'}</Label>
               <Select value={form.currency} onValueChange={v => setForm(f => ({ ...f, currency: v as any }))}>
@@ -758,10 +1085,12 @@ export default function Transactions() {
                 </SelectContent>
               </Select>
             </div>
+
             <div className="space-y-1.5">
-              <Label>{(form.type === 'currency_conversion' || form.type === 'Currency Conversion') ? 'Source Amount (Amount Deducted)' : 'Amount'}</Label>
+              <Label>{(form.type === 'currency_conversion' || form.type === 'Currency Conversion') ? 'Source Amount' : 'Amount'}</Label>
               <Input type="number" step="0.01" data-testid="input-tx-amount" value={form.amount} onChange={e => handleAmountChange(e.target.value)} />
             </div>
+
             {(form.type === 'currency_conversion' || form.type === 'Currency Conversion') && (
               <>
                 <div className="space-y-1.5">
@@ -775,33 +1104,40 @@ export default function Transactions() {
                   </Select>
                 </div>
                 <div className="space-y-1.5">
-                  <Label>Target Amount (Amount Received)</Label>
+                  <Label>Target Amount (Received)</Label>
                   <Input type="number" step="0.01" data-testid="input-tx-target-amount" value={form.targetAmount || ''} onChange={e => setForm(f => ({ ...f, targetAmount: parseFloat(e.target.value) || 0 }))} />
                 </div>
               </>
             )}
-            <div className="space-y-1.5">
-              <Label>Account</Label>
-              <Select value={form.accountId} onValueChange={v => setForm(f => ({ ...f, accountId: v }))}>
-                <SelectTrigger data-testid="select-tx-account"><SelectValue placeholder="Select account" /></SelectTrigger>
-                <SelectContent>
-                  {investmentAccounts.map(a => <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>)}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1.5">
+
+            {(form.type === 'Transfer In' || form.type === 'Transfer Out') && (
+              <div className="col-span-2 space-y-1.5 bg-cyan-500/5 dark:bg-cyan-500/10 border border-cyan-500/20 p-2.5 rounded-md">
+                <Label className="text-cyan-700 dark:text-cyan-400 font-semibold text-xs">Transfer Destination/Source Account</Label>
+                <Select value={form.transferAccountId || ''} onValueChange={v => setForm(f => ({ ...f, transferAccountId: v }))}>
+                  <SelectTrigger className="border-cyan-500/30 bg-background"><SelectValue placeholder="Select opposing account" /></SelectTrigger>
+                  <SelectContent>
+                    {investmentAccounts.filter(a => a.id !== form.accountId).map(a => (
+                      <SelectItem key={a.id} value={a.id}>{a.name} ({a.currency})</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <p className="text-[10px] text-muted-foreground mt-1">Creating a transfer will automatically create a matching transaction in the target account.</p>
+              </div>
+            )}
+
+            <div className="col-span-2 space-y-1.5">
               <Label>Security (optional)</Label>
-              <Select value={form.securityId || 'none'} onValueChange={v => {
-                const secId = v === 'none' ? undefined : v;
-                const sec = securities?.find(s => s.id === secId);
-                setForm(f => ({ ...f, securityId: secId, currency: sec && sec.currency ? (sec.currency as 'CAD'|'USD') : f.currency }));
-              }}>
-                <SelectTrigger data-testid="select-tx-security"><SelectValue placeholder="None" /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="none">None (cash)</SelectItem>
-                  {(securities || []).map(s => <SelectItem key={s.id} value={s.id}>{s.symbol} — {s.name}</SelectItem>)}
-                </SelectContent>
-              </Select>
+              <SearchableSelect
+                options={securities.map(s => ({ value: s.id, label: `${s.symbol} — ${s.name}` }))}
+                value={form.securityId || ''}
+                onValueChange={v => {
+                  const secId = v === '' ? undefined : v;
+                  const sec = securities?.find(s => s.id === secId);
+                  setForm(f => ({ ...f, securityId: secId, currency: sec && sec.currency ? (sec.currency as 'CAD'|'USD') : f.currency }));
+                }}
+                placeholder="Select security (or none)"
+                searchPlaceholder="Search security..."
+              />
             </div>
 
             <div className="space-y-1.5">
@@ -816,7 +1152,7 @@ export default function Transactions() {
               <Label>Commission (optional)</Label>
               <Input type="number" step="0.01" data-testid="input-tx-commission" value={form.commission ?? ''} onChange={e => setForm(f => ({ ...f, commission: e.target.value ? parseFloat(e.target.value) : undefined }))} />
             </div>
-            {(form.type as string) !== 'currency_conversion' && (form.type as string) !== 'Currency Conversion' && (
+            {form.type !== 'currency_conversion' && form.type !== 'Currency Conversion' && (
               <div className="space-y-1.5">
                 <Label>Net Amount (Cash Impact)</Label>
                 <Input type="text" disabled value={(() => {
@@ -828,19 +1164,18 @@ export default function Transactions() {
                   if (tDef) {
                     if (tDef.cashImpact === 'decrease') {
                       net = amt + c;
-                      net = -net; // Decrease cash -> negative net amount
+                      net = -net;
                     } else if (tDef.cashImpact === 'increase') {
                       net = (amt - c);
                     } else {
-                      net = -c; // 'none' cashImpact -> only commission affects cash
+                      net = -c;
                     }
                   }
                   if (!form.amount && !form.commission && form.amount !== 0) return '';
                   return formatCurrency(net, form.currency as "CAD" | "USD");
-                })()} className="bg-muted text-muted-foreground font-mono" />
+                })()} className="bg-muted text-muted-foreground font-mono text-xs" />
               </div>
             )}
-            {/* Currency selector removed, it is already rendered above */}
             <div className="space-y-1.5">
               <Label>Tax Year (optional)</Label>
               <Input type="number" data-testid="input-tx-taxyear" value={form.taxYear ?? ''} onChange={e => setForm(f => ({ ...f, taxYear: e.target.value ? parseInt(e.target.value) : undefined }))} />
@@ -850,9 +1185,15 @@ export default function Transactions() {
               <Input data-testid="input-tx-notes" value={form.notes || ''} onChange={e => setForm(f => ({ ...f, notes: e.target.value }))} />
             </div>
           </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setDialogOpen(false)}>Cancel</Button>
-            <Button onClick={saveTx} disabled={isSaving} data-testid="button-save-tx">{isSaving ? 'Saving...' : 'Save'}</Button>
+          <DialogFooter className="flex items-center justify-between sm:justify-between w-full border-t pt-4">
+            <div className="flex items-center gap-2">
+              <Checkbox id="add-another" checked={addAnother} onCheckedChange={(checked) => setAddAnother(!!checked)} />
+              <Label htmlFor="add-another" className="text-xs text-muted-foreground select-none cursor-pointer">Add another after saving</Label>
+            </div>
+            <div className="flex gap-2">
+              <Button variant="outline" onClick={() => setDialogOpen(false)}>Cancel</Button>
+              <Button onClick={saveTx} disabled={isSaving} data-testid="button-save-tx">{isSaving ? 'Saving...' : 'Save'}</Button>
+            </div>
           </DialogFooter>
         </DialogContent>
       </Dialog>

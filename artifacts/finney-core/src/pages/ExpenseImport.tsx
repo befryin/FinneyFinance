@@ -408,7 +408,7 @@ export default function ExpenseImport() {
     if (currentKey !== lastInitializedKey) {
       const initialSelected = new Set<number>();
       processedRows.forEach((r) => {
-        if (r.valid && !r.isDuplicate) {
+        if (r.valid) {
           initialSelected.add(r.originalIndex);
         }
       });
@@ -838,6 +838,16 @@ export default function ExpenseImport() {
                   onChange={e => setSearchQuery(e.target.value)}
                   className="h-8 w-64 text-xs bg-background"
                 />
+                {selectedRowIndices.size > 0 && (
+                  <Button 
+                    variant="ghost" 
+                    size="sm" 
+                    className="h-8 px-2 text-xs text-muted-foreground hover:text-foreground border border-border animate-in fade-in"
+                    onClick={() => setSelectedRowIndices(new Set())}
+                  >
+                    Clear Selection
+                  </Button>
+                )}
                 {filterTab === 'errors' && selectedErrorsCount > 0 && (
                   <Button 
                     variant="ghost" 

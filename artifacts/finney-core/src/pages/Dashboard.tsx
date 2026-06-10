@@ -259,6 +259,7 @@ export default function Dashboard() {
     }
   }
   const allocationData = Array.from(allocationMap.entries()).map(([name, value]) => ({ name, value }));
+  const totalAllocationValue = useMemo(() => allocationData.reduce((sum, item) => sum + item.value, 0), [allocationData]);
 
   // Today's gainers / losers (sorted by today's % change)
   const withDayChange = holdingDetails.filter(h => h.price && h.shares > 0);
@@ -457,12 +458,26 @@ export default function Dashboard() {
             {allocationData.length > 0 ? (
               <ResponsiveContainer width="100%" height={220}>
                 <PieChart>
-                  <Pie data={allocationData} cx="45%" cy="50%" outerRadius={90} dataKey="value" stroke="none">
+                  <Pie 
+                    data={allocationData} 
+                    cx="45%" 
+                    cy="50%" 
+                    outerRadius={75} 
+                    dataKey="value" 
+                    stroke="none"
+                    label={({ percent }) => percent > 0.03 ? `${(percent * 100).toFixed(0)}%` : ''}
+                  >
                     {allocationData.map((_, i) => (
                       <Cell key={i} fill={CHART_COLORS[i % CHART_COLORS.length]} />
                     ))}
                   </Pie>
-                  <Tooltip formatter={(v: number) => formatCurrency(v, homeCurrency as "CAD" | "USD")} contentStyle={{ fontSize: 12, borderRadius: 6 }} />
+                  <Tooltip 
+                    formatter={(value: number, name: string) => {
+                      const pct = totalAllocationValue > 0 ? (value / totalAllocationValue) * 100 : 0;
+                      return [`${formatCurrency(value, homeCurrency as "CAD" | "USD")} (${pct.toFixed(1)}%)`, name];
+                    }} 
+                    contentStyle={{ fontSize: 12, borderRadius: 6 }} 
+                  />
                   <Legend iconType="circle" iconSize={8} formatter={(v) => <span style={{ fontSize: 12 }}>{v}</span>} />
                 </PieChart>
               </ResponsiveContainer>

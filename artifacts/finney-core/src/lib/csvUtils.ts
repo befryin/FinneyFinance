@@ -80,13 +80,21 @@ export function exportToCSV(data: Record<string, unknown>[], columns: string[], 
   URL.revokeObjectURL(url);
 }
 
-export function formatCurrency(amount: number, currency: 'CAD' | 'USD' = 'CAD'): string {
-  return new Intl.NumberFormat('en-CA', {
-    style: 'currency',
-    currency,
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(amount);
+export function formatCurrency(amount: number, currency: string = 'CAD'): string {
+  const cleanCurrency = (currency || 'CAD').toUpperCase();
+  const validCurrencies = ['CAD', 'USD'];
+  const formattedCcy = validCurrencies.includes(cleanCurrency) ? cleanCurrency : 'CAD';
+  const cleanAmount = (typeof amount === 'number' && !isNaN(amount) && isFinite(amount)) ? amount : 0;
+  try {
+    return new Intl.NumberFormat('en-CA', {
+      style: 'currency',
+      currency: formattedCcy,
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(cleanAmount);
+  } catch (err) {
+    return `${formattedCcy} ${cleanAmount.toFixed(2)}`;
+  }
 }
 
 export function formatPercent(value: number, showSign = true): string {

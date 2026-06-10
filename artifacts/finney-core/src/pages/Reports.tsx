@@ -266,6 +266,9 @@ export default function Reports() {
     return { name: type, value };
   }).filter(d => d.value > 0);
 
+  const totalAssetValue = assetData.reduce((sum, item) => sum + item.value, 0);
+  const totalAcctTypeValue = acctTypeData.reduce((sum, item) => sum + item.value, 0);
+
   // ── Performance ───────────────────────────────────────────────────────────
   const monthlyMap = new Map<string, number>();
   let runningValue = 0;
@@ -814,10 +817,23 @@ export default function Reports() {
               <h3 className="font-semibold text-sm mb-3">By Asset Class</h3>
               <ResponsiveContainer width="100%" height={280}>
                 <PieChart>
-                  <Pie data={assetData} cx="50%" cy="50%" outerRadius={100} dataKey="value" stroke="none">
+                  <Pie 
+                    data={assetData} 
+                    cx="50%" cy="50%" 
+                    outerRadius={80} 
+                    dataKey="value" 
+                    stroke="none"
+                    label={({ percent }) => percent > 0.03 ? `${(percent * 100).toFixed(0)}%` : ''}
+                  >
                     {assetData.map((_, i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}
                   </Pie>
-                  <Tooltip formatter={(v: number) => formatCurrency(v)} contentStyle={{ fontSize: 12, borderRadius: 6 }} />
+                  <Tooltip 
+                    formatter={(value: number, name: string) => {
+                      const pct = totalAssetValue > 0 ? (value / totalAssetValue) * 100 : 0;
+                      return [`${formatCurrency(value)} (${pct.toFixed(1)}%)`, name];
+                    }} 
+                    contentStyle={{ fontSize: 12, borderRadius: 6 }} 
+                  />
                   <Legend iconType="circle" iconSize={8} formatter={v => <span style={{ fontSize: 12 }}>{v}</span>} />
                 </PieChart>
               </ResponsiveContainer>
@@ -826,10 +842,23 @@ export default function Reports() {
               <h3 className="font-semibold text-sm mb-3">By Account Type</h3>
               <ResponsiveContainer width="100%" height={280}>
                 <PieChart>
-                  <Pie data={acctTypeData} cx="50%" cy="50%" outerRadius={100} dataKey="value" stroke="none">
+                  <Pie 
+                    data={acctTypeData} 
+                    cx="50%" cy="50%" 
+                    outerRadius={80} 
+                    dataKey="value" 
+                    stroke="none"
+                    label={({ percent }) => percent > 0.03 ? `${(percent * 100).toFixed(0)}%` : ''}
+                  >
                     {acctTypeData.map((_, i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}
                   </Pie>
-                  <Tooltip formatter={(v: number) => formatCurrency(v)} contentStyle={{ fontSize: 12, borderRadius: 6 }} />
+                  <Tooltip 
+                    formatter={(value: number, name: string) => {
+                      const pct = totalAcctTypeValue > 0 ? (value / totalAcctTypeValue) * 100 : 0;
+                      return [`${formatCurrency(value)} (${pct.toFixed(1)}%)`, name];
+                    }} 
+                    contentStyle={{ fontSize: 12, borderRadius: 6 }} 
+                  />
                   <Legend iconType="circle" iconSize={8} formatter={v => <span style={{ fontSize: 12 }}>{v}</span>} />
                 </PieChart>
               </ResponsiveContainer>

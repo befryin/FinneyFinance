@@ -24,6 +24,7 @@ export const accounts = sqliteTable("accounts", {
   currency: text("currency").notNull(),
   isMultiCurrency: integer("is_multi_currency", { mode: "boolean" }).default(false),
   secondaryCurrency: text("secondary_currency"),
+  ownership: text("ownership").default("Individual"),
 });
 
 export const accountPermissions = sqliteTable("account_permissions", {
@@ -81,6 +82,8 @@ export const transactions = sqliteTable("transactions", {
   description: text("description"),
   isManual: integer("is_manual", { mode: "boolean" }).notNull().default(false),
   splitRatio: real("split_ratio"),
+  transferAccountId: text("transfer_account_id"),
+  transferTransactionId: text("transfer_transaction_id"),
 });
 
 export const holdings = sqliteTable("holdings", {
@@ -207,5 +210,17 @@ export const cdsTaxBreakdowns = sqliteTable("cds_tax_breakdowns", {
   filename: text("filename").notNull(),
   pdfPath: text("pdf_path").notNull(),
   fetchedAt: text("fetched_at").notNull(),
+});
+
+export const auditTrail = sqliteTable("audit_trail", {
+  id: text("id").primaryKey(),
+  timestamp: text("timestamp").notNull(),
+  userId: text("user_id"),
+  username: text("username"),
+  action: text("action").notNull(), // 'insert', 'update', 'delete', 'bulk_insert', 'bulk_update', 'bulk_delete'
+  tableName: text("table_name").notNull(),
+  recordId: text("record_id").notNull(),
+  oldData: text("old_data"), // JSON
+  newData: text("new_data"), // JSON
 });
 

@@ -5,7 +5,7 @@ import { db } from '@/lib/db';
 import { formatCurrency, formatPercent } from '@/lib/csvUtils';
 import { calculateDollarGainLoss, buildXirrFlows, buildXirrFlowsForPeriod, xirr } from '@workspace/finance-logic';
 import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer, Legend } from 'recharts';
-import { TrendingUp, TrendingDown, RefreshCw, Calendar, ArrowRightLeft, Eye, EyeOff, AlertTriangle } from 'lucide-react';
+import { TrendingUp, TrendingDown, RefreshCw, Calendar, ArrowRightLeft, Eye, EyeOff, AlertTriangle, ChevronDown } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -15,14 +15,23 @@ import { useQueryClient } from '@tanstack/react-query';
 import { refreshAllPrices, fetchQuotes, fetchHistoricalPrices } from '@/lib/marketData';
 import { cn } from '@/lib/utils';
 import { BenchmarkChart } from '@/components/BenchmarkChart';
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuCheckboxItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator
+} from '@/components/ui/dropdown-menu';
 
 const CHART_COLORS = ['#10b981', '#3b82f6', '#f59e0b', '#8b5cf6', '#ef4444', '#06b6d4', '#ec4899'];
 
 export default function Dashboard() {
   const { timeAgo, updateRefreshTime } = useRefreshTimer();
   const [refreshing, setRefreshing] = useState(false);
-  const [selectedPortfolioId, setSelectedPortfolioId] = useState<string | null>('all');
-  const [selectedAccountId, setSelectedAccountId] = useState<string | null>('all');
+  const [selectedPortfolioIds, setSelectedPortfolioIds] = useState<string[]>([]);
+  const [selectedAccountIds, setSelectedAccountIds] = useState<string[]>([]);
+  const [selectedOwnerships, setSelectedOwnerships] = useState<string[]>([]);
   const [isBlurred, setIsBlurred] = useState(() => {
     const remember = localStorage.getItem('finney_remember_blur_state') === 'true';
     if (remember) {
@@ -75,9 +84,6 @@ export default function Dashboard() {
 
   const transactions = [...allTransactions].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()).slice(0, 10);
 
-  const activePort = portfolios.find(p => p.id === selectedPortfolioId);
-  const isAll = selectedPortfolioId === 'all';
-  
   const isLoading = portfoliosQuery.isLoading || accountsQuery.isLoading || holdingsQuery.isLoading || securitiesQuery.isLoading || assetCategoriesQuery.isLoading || pricesQuery.isLoading || allTransactionsQuery.isLoading;
 
   // Pre-compute basic totals and balances
@@ -90,122 +96,166 @@ export default function Dashboard() {
     }).catch(() => {});
   }, []);
 
-  const priceMap = new Map((prices || []).map(p => [p.symbol, p]));
-  const securityMap = new Map((securities || []).map(s => [s.id, s]));
-  const accountMap = new Map((accounts || []).map(a => [a.id, a]));
+  const priceMap = useMemo(() => new Map((prices || []).map(p => [p.symbol, p])), [prices]);
+  const securityMap = useMemo(() => new Map((securities || []).map(s => [s.id, s])), [securities]);
+  const accountMap = useMemo(() => new Map((accounts || []).map(a => [a.id, a])), [accounts]);
 
-  const accountsForPortfolio = (accounts || []).filter(a => {
-    if (selectedPortfolioId !== 'all') {
-      return a.portfolioId === selectedPortfolioId;
-    }
-    return !['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit', 'Expenses'].includes(a.type as string);
-  });
-  const filteredAccounts = selectedAccountId === 'all'
-    ? accountsForPortfolio
-    : accountsForPortfolio.filter(a => a.id === selectedAccountId);
-  const filteredAccountIds = new Set(filteredAccounts.map(a => a.id));
-  const filteredHoldings = (holdings || []).filter(h => filteredAccountIds.has(h.accountId));
+  // Base investment accounts (excluding checking, savings, etc.)
+  const investmentAccounts = useMemo(() => {
+    return accounts.filter(a => !['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit', 'Expenses'].includes(a.type as string));
+  }, [accounts]);
 
-  let totalBookValue = 0;
-  let totalMarketValue = 0;
-  let todayChange = 0;
+  // Accounts belonging to selected portfolios
+  const accountsForSelectedPortfolios = useMemo(() => {
+    if (selectedPortfolioIds.length === 0) return investmentAccounts;
+    return investmentAccounts.filter(a => selectedPortfolioIds.includes(a.portfolioId || ''));
+  }, [investmentAccounts, selectedPortfolioIds]);
 
-  const holdingDetails = filteredHoldings.map(h => {
-    const sec = securityMap.get(h.securityId);
-    const acct = accountMap.get(h.accountId);
-    const price = sec ? priceMap.get(sec.symbol) : null;
-    
-    const shares = Number(h.shares) || 0;
-    const avgCost = Number(h.averageCost) || 0;
-    const bookVal = (h.bookValue !== null && h.bookValue !== undefined && !isNaN(Number(h.bookValue))) ? Number(h.bookValue) : (shares * avgCost);
-    let marketValue = bookVal;
-    let dayChange = 0;
-    const dayChangePct = price?.changePct ?? 0;
-    
-    if (price && sec && acct) {
-      let rawMarketValue = shares * price.price;
-      let rawDayChange = shares * price.change;
-      const priceCcy = price.currency || sec.currency;
+  // Unique ownership values from base investment accounts
+  const uniqueOwnerships = useMemo(() => {
+    const set = new Set<string>();
+    investmentAccounts.forEach(a => {
+      if (a.ownership) set.add(a.ownership);
+    });
+    return Array.from(set).sort();
+  }, [investmentAccounts]);
+
+  // Accounts belonging to selected portfolios + selected ownerships
+  const accountsForSelectedOwnerships = useMemo(() => {
+    if (selectedOwnerships.length === 0) return accountsForSelectedPortfolios;
+    return accountsForSelectedPortfolios.filter(a => selectedOwnerships.includes(a.ownership || 'Individual'));
+  }, [accountsForSelectedPortfolios, selectedOwnerships]);
+
+  // Final list of filtered accounts
+  const filteredAccounts = useMemo(() => {
+    if (selectedAccountIds.length === 0) return accountsForSelectedOwnerships;
+    return accountsForSelectedOwnerships.filter(a => selectedAccountIds.includes(a.id));
+  }, [accountsForSelectedOwnerships, selectedAccountIds]);
+
+  const filteredAccountIds = useMemo(() => new Set(filteredAccounts.map(a => a.id)), [filteredAccounts]);
+  const filteredHoldings = useMemo(() => (holdings || []).filter(h => filteredAccountIds.has(h.accountId)), [holdings, filteredAccountIds]);
+
+  // Calculate totals and holding details
+  const { holdingDetails, totalBookValue, totalMarketValue, todayChange } = useMemo(() => {
+    let bookValSum = 0;
+    let marketValSum = 0;
+    let dayChangeSum = 0;
+
+    const details = filteredHoldings.map(h => {
+      const sec = securityMap.get(h.securityId);
+      const acct = accountMap.get(h.accountId);
+      const price = sec ? priceMap.get(sec.symbol) : null;
       
-      // Convert to account currency first for gain calculation
-      if (priceCcy === 'USD' && acct.currency === 'CAD') {
-        rawMarketValue *= (usdCadRate || 1);
-        rawDayChange *= (usdCadRate || 1);
-      } else if (priceCcy === 'CAD' && acct.currency === 'USD') {
-        rawMarketValue /= (usdCadRate || 1);
-        rawDayChange /= (usdCadRate || 1);
+      const shares = Number(h.shares) || 0;
+      const avgCost = Number(h.averageCost) || 0;
+      const bookVal = (h.bookValue !== null && h.bookValue !== undefined && !isNaN(Number(h.bookValue))) ? Number(h.bookValue) : (shares * avgCost);
+      let marketValue = bookVal;
+      let dayChange = 0;
+      const dayChangePct = price?.changePct ?? 0;
+      
+      if (price && sec && acct) {
+        let rawMarketValue = shares * price.price;
+        let rawDayChange = shares * price.change;
+        const priceCcy = price.currency || sec.currency;
+        
+        // Convert to account currency first for gain calculation
+        if (priceCcy === 'USD' && acct.currency === 'CAD') {
+          rawMarketValue *= (usdCadRate || 1);
+          rawDayChange *= (usdCadRate || 1);
+        } else if (priceCcy === 'CAD' && acct.currency === 'USD') {
+          rawMarketValue /= (usdCadRate || 1);
+          rawDayChange /= (usdCadRate || 1);
+        }
+        marketValue = rawMarketValue;
+        dayChange = rawDayChange;
       }
-      marketValue = rawMarketValue;
-      dayChange = rawDayChange;
-    }
-    
-    const bookCcy = sec?.currency || acct?.currency || 'CAD';
-    
-    // Convert book value to account currency first for gain calculation
-    let acctBookVal = bookVal;
-    if (acct) {
-      if (acct.currency === 'CAD' && bookCcy === 'USD') {
-        acctBookVal *= (usdCadRate || 1);
-      } else if (acct.currency === 'USD' && bookCcy === 'CAD') {
-        acctBookVal /= (usdCadRate || 1);
+      
+      const bookCcy = sec?.currency || acct?.currency || 'CAD';
+      
+      // Convert book value to account currency first for gain calculation
+      let acctBookVal = bookVal;
+      if (acct) {
+        if (acct.currency === 'CAD' && bookCcy === 'USD') {
+          acctBookVal *= (usdCadRate || 1);
+        } else if (acct.currency === 'USD' && bookCcy === 'CAD') {
+          acctBookVal /= (usdCadRate || 1);
+        }
       }
-    }
-    const gain = marketValue - acctBookVal;
-    const gainPct = acctBookVal > 0 ? (gain / acctBookVal) * 100 : 0;
-    
-    // Add to totals, converting everything to homeCurrency
-    let baseBook = bookVal;
-    let baseMarket = marketValue;
-    let baseDayChange = dayChange;
-    
-    const rate = usdCadRate || 1;
-    
-    if (bookCcy !== homeCurrency) {
-      if (homeCurrency === 'CAD' && bookCcy === 'USD') {
-        baseBook *= rate;
-      } else if (homeCurrency === 'USD' && bookCcy === 'CAD') {
-        baseBook /= rate;
+      const gain = marketValue - acctBookVal;
+      const gainPct = acctBookVal > 0 ? (gain / acctBookVal) * 100 : 0;
+      
+      // Add to totals, converting everything to homeCurrency
+      let baseBook = bookVal;
+      let baseMarket = marketValue;
+      let baseDayChange = dayChange;
+      
+      const rate = usdCadRate || 1;
+      
+      if (bookCcy !== homeCurrency) {
+        if (homeCurrency === 'CAD' && bookCcy === 'USD') {
+          baseBook *= rate;
+        } else if (homeCurrency === 'USD' && bookCcy === 'CAD') {
+          baseBook /= rate;
+        }
       }
-    }
-    
-    if (acct?.currency !== homeCurrency) {
-      if (homeCurrency === 'CAD' && acct?.currency === 'USD') {
-        baseMarket *= rate; baseDayChange *= rate;
-      } else if (homeCurrency === 'USD' && acct?.currency === 'CAD') {
-        baseMarket /= rate; baseDayChange /= rate;
+      
+      if (acct?.currency !== homeCurrency) {
+        if (homeCurrency === 'CAD' && acct?.currency === 'USD') {
+          baseMarket *= rate; baseDayChange *= rate;
+        } else if (homeCurrency === 'USD' && acct?.currency === 'CAD') {
+          baseMarket /= rate; baseDayChange /= rate;
+        }
       }
-    }
-    
-    totalBookValue += baseBook;
-    totalMarketValue += baseMarket;
-    todayChange += baseDayChange;
-    
-    return { ...h, sec, price, marketValue, gain, gainPct, dayChange, dayChangePct };
-  });
+      
+      bookValSum += baseBook;
+      marketValSum += baseMarket;
+      dayChangeSum += baseDayChange;
+      
+      return { ...h, sec, price, marketValue, gain, gainPct, dayChange, dayChangePct };
+    });
 
-  let cashTotalCAD = 0;
-  let cashTotalUSD = 0;
-  filteredAccounts.forEach(a => {
-    if (a.balances) {
-      cashTotalCAD += (a.balances['CAD'] || 0);
-      cashTotalUSD += (a.balances['USD'] || 0);
+    return {
+      holdingDetails: details,
+      totalBookValue: bookValSum,
+      totalMarketValue: marketValSum,
+      todayChange: dayChangeSum
+    };
+  }, [filteredHoldings, securityMap, accountMap, priceMap, usdCadRate, homeCurrency]);
+
+  const { cashTotal, cashTotalCAD, cashTotalUSD } = useMemo(() => {
+    let cashTotalCAD = 0;
+    let cashTotalUSD = 0;
+    filteredAccounts.forEach(a => {
+      if (a.balances) {
+        cashTotalCAD += (a.balances['CAD'] || 0);
+        cashTotalUSD += (a.balances['USD'] || 0);
+      }
+    });
+    
+    let cashTotal = 0;
+    if (homeCurrency === 'CAD') {
+      cashTotal = cashTotalCAD + cashTotalUSD * (usdCadRate || 1);
+    } else {
+      cashTotal = cashTotalUSD + cashTotalCAD / (usdCadRate || 1);
     }
-  });
-  
-  let cashTotal = 0;
-  if (homeCurrency === 'CAD') {
-    cashTotal = cashTotalCAD + cashTotalUSD * (usdCadRate || 1);
-  } else {
-    cashTotal = cashTotalUSD + cashTotalCAD / (usdCadRate || 1);
-  }
-  
-  const totalPortfolioValue = totalMarketValue + cashTotal;
-  const { dollar: totalGain, percent: totalGainPct } = calculateDollarGainLoss(totalBookValue, totalMarketValue);
+
+    return { cashTotal, cashTotalCAD, cashTotalUSD };
+  }, [filteredAccounts, homeCurrency, usdCadRate]);
+
+  const totalPortfolioValue = useMemo(() => totalMarketValue + cashTotal, [totalMarketValue, cashTotal]);
+
+  const { totalGain, totalGainPct } = useMemo(() => {
+    const { dollar, percent } = calculateDollarGainLoss(totalBookValue, totalMarketValue);
+    return { totalGain: dollar, totalGainPct: percent };
+  }, [totalBookValue, totalMarketValue]);
 
   // Money-Weighted Return (XIRR)
-  const filteredTx = (allTransactions || []).filter(t => filteredAccountIds.has(t.accountId));
-  const xirrFlows = buildXirrFlows(filteredTx, totalPortfolioValue);
-  const mwr = xirr(xirrFlows);
+  const filteredTx = useMemo(() => {
+    return (allTransactions || []).filter(t => filteredAccountIds.has(t.accountId));
+  }, [allTransactions, filteredAccountIds]);
+
+  const xirrFlows = useMemo(() => buildXirrFlows(filteredTx, totalPortfolioValue), [filteredTx, totalPortfolioValue]);
+  const mwr = useMemo(() => xirr(xirrFlows), [xirrFlows]);
 
   // Stable positions array for BenchmarkChart (avoids re-render loops)
   const positions = useMemo(() =>
@@ -215,56 +265,72 @@ export default function Dashboard() {
     [holdingDetails]
   );
 
-  const todayChangePct = (totalPortfolioValue - todayChange) > 0
-    ? (todayChange / (totalPortfolioValue - todayChange)) * 100
-    : 0;
+  const todayChangePct = useMemo(() => {
+    return (totalPortfolioValue - todayChange) > 0
+      ? (todayChange / (totalPortfolioValue - todayChange)) * 100
+      : 0;
+  }, [totalPortfolioValue, todayChange]);
 
   // Calculate Total Capital Invested
-  let totalCapitalInvested = 0;
-  for (const tx of filteredTx) {
-    const typeLower = tx.type.toLowerCase();
-    const isCAD = accountMap.get(tx.accountId)?.currency === 'CAD';
-    const ccy = tx.currency || (isCAD ? 'CAD' : 'USD');
-    let val = tx.amount || 0;
-    if (ccy !== homeCurrency) val = homeCurrency === 'CAD' ? val * (usdCadRate || 1) : val / (usdCadRate || 1);
+  const totalCapitalInvested = useMemo(() => {
+    let total = 0;
+    for (const tx of filteredTx) {
+      const typeLower = tx.type.toLowerCase();
+      const isCAD = accountMap.get(tx.accountId)?.currency === 'CAD';
+      const ccy = tx.currency || (isCAD ? 'CAD' : 'USD');
+      let val = tx.amount || 0;
+      if (ccy !== homeCurrency) val = homeCurrency === 'CAD' ? val * (usdCadRate || 1) : val / (usdCadRate || 1);
 
-    if (['contribution', 'transfer in', 'deposit'].includes(typeLower)) {
-      totalCapitalInvested += Math.abs(val);
-    } else if (['withdrawal', 'transfer out'].includes(typeLower)) {
-      totalCapitalInvested -= Math.abs(val);
-    } else if (typeLower === 'cash') {
-      totalCapitalInvested += val;
+      if (['contribution', 'transfer in', 'deposit'].includes(typeLower)) {
+        total += Math.abs(val);
+      } else if (['withdrawal', 'transfer out'].includes(typeLower)) {
+        total -= Math.abs(val);
+      } else if (typeLower === 'cash') {
+        total += val;
+      }
     }
-  }
+    return total;
+  }, [filteredTx, accountMap, homeCurrency, usdCadRate]);
 
   // Asset allocation by assetClass / assetAllocations
-  const allocationMap = new Map<string, number>();
-  const categoriesMap = new Map((assetCategories || []).map(c => [c.id, c.name]));
-  
-  for (const h of holdingDetails) {
-    if (h.sec?.assetAllocations) {
-       try {
-         const parsed = JSON.parse(h.sec.assetAllocations);
-         for (const alloc of parsed) {
-           const catName = categoriesMap.get(alloc.categoryId) || alloc.categoryId;
-           allocationMap.set(catName, (allocationMap.get(catName) || 0) + (h.marketValue * alloc.weight));
+  const { allocationData, totalAllocationValue } = useMemo(() => {
+    const allocationMap = new Map<string, number>();
+    const categoriesMap = new Map((assetCategories || []).map(c => [c.id, c.name]));
+    
+    for (const h of holdingDetails) {
+      if (h.sec?.assetAllocations) {
+         try {
+           const parsed = JSON.parse(h.sec.assetAllocations);
+           for (const alloc of parsed) {
+             const catName = categoriesMap.get(alloc.categoryId) || alloc.categoryId;
+             allocationMap.set(catName, (allocationMap.get(catName) || 0) + (h.marketValue * alloc.weight));
+           }
+         } catch {
+           const cls = h.sec?.assetClass || 'Other';
+           allocationMap.set(cls, (allocationMap.get(cls) || 0) + h.marketValue);
          }
-       } catch {
+      } else {
          const cls = h.sec?.assetClass || 'Other';
          allocationMap.set(cls, (allocationMap.get(cls) || 0) + h.marketValue);
-       }
-    } else {
-       const cls = h.sec?.assetClass || 'Other';
-       allocationMap.set(cls, (allocationMap.get(cls) || 0) + h.marketValue);
+      }
     }
-  }
-  const allocationData = Array.from(allocationMap.entries()).map(([name, value]) => ({ name, value }));
-  const totalAllocationValue = useMemo(() => allocationData.reduce((sum, item) => sum + item.value, 0), [allocationData]);
+    const data = Array.from(allocationMap.entries()).map(([name, value]) => ({ name, value }));
+    const totalVal = data.reduce((sum, item) => sum + item.value, 0);
+    return { allocationData: data, totalAllocationValue: totalVal };
+  }, [holdingDetails, assetCategories]);
 
   // Today's gainers / losers (sorted by today's % change)
-  const withDayChange = holdingDetails.filter(h => h.price && h.shares > 0);
-  const todayGainers = [...withDayChange].sort((a, b) => b.dayChangePct - a.dayChangePct).filter(h => h.dayChangePct > 0);
-  const todayLosers = [...withDayChange].sort((a, b) => a.dayChangePct - b.dayChangePct).filter(h => h.dayChangePct < 0);
+  const withDayChange = useMemo(() => {
+    return holdingDetails.filter(h => h.price && h.shares > 0);
+  }, [holdingDetails]);
+
+  const todayGainers = useMemo(() => {
+    return [...withDayChange].sort((a, b) => b.dayChangePct - a.dayChangePct).filter(h => h.dayChangePct > 0);
+  }, [withDayChange]);
+
+  const todayLosers = useMemo(() => {
+    return [...withDayChange].sort((a, b) => a.dayChangePct - b.dayChangePct).filter(h => h.dayChangePct < 0);
+  }, [withDayChange]);
 
   // Current year contributions
   const currentYear = new Date().getFullYear();
@@ -324,6 +390,29 @@ export default function Dashboard() {
     ? fxDirection === 'USD_TO_CAD' ? fxNum * usdCadRate : fxNum / usdCadRate
     : null;
 
+  const getPortfoliosLabel = () => {
+    if (selectedPortfolioIds.length === 0) return 'All Portfolios';
+    if (selectedPortfolioIds.length === portfolios.length) return 'All Portfolios';
+    if (selectedPortfolioIds.length > 2) return `Portfolios (${selectedPortfolioIds.length})`;
+    return selectedPortfolioIds.map(id => portfolios.find(p => p.id === id)?.name || '').filter(Boolean).join(', ');
+  };
+
+  const getAccountsLabel = () => {
+    if (selectedAccountIds.length === 0) return 'All Accounts';
+    if (selectedAccountIds.length === accountsForSelectedOwnerships.length) return 'All Accounts';
+    if (selectedAccountIds.length > 2) return `Accounts (${selectedAccountIds.length})`;
+    return selectedAccountIds.map(id => accounts.find(a => a.id === id)?.name || '').filter(Boolean).join(', ');
+  };
+
+  const getOwnershipLabel = () => {
+    if (selectedOwnerships.length === 0) return 'All Ownership';
+    if (selectedOwnerships.length === uniqueOwnerships.length) return 'All Ownership';
+    if (selectedOwnerships.length > 2) return `Ownership (${selectedOwnerships.length})`;
+    return selectedOwnerships.join(', ');
+  };
+
+  const hasActiveFilters = selectedPortfolioIds.length > 0 || selectedAccountIds.length > 0 || selectedOwnerships.length > 0;
+
   if (isLoading) {
     let loadingMsg = "Loading finance data...";
     if (portfoliosQuery.isLoading) loadingMsg = "Loading portfolios...";
@@ -360,31 +449,138 @@ export default function Dashboard() {
           </button>
         </div>
         <div className="flex items-center gap-3">
-          <div className="flex gap-2 flex-wrap">
-            <select
-              value={selectedPortfolioId || 'all'}
-              onChange={(e) => {
-                setSelectedPortfolioId(e.target.value);
-                setSelectedAccountId('all');
-              }}
-              className="bg-background border border-border text-foreground text-sm rounded-md focus:ring-primary focus:border-primary block p-1.5"
-            >
-              <option value="all">All Portfolios</option>
-              {(portfolios || []).map(p => (
-                <option key={p.id} value={p.id}>{p.name}</option>
-              ))}
-            </select>
-            
-            <select
-              value={selectedAccountId || 'all'}
-              onChange={(e) => setSelectedAccountId(e.target.value)}
-              className="bg-background border border-border text-foreground text-sm rounded-md focus:ring-primary focus:border-primary block p-1.5 max-w-[200px]"
-            >
-              <option value="all">All Accounts</option>
-              {(accountsForPortfolio || []).map(a => (
-                <option key={a.id} value={a.id}>{a.name}</option>
-              ))}
-            </select>
+          <div className="flex gap-2 flex-wrap items-center">
+            {/* Portfolios Dropdown */}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" className="h-9 justify-between text-left font-normal text-sm bg-background border-border text-foreground w-44">
+                  <span className="truncate">{getPortfoliosLabel()}</span>
+                  <ChevronDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent className="w-56" align="start">
+                <DropdownMenuLabel>Select Portfolios</DropdownMenuLabel>
+                <DropdownMenuSeparator />
+                <DropdownMenuCheckboxItem
+                  checked={selectedPortfolioIds.length === 0}
+                  onCheckedChange={() => setSelectedPortfolioIds([])}
+                >
+                  All Portfolios
+                </DropdownMenuCheckboxItem>
+                <DropdownMenuSeparator />
+                {portfolios.map(p => {
+                  const isChecked = selectedPortfolioIds.includes(p.id);
+                  return (
+                    <DropdownMenuCheckboxItem
+                      key={p.id}
+                      checked={isChecked}
+                      onCheckedChange={(checked) => {
+                        if (checked) {
+                          setSelectedPortfolioIds(prev => [...prev, p.id]);
+                        } else {
+                          setSelectedPortfolioIds(prev => prev.filter(id => id !== p.id));
+                        }
+                      }}
+                    >
+                      {p.name}
+                    </DropdownMenuCheckboxItem>
+                  );
+                })}
+              </DropdownMenuContent>
+            </DropdownMenu>
+
+            {/* Ownership Dropdown */}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" className="h-9 justify-between text-left font-normal text-sm bg-background border-border text-foreground w-44">
+                  <span className="truncate">{getOwnershipLabel()}</span>
+                  <ChevronDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent className="w-56" align="start">
+                <DropdownMenuLabel>Select Ownership</DropdownMenuLabel>
+                <DropdownMenuSeparator />
+                <DropdownMenuCheckboxItem
+                  checked={selectedOwnerships.length === 0}
+                  onCheckedChange={() => setSelectedOwnerships([])}
+                >
+                  All Ownership
+                </DropdownMenuCheckboxItem>
+                <DropdownMenuSeparator />
+                {uniqueOwnerships.map(o => {
+                  const isChecked = selectedOwnerships.includes(o);
+                  return (
+                    <DropdownMenuCheckboxItem
+                      key={o}
+                      checked={isChecked}
+                      onCheckedChange={(checked) => {
+                        if (checked) {
+                          setSelectedOwnerships(prev => [...prev, o]);
+                        } else {
+                          setSelectedOwnerships(prev => prev.filter(x => x !== o));
+                        }
+                      }}
+                    >
+                      {o}
+                    </DropdownMenuCheckboxItem>
+                  );
+                })}
+              </DropdownMenuContent>
+            </DropdownMenu>
+
+            {/* Accounts Dropdown */}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" className="h-9 justify-between text-left font-normal text-sm bg-background border-border text-foreground w-44">
+                  <span className="truncate">{getAccountsLabel()}</span>
+                  <ChevronDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent className="w-56 max-h-72 overflow-y-auto" align="start">
+                <DropdownMenuLabel>Select Accounts</DropdownMenuLabel>
+                <DropdownMenuSeparator />
+                <DropdownMenuCheckboxItem
+                  checked={selectedAccountIds.length === 0}
+                  onCheckedChange={() => setSelectedAccountIds([])}
+                >
+                  All Accounts
+                </DropdownMenuCheckboxItem>
+                <DropdownMenuSeparator />
+                {accountsForSelectedOwnerships.map(a => {
+                  const isChecked = selectedAccountIds.includes(a.id);
+                  return (
+                    <DropdownMenuCheckboxItem
+                      key={a.id}
+                      checked={isChecked}
+                      onCheckedChange={(checked) => {
+                        if (checked) {
+                          setSelectedAccountIds(prev => [...prev, a.id]);
+                        } else {
+                          setSelectedAccountIds(prev => prev.filter(id => id !== a.id));
+                        }
+                      }}
+                    >
+                      {a.name}
+                    </DropdownMenuCheckboxItem>
+                  );
+                })}
+              </DropdownMenuContent>
+            </DropdownMenu>
+
+            {hasActiveFilters && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setSelectedPortfolioIds([]);
+                  setSelectedAccountIds([]);
+                  setSelectedOwnerships([]);
+                }}
+                className="text-xs text-blue-500 hover:text-blue-600 h-9 px-2 hover:bg-transparent"
+              >
+                Clear Filters
+              </Button>
+            )}
           </div>
           <Button variant="outline" size="sm" onClick={handleRefreshPrices} disabled={refreshing}>
             <RefreshCw className={cn('h-3.5 w-3.5 mr-1.5', refreshing && 'animate-spin')} />

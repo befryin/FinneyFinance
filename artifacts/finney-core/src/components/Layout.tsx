@@ -3,7 +3,7 @@ import {
   LayoutDashboard, Briefcase, TrendingUp, List, Upload, Download,
   PieChart, BarChart3, Wallet, Settings, ChevronRight, ChevronLeft, Calculator,
   Landmark, ReceiptText, Tags, LogOut, LayoutGrid, DollarSign, ClipboardList, Home,
-  Menu, X, FileUp, FileDown
+  Menu, X, FileUp, FileDown, Sliders
 } from 'lucide-react';
 import { useState, useEffect } from 'react';
 import { cn } from '@/lib/utils';
@@ -91,6 +91,7 @@ const INVESTMENT_NAV_ITEMS = [
   { path: '/reports', label: 'Reports', icon: BarChart3 },
   { path: '/contributions', label: 'Contributions', icon: Wallet },
   { path: '/sell-calculator', label: 'Sell Calculator', icon: Calculator },
+  { path: '/target-allocation', label: 'Target Allocation', icon: Sliders },
 ];
 
 const FINANCE_NAV_ITEMS = [

@@ -20,6 +20,7 @@ import Reports from '@/pages/Reports';
 import Contributions from '@/pages/Contributions';
 import SettingsPage from '@/pages/Settings';
 import SellCalculator from '@/pages/SellCalculator';
+import TargetAllocation from '@/pages/TargetAllocation';
 import NotFound from '@/pages/not-found';
 
 // Expense Tracking Pages
@@ -69,6 +70,7 @@ function AppRoutes() {
         <Route path="/reports" component={Reports} />
         <Route path="/contributions" component={Contributions} />
         <Route path="/sell-calculator" component={SellCalculator} />
+        <Route path="/target-allocation" component={TargetAllocation} />
         <Route path="/settings" component={SettingsPage} />
         <Route path="/banking" component={BankingAccounts} />
         <Route path="/ledger" component={Ledger} />

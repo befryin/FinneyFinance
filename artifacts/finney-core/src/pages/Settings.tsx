@@ -676,6 +676,12 @@ export default function SettingsPage() {
     handleSaveMenuLayout(newLayout);
   };
 
+  const handleUpdateSectionTitle = (sectionIndex: number, newTitle: string) => {
+    const newLayout = JSON.parse(JSON.stringify(localMenuLayout));
+    newLayout[sectionIndex].title = newTitle;
+    setLocalMenuLayout(newLayout);
+  };
+
   const handleMoveItem = (sectionIndex: number, itemIndex: number, direction: 'up' | 'down') => {
     const newLayout = JSON.parse(JSON.stringify(localMenuLayout));
     const section = newLayout[sectionIndex];
@@ -1335,10 +1341,15 @@ export default function SettingsPage() {
               <div className="space-y-6">
                 {localMenuLayout.map((section, sIdx) => (
                   <div key={section.id} className="border border-border rounded-xl p-4 bg-card/30 space-y-4">
-                    <div className="flex items-center justify-between border-b pb-2">
-                      <div className="flex items-center gap-2">
-                        <span className="font-bold text-xs text-foreground uppercase tracking-widest">{section.title}</span>
-                        <span className="text-[10px] text-muted-foreground font-mono bg-muted/60 px-1.5 py-0.5 rounded">ID: {section.id}</span>
+                    <div className="flex items-center justify-between border-b pb-2 gap-4">
+                      <div className="flex items-center gap-2 flex-1 max-w-[200px]">
+                        <Input
+                          value={section.title}
+                          className="h-7 text-xs font-bold uppercase tracking-widest bg-transparent border-none focus:bg-background focus:ring-1 focus:ring-border p-1"
+                          onChange={(e) => handleUpdateSectionTitle(sIdx, e.target.value)}
+                          onBlur={() => handleSaveLayout()}
+                        />
+                        <span className="text-[10px] text-muted-foreground font-mono bg-muted/60 px-1.5 py-0.5 rounded shrink-0">ID: {section.id}</span>
                       </div>
                       <div className="flex items-center gap-1">
                         <Button

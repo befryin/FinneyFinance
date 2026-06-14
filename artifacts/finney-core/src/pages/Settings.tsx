@@ -1059,6 +1059,29 @@ export default function SettingsPage() {
                       className="h-3.5 w-3.5 rounded border-gray-300 cursor-pointer"
                     />
                   </div>
+
+                  <div className="border-t border-border/50 pt-3">
+                    <Label className="text-xs font-semibold text-foreground mb-1 block">Default Expense Account</Label>
+                    <p className="text-[11px] text-muted-foreground mb-2">Used as the default account filter for expense summary cards and spending reports.</p>
+                    <Select 
+                      value={appSettingsState.defaultExpenseAccountId || 'all'} 
+                      onValueChange={v => {
+                        saveSettings({ defaultExpenseAccountId: v === 'all' ? null : v });
+                      }}
+                    >
+                      <SelectTrigger className="w-full text-xs h-9">
+                        <SelectValue placeholder="All Accounts (None)" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="all">All Accounts (None)</SelectItem>
+                        {accounts
+                          .filter(a => ['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit', 'Expenses'].includes(a.type))
+                          .map(acc => (
+                            <SelectItem key={acc.id} value={acc.id}>{acc.name} ({acc.type})</SelectItem>
+                          ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
                 </CardContent>
               </Card>
 

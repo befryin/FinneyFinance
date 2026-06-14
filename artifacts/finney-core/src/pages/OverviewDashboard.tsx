@@ -1,4 +1,5 @@
 import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useAssetCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useAppSettings } from '../hooks/useFinanceData';
+import { SearchableSelect } from '@/components/SearchableSelect';
 import { useState, useMemo, useEffect } from 'react';
 import { useLocation } from 'wouter';
 import { useRefreshTimer } from '../hooks/useRefreshTimer';
@@ -37,6 +38,7 @@ const [period, setPeriod] = useState<string>('ytd');
 
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [groupingMode, setGroupingMode] = useState<'category' | 'subcategory'>('category');
+  const [selectedBankingAccountId, setSelectedBankingAccountId] = useState<string>('all');
 
   useEffect(() => {
     setSelectedCategory(null);
@@ -77,10 +79,21 @@ const [period, setPeriod] = useState<string>('ytd');
   const allTransactionsQuery = useTransactions('all');
   const appSettingsQuery = useAppSettings();
 
+  const defaultExpenseAccountId = appSettingsQuery.data?.defaultExpenseAccountId;
+  useEffect(() => {
+    if (defaultExpenseAccountId) {
+      setSelectedBankingAccountId(defaultExpenseAccountId);
+    }
+  }, [defaultExpenseAccountId]);
+
   const homeCurrency = appSettingsQuery.data?.homeCurrency || 'CAD';
 
   const portfolios = portfoliosQuery.data || [];
   const accounts = accountsQuery.data || [];
+  const bankingAccounts = useMemo(() => {
+    const BANKING_TYPES = ['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit', 'Expenses'];
+    return (accounts || []).filter(a => BANKING_TYPES.includes(a.type));
+  }, [accounts]);
   const holdings = holdingsQuery.data || [];
   const securities = securitiesQuery.data || [];
   const prices = pricesQuery.data || [];
@@ -238,9 +251,8 @@ const [period, setPeriod] = useState<string>('ytd');
   const bankingData = useMemo(() => {
     const isAccIncluded = (id: string) => {
       return !netWorthExcludedAccounts.includes(id);
-    };
-
-    const bankingAccounts = (accounts || []).filter(a => !a.portfolioId && isAccIncluded(a.id));
+    };    const BANKING_TYPES = ['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit', 'Expenses'];
+    const bankingAccounts = (accounts || []).filter(a => (BANKING_TYPES.includes(a.type) || !a.portfolioId || a.portfolioId === 'default') && isAccIncluded(a.id));
     let totalCash = 0;
     for (const acc of bankingAccounts) {
       if (acc.balances) {
@@ -285,6 +297,7 @@ const [period, setPeriod] = useState<string>('ytd');
     const catDetails = new Map<string, any[]>();
 
     const validTxs = (ledgerTx || []).filter(t => {
+      if (selectedBankingAccountId !== 'all' && t.accountId !== selectedBankingAccountId) return false;
       try {
         const d = parseISO(t.date);
         return isWithinInterval(d, { start: dateRange.start, end: dateRange.end });
@@ -354,7 +367,7 @@ const [period, setPeriod] = useState<string>('ytd');
       expensesByCategory,
       catDetails
     };
-  }, [accounts, ledgerTx, ledgerSplits, categories, investmentTransactions, dateRange, usdCadRate, homeCurrency, groupingMode, netWorthExcludedAccounts]);
+  }, [accounts, ledgerTx, ledgerSplits, categories, investmentTransactions, dateRange, usdCadRate, homeCurrency, groupingMode, netWorthExcludedAccounts, selectedBankingAccountId]);
 
   const totalExpensesValue = useMemo(() => bankingData.expensesByCategory.reduce((sum, item) => sum + item.value, 0), [bankingData.expensesByCategory]);
 
@@ -495,6 +508,27 @@ const [period, setPeriod] = useState<string>('ytd');
             </div>
             <div className="flex flex-col items-end gap-1.5 w-full sm:w-auto">
               <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
+                {bankingAccounts.length + 1 > 5 ? (
+                  <SearchableSelect
+                    options={[{ value: 'all', label: 'All Accounts' }, ...bankingAccounts.map(a => ({ value: a.id, label: a.name }))]}
+                    value={selectedBankingAccountId}
+                    onValueChange={setSelectedBankingAccountId}
+                    placeholder="All Accounts"
+                    className="w-[130px] h-8 text-xs"
+                  />
+                ) : (
+                  <Select value={selectedBankingAccountId} onValueChange={setSelectedBankingAccountId}>
+                    <SelectTrigger className="w-[120px] h-8 text-xs">
+                      <SelectValue placeholder="All Accounts" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All Accounts</SelectItem>
+                      {bankingAccounts.map(acc => (
+                        <SelectItem key={acc.id} value={acc.id}>{acc.name}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
                 <Select value={period} onValueChange={setPeriod}>
                   <SelectTrigger className="w-[110px] h-8 text-xs">
                     <SelectValue placeholder="Period" />

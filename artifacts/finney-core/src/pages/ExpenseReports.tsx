@@ -1,5 +1,6 @@
-import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports } from '../hooks/useFinanceData';
-import { useState, useMemo } from 'react';
+import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useAppSettings } from '../hooks/useFinanceData';
+import { SearchableSelect } from '@/components/SearchableSelect';
+import { useState, useMemo, useEffect } from 'react';
 import { db, type LedgerTransaction, type LedgerSplit } from '@/lib/db';
 import { formatCurrency } from '@/lib/csvUtils';
 import { PieChart, Pie, Cell, Tooltip as RechartsTooltip, ResponsiveContainer, Legend, BarChart, Bar, XAxis, YAxis, CartesianGrid, AreaChart, Area } from 'recharts';
@@ -65,6 +66,24 @@ export default function ExpenseReports() {
   const splits = useLedgerSplits().data || [];
   const investmentTxs = useTransactions('all').data || [];
 
+  const appSettingsQuery = useAppSettings();
+  const defaultExpenseAccountId = appSettingsQuery.data?.defaultExpenseAccountId;
+
+  const [selectedAccountId, setSelectedAccountId] = useState<string>('all');
+  const [trendsSelectedAccountId, setTrendsSelectedAccountId] = useState<string>('all');
+
+  useEffect(() => {
+    if (defaultExpenseAccountId) {
+      setSelectedAccountId(defaultExpenseAccountId);
+      setTrendsSelectedAccountId(defaultExpenseAccountId);
+    }
+  }, [defaultExpenseAccountId]);
+
+  const bankingAccounts = useMemo(() => {
+    const BANKING_TYPES = ['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit', 'Expenses'];
+    return allAccounts.filter(a => BANKING_TYPES.includes(a.type));
+  }, [allAccounts]);
+
   const catMap = new Map((categories || []).map(c => [c.id, c]));
 
   const incomeAccountIds = useMemo(() => {
@@ -77,6 +96,9 @@ export default function ExpenseReports() {
 
   const { expenseGroups, expenseSubcatsMap, incomeGroups, incSubcatMap, transfers } = useMemo(() => {
     let txs = transactions || [];
+    if (selectedAccountId !== 'all') {
+      txs = txs.filter(t => t.accountId === selectedAccountId);
+    }
     const now = new Date();
     const currentYear = now.getFullYear();
     const currentMonth = now.getMonth();
@@ -195,6 +217,9 @@ export default function ExpenseReports() {
 
     // 2. Process investment transactions for income
     let invTxs = investmentTxs || [];
+    if (selectedAccountId !== 'all') {
+      invTxs = invTxs.filter(t => t.accountId === selectedAccountId);
+    }
     if (timeFilter === 'thisMonth') {
       const start = new Date(currentYear, currentMonth, 1).toISOString();
       invTxs = invTxs.filter(t => t.date >= start);
@@ -239,7 +264,7 @@ export default function ExpenseReports() {
       incSubcatMap,
       transfers: totalTransfers
     };
-  }, [transactions, splits, categories, investmentTxs, incomeAccountIds, timeFilter, customStartDate, customEndDate, categoryFilter, allAccounts]);
+  }, [transactions, splits, categories, investmentTxs, incomeAccountIds, timeFilter, customStartDate, customEndDate, categoryFilter, allAccounts, selectedAccountId]);
 
   const expenseCategories = useMemo(() => {
     return categories.filter(c => c.type === 'Expense');
@@ -291,6 +316,9 @@ export default function ExpenseReports() {
 
   const spendingTrendsData = useMemo(() => {
     let txs = transactions || [];
+    if (trendsSelectedAccountId !== 'all') {
+      txs = txs.filter(t => t.accountId === trendsSelectedAccountId);
+    }
     
     const isMatched = (tCategoryId: string | null | undefined) => {
       if (trendsCategoryFilter === 'all') return true;
@@ -447,7 +475,7 @@ export default function ExpenseReports() {
         };
       })
       .sort((a, b) => a.rawDate.localeCompare(b.rawDate));
-  }, [transactions, splits, categories, trendsTimeFilter, trendsCustomStartDate, trendsCustomEndDate, trendsCategoryFilter, catMap, pastYearsList]);
+  }, [transactions, splits, categories, trendsTimeFilter, trendsCustomStartDate, trendsCustomEndDate, trendsCategoryFilter, catMap, pastYearsList, trendsSelectedAccountId]);
 
   const activeExpenses = useMemo(() => {
     if (activeExpenseGroup === null) {
@@ -494,19 +522,6 @@ export default function ExpenseReports() {
         <div>
           <h1 className="text-2xl font-bold">Spending Reports</h1>
           <p className="text-muted-foreground text-sm">Analyze your cash flow and categories</p>
-        </div>
-        <div className="flex items-center gap-2 shrink-0">
-          <Sheet>
-            <SheetTrigger asChild>
-              <Button variant="outline" size="sm" className="gap-2">
-                <Tags className="h-4 w-4" />
-                <span>Categories</span>
-              </Button>
-            </SheetTrigger>
-            <SheetContent side="right" className="w-[90vw] sm:max-w-3xl overflow-y-auto p-0">
-              <Categories />
-            </SheetContent>
-          </Sheet>
         </div>
       </div>
 
@@ -617,6 +632,28 @@ export default function ExpenseReports() {
                   <Categories />
                 </SheetContent>
               </Sheet>
+
+              {bankingAccounts.length + 1 > 5 ? (
+                <SearchableSelect
+                  options={[{ value: 'all', label: 'All Accounts' }, ...bankingAccounts.map(a => ({ value: a.id, label: a.name }))]}
+                  value={selectedAccountId}
+                  onValueChange={setSelectedAccountId}
+                  placeholder="All Accounts"
+                  className="w-40 h-9 text-xs"
+                />
+              ) : (
+                <Select value={selectedAccountId} onValueChange={setSelectedAccountId}>
+                  <SelectTrigger className="w-40 h-9 text-xs">
+                    <SelectValue placeholder="All Accounts" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All Accounts</SelectItem>
+                    {bankingAccounts.map(acc => (
+                      <SelectItem key={acc.id} value={acc.id}>{acc.name}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
 
               <Select value={timeFilter} onValueChange={(v: any) => setTimeFilter(v)}>
                 <SelectTrigger className="w-32 h-9 text-xs"><SelectValue /></SelectTrigger>
@@ -949,6 +986,28 @@ export default function ExpenseReports() {
                 <Categories />
               </SheetContent>
             </Sheet>
+
+            {bankingAccounts.length + 1 > 5 ? (
+              <SearchableSelect
+                options={[{ value: 'all', label: 'All Accounts' }, ...bankingAccounts.map(a => ({ value: a.id, label: a.name }))]}
+                value={trendsSelectedAccountId}
+                onValueChange={setTrendsSelectedAccountId}
+                placeholder="All Accounts"
+                className="w-40 h-9 text-xs"
+              />
+            ) : (
+              <Select value={trendsSelectedAccountId} onValueChange={setTrendsSelectedAccountId}>
+                <SelectTrigger className="w-40 h-9 text-xs">
+                  <SelectValue placeholder="All Accounts" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All Accounts</SelectItem>
+                  {bankingAccounts.map(acc => (
+                    <SelectItem key={acc.id} value={acc.id}>{acc.name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
 
             <Select value={trendsTimeFilter} onValueChange={(v: any) => setTrendsTimeFilter(v)}>
               <SelectTrigger className="w-32 h-9 text-xs"><SelectValue /></SelectTrigger>

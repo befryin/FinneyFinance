@@ -176,6 +176,7 @@ export const appSettings = sqliteTable("app_settings", {
   fmpBaseUrl: text("fmp_base_url").notNull().default("https://financialmodelingprep.com"),
   fmpApiKey: text("fmp_api_key"),
   rssFeeds: text("rss_feeds"), // JSON array of RSS feeds { url, publisher }
+  defaultExpenseAccountId: text("default_expense_account_id"),
 });
 
 export const transactionTypes = sqliteTable("transaction_types", {

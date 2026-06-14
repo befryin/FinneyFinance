@@ -1,7 +1,7 @@
 import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useAppSettings } from '../hooks/useFinanceData';
 import { useState, useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { Link } from 'wouter';
+import { Link, useLocation } from 'wouter';
 import { fetchQuotes } from '@/lib/marketData';
 import { db, type Portfolio, type Account } from '@/lib/db';
 import { formatCurrency } from '@/lib/csvUtils';
@@ -41,6 +41,7 @@ const defaultAccountForm: AccountForm = {
 
 export default function Portfolios() {
   const { toast } = useToast();
+  const [_, setLocation] = useLocation();
   const [showFullNumbers, setShowFullNumbers] = useShowFullNumbers();
   const [isBlurred, setIsBlurred] = useState(() => {
     const saved = localStorage.getItem('finney_hide_portfolios_values');
@@ -126,6 +127,40 @@ export default function Portfolios() {
 
   const portfolios = usePortfolios().data || [];
   const accounts = useAccounts().data || [];
+
+  const accountHasData = async (accountId: string): Promise<boolean> => {
+    try {
+      const txs = await db.transactions.where('accountId').equals(accountId).toArray();
+      if (txs.length > 0) return true;
+    } catch {}
+    try {
+      const ltxs = await db.ledgerTransactions.where('accountId').equals(accountId).toArray();
+      if (ltxs.length > 0) return true;
+    } catch {}
+    try {
+      const holds = await db.holdings.where('accountId').equals(accountId).toArray();
+      if (holds.length > 0) return true;
+    } catch {}
+    try {
+      const contrs = await db.contributions.where('accountId').equals(accountId).toArray();
+      if (contrs.length > 0) return true;
+    } catch {}
+    try {
+      const splits = await db.ledgerSplits.where('accountId').equals(accountId).toArray();
+      if (splits.length > 0) return true;
+    } catch {}
+    const acc = accounts.find(a => a.id === accountId);
+    if (acc?.balances && Object.values(acc.balances).some(b => b !== 0)) return true;
+    return false;
+  };
+
+  const portfolioHasData = async (portfolioId: string): Promise<boolean> => {
+    const portAccounts = accounts.filter(a => a.portfolioId === portfolioId);
+    for (const a of portAccounts) {
+      if (await accountHasData(a.id)) return true;
+    }
+    return false;
+  };
   const holdings = useHoldings().data || [];
   const prices = usePrices().data || [];
   const securities = useSecurities().data || [];
@@ -212,6 +247,15 @@ export default function Portfolios() {
   }
 
   async function deletePortfolio(id: string) {
+    if (await portfolioHasData(id)) {
+      toast({
+        title: "Cannot Delete Portfolio",
+        description: "This portfolio has accounts with existing data. Redirecting to settings.",
+        variant: "destructive"
+      });
+      setLocation('/settings');
+      return;
+    }
     const acctIds = (accounts || []).filter(a => a.portfolioId === id).map(a => a.id);
     await db.transactions.where('accountId').anyOf(acctIds).delete();
     await db.holdings.where('accountId').anyOf(acctIds).delete();
@@ -261,6 +305,15 @@ export default function Portfolios() {
   }
 
   async function deleteAccount(id: string) {
+    if (await accountHasData(id)) {
+      toast({
+        title: "Cannot Delete Account",
+        description: "This account has existing transaction or holding data. Redirecting to settings.",
+        variant: "destructive"
+      });
+      setLocation('/settings');
+      return;
+    }
     if (!confirm('Delete account? All transactions will be lost.')) return;
     await db.transactions.where('accountId').equals(id).delete();
     await db.holdings.where('accountId').equals(id).delete();
@@ -290,6 +343,22 @@ export default function Portfolios() {
   }
 
   async function bulkDeletePortfolios() {
+    let hasData = false;
+    for (const id of Array.from(selectedPortfolios)) {
+      if (await portfolioHasData(id)) {
+        hasData = true;
+        break;
+      }
+    }
+    if (hasData) {
+      toast({
+        title: "Cannot Delete Portfolios",
+        description: "One or more of the selected portfolios contain accounts with existing data. Redirecting to settings.",
+        variant: "destructive"
+      });
+      setLocation('/settings');
+      return;
+    }
     if (!confirm(`Delete ${selectedPortfolios.size} portfolios and ALL their accounts/transactions?`)) return;
     for (const id of Array.from(selectedPortfolios)) {
       const acctIds = (accounts || []).filter(a => a.portfolioId === id).map(a => a.id);
@@ -307,6 +376,22 @@ export default function Portfolios() {
   }
 
   async function bulkDeleteAccounts() {
+    let hasData = false;
+    for (const id of Array.from(selectedAccounts)) {
+      if (await accountHasData(id)) {
+        hasData = true;
+        break;
+      }
+    }
+    if (hasData) {
+      toast({
+        title: "Cannot Delete Accounts",
+        description: "One or more of the selected accounts have existing data. Redirecting to settings.",
+        variant: "destructive"
+      });
+      setLocation('/settings');
+      return;
+    }
     if (!confirm(`Delete ${selectedAccounts.size} accounts and ALL their transactions?`)) return;
     for (const id of Array.from(selectedAccounts)) {
       await db.transactions.where('accountId').equals(id).delete();

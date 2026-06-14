@@ -384,12 +384,9 @@ export default function ExpenseReports() {
   }, [transactions]);
 
   const spendingTrendsData = useMemo(() => {
-    let txs = transactions || [];
-    let invTxs = investmentTxs || [];
-
+    let spendingTxs = transactions || [];
     if (trendsSelectedAccountId !== 'all') {
-      txs = txs.filter(t => t.accountId === trendsSelectedAccountId);
-      invTxs = invTxs.filter(t => t.accountId === trendsSelectedAccountId);
+      spendingTxs = spendingTxs.filter(t => t.accountId === trendsSelectedAccountId);
     }
     
     const isMatched = (tCategoryId: string | null | undefined) => {
@@ -481,7 +478,8 @@ export default function ExpenseReports() {
       }
     }
 
-    for (const t of txs) {
+    // 1. Process ledger transactions for SPENDING (uses account-filtered transactions)
+    for (const t of spendingTxs) {
       if (t.transferAccountId) continue;
       const dateStr = t.date.split('T')[0];
       const key = groupByFormat === 'day' ? dateStr : dateStr.substring(0, 7);
@@ -495,8 +493,6 @@ export default function ExpenseReports() {
         }
 
         let txExpenseAmount = 0;
-        let txIncomeAmount = 0;
-
         if (t.isSplit && splits) {
           const txSplits = splits.filter(s => s.transactionId === t.id);
           for (const s of txSplits) {
@@ -505,8 +501,6 @@ export default function ExpenseReports() {
             if (cat?.excludeFromExpenses) continue;
             if (s.amount < 0 && isMatched(s.categoryId)) {
               txExpenseAmount += Math.abs(s.amount);
-            } else if (s.amount > 0 && incomeAccountIds.includes(t.accountId)) {
-              txIncomeAmount += s.amount;
             }
           }
         } else {
@@ -515,23 +509,68 @@ export default function ExpenseReports() {
           if (cat?.excludeFromExpenses) continue;
           if (t.amount < 0 && isMatched(t.categoryId)) {
             txExpenseAmount += Math.abs(t.amount);
-          } else if (t.amount > 0 && incomeAccountIds.includes(t.accountId)) {
+          }
+        }
+
+        if (txExpenseAmount > 0) {
+          const current = trendMap.get(key) || { spending: 0, income: 0 };
+          trendMap.set(key, {
+            spending: current.spending + txExpenseAmount,
+            income: current.income
+          });
+        }
+      }
+    }
+
+    // 2. Process ledger transactions for INCOME (uses ALL transactions, independent of trendsSelectedAccountId filter)
+    const allLedgerTxs = transactions || [];
+    for (const t of allLedgerTxs) {
+      if (t.transferAccountId) continue;
+      const dateStr = t.date.split('T')[0];
+      const key = groupByFormat === 'day' ? dateStr : dateStr.substring(0, 7);
+      if (trendMap.has(key) || groupByFormat === 'month') {
+        if (groupByFormat === 'month') {
+          if (startDate && dateStr < startDate.toISOString().split('T')[0]) continue;
+          if (endDate && dateStr > endDate.toISOString().split('T')[0]) continue;
+          if (!trendMap.has(key)) {
+            trendMap.set(key, { spending: 0, income: 0 });
+          }
+        }
+
+        let txIncomeAmount = 0;
+        if (t.isSplit && splits) {
+          const txSplits = splits.filter(s => s.transactionId === t.id);
+          for (const s of txSplits) {
+            const cat = catMap.get(s.categoryId);
+            if (cat?.type === 'Transfer') continue;
+            if (cat?.excludeFromExpenses) continue;
+            if (s.amount > 0 && incomeAccountIds.includes(t.accountId)) {
+              txIncomeAmount += s.amount;
+            }
+          }
+        } else {
+          const cat = t.categoryId ? catMap.get(t.categoryId) : undefined;
+          if (cat?.type === 'Transfer') continue;
+          if (cat?.excludeFromExpenses) continue;
+          if (t.amount > 0 && incomeAccountIds.includes(t.accountId)) {
             txIncomeAmount += t.amount;
           }
         }
 
-        if (txExpenseAmount > 0 || txIncomeAmount > 0) {
+        if (txIncomeAmount > 0) {
           const current = trendMap.get(key) || { spending: 0, income: 0 };
           trendMap.set(key, {
-            spending: current.spending + txExpenseAmount,
+            spending: current.spending,
             income: current.income + txIncomeAmount
           });
         }
       }
     }
 
+    // 3. Process investment transactions for INCOME (uses ALL investment transactions, independent of trendsSelectedAccountId filter)
     const validInvTypes = ['Dividend', 'Interest', 'Distribution', 'Other Income', 'Foreign Income', 'Capital Gain Distribution'];
-    for (const t of invTxs) {
+    const allInvTxs = investmentTxs || [];
+    for (const t of allInvTxs) {
       const dateStr = t.date.split('T')[0];
       const key = groupByFormat === 'day' ? dateStr : dateStr.substring(0, 7);
       if (trendMap.has(key) || groupByFormat === 'month') {

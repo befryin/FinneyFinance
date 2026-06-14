@@ -497,7 +497,7 @@ export default function Portfolios() {
 
       {(selectedPortfolios.size > 0 || selectedAccounts.size > 0) && (
         <div className="bg-muted/50 border rounded-lg p-3 flex flex-col gap-2">
-          {selectedPortfolios.size > 0 && (
+          {selectedPortfolios.size > 0 && user?.role === 'admin' && (
             <div className="flex items-center justify-between">
               <span className="text-sm font-medium">{selectedPortfolios.size} portfolios selected</span>
               <Button size="sm" variant="destructive" onClick={bulkDeletePortfolios}>Delete Portfolios</Button>
@@ -508,7 +508,9 @@ export default function Portfolios() {
               <span className="text-sm font-medium">{selectedAccounts.size} accounts selected</span>
               <div className="flex gap-2">
                 <Button size="sm" variant="outline" onClick={() => setBulkEditAccountsOpen(true)}>Edit Accounts</Button>
-                <Button size="sm" variant="destructive" onClick={bulkDeleteAccounts}>Delete Accounts</Button>
+                {user?.role === 'admin' && (
+                  <Button size="sm" variant="destructive" onClick={bulkDeleteAccounts}>Delete Accounts</Button>
+                )}
               </div>
             </div>
           )}
@@ -524,7 +526,7 @@ export default function Portfolios() {
               <CardHeader className="pb-3 border-b border-border/40">
                 <div className="flex items-start justify-between gap-4">
                   <div className="flex items-center gap-3">
-                    {hasEditAccessForPortfolio(portfolio.id) && (
+                    {user?.role === 'admin' && (
                       <Checkbox checked={selectedPortfolios.has(portfolio.id)} onCheckedChange={() => toggleSelectPortfolio(portfolio.id)} />
                     )}
                     <div>
@@ -538,7 +540,7 @@ export default function Portfolios() {
                         <Pencil className="h-3.5 w-3.5" />
                       </Button>
                     )}
-                    {hasEditAccessForPortfolio(portfolio.id) && !dataPresence[`portfolio-${portfolio.id}`] && (
+                    {user?.role === 'admin' && !dataPresence[`portfolio-${portfolio.id}`] && (
                       <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive hover:text-destructive" onClick={() => deletePortfolio(portfolio.id)} data-testid={`button-delete-portfolio-${portfolio.id}`}>
                         <Trash2 className="h-3.5 w-3.5" />
                       </Button>
@@ -601,7 +603,7 @@ export default function Portfolios() {
                                     <Pencil className="h-3 w-3" />
                                   </Button>
                                 )}
-                                {hasEditAccessForAccount(acct.id) && !dataPresence[`account-${acct.id}`] && (
+                                {user?.role === 'admin' && !dataPresence[`account-${acct.id}`] && (
                                   <Button variant="ghost" size="icon" className="h-6 w-6 text-destructive hover:bg-destructive/10" onClick={() => deleteAccount(acct.id)} data-testid={`button-delete-account-${acct.id}`}>
                                     <Trash2 className="h-3 w-3" />
                                   </Button>

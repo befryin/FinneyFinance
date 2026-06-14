@@ -2,7 +2,7 @@ import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useT
 import { fetchQuotes, searchSymbols } from '../lib/marketData';
 import { useFormDraft } from '../hooks/useFormDraft';
 import { useQueryClient } from '@tanstack/react-query';
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useCallback } from 'react';
 import { db, type Transaction } from '@/lib/db';
 import { formatCurrency } from '@/lib/csvUtils';
 import { apiFetch } from '@/lib/api';
@@ -344,6 +344,8 @@ export default function Transactions() {
     else { setSortCol(col); setSortDir('asc'); }
   }
 
+  const [lastSelectedId, setLastSelectedId] = useState<string | null>(null);
+
   function toggleSelect(id: string) {
     setSelectedIds(prev => {
       const next = new Set(prev);
@@ -351,7 +353,41 @@ export default function Transactions() {
       else next.add(id);
       return next;
     });
+    setLastSelectedId(id);
   }
+
+  const handleCheckboxClick = useCallback((e: React.MouseEvent, currentId: string) => {
+    if (e.shiftKey && lastSelectedId) {
+      const visibleTx = paged;
+      const lastIdx = visibleTx.findIndex(t => t.id === lastSelectedId);
+      const currentIdx = visibleTx.findIndex(t => t.id === currentId);
+
+      if (lastIdx !== -1 && currentIdx !== -1) {
+        const start = Math.min(lastIdx, currentIdx);
+        const end = Math.max(lastIdx, currentIdx);
+        const targetState = !selectedIds.has(currentId);
+
+        setSelectedIds(prev => {
+          const next = new Set(prev);
+          for (let i = start; i <= end; i++) {
+            const tx = visibleTx[i];
+            if (hasEditAccessForAccount(tx.accountId)) {
+              if (targetState) {
+                next.add(tx.id);
+              } else {
+                next.delete(tx.id);
+              }
+            }
+          }
+          return next;
+        });
+        setLastSelectedId(currentId);
+        return;
+      }
+    }
+
+    toggleSelect(currentId);
+  }, [paged, selectedIds, lastSelectedId, accountPermissions, user]);
 
   function toggleSelectAll() {
     const editablePaged = paged.filter(t => hasEditAccessForAccount(t.accountId));
@@ -1115,7 +1151,11 @@ export default function Transactions() {
                     </td>
                     <td className="px-3 py-2">
                       {hasEditAccessForAccount(t.accountId) ? (
-                        <Checkbox checked={selectedIds.has(t.id)} onCheckedChange={() => toggleSelect(t.id)} />
+                        <Checkbox 
+                          checked={selectedIds.has(t.id)} 
+                          onCheckedChange={() => {}}
+                          onClick={(e) => handleCheckboxClick(e, t.id)}
+                        />
                       ) : (
                         <div className="w-4 h-4" />
                       )}

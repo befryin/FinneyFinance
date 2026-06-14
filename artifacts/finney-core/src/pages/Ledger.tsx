@@ -1,4 +1,4 @@
-import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useAccountPermissions } from '../hooks/useFinanceData';
+import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useAccountPermissions, useAppSettings } from '../hooks/useFinanceData';
 import { useFormDraft } from '../hooks/useFormDraft';
 import { useAuth } from '../contexts/AuthContext';
 import { useQueryClient } from '@tanstack/react-query';
@@ -102,6 +102,9 @@ export default function Ledger() {
   const accountPermissionsQuery = useAccountPermissions();
   const accountPermissions = accountPermissionsQuery.data || [];
   const { user } = useAuth();
+  const appSettingsQuery = useAppSettings();
+  const defaultExpenseAccountId = appSettingsQuery.data?.defaultExpenseAccountId;
+  const [filterInitialized, setFilterInitialized] = useState(false);
 
   const hasEditAccessForAccount = (accountId: string) => {
     if (user?.role === 'admin') return true;
@@ -119,8 +122,12 @@ export default function Ledger() {
     const accId = params.get('account');
     if (accId) {
       setAccountFilter(accId);
+      setFilterInitialized(true);
+    } else if (defaultExpenseAccountId && !filterInitialized) {
+      setAccountFilter(defaultExpenseAccountId);
+      setFilterInitialized(true);
     }
-  }, []);
+  }, [defaultExpenseAccountId, filterInitialized]);
 
   const [page, setPage] = useState(0);
   const PAGE_SIZE = 100;
@@ -589,6 +596,8 @@ export default function Ledger() {
     }
   };
 
+  const [lastSelectedId, setLastSelectedId] = useState<string | null>(null);
+
   const toggleSelect = useCallback((id: string) => {
     setSelectedTxIds(prev => {
       const next = new Set(prev);
@@ -600,6 +609,49 @@ export default function Ledger() {
       return next;
     });
   }, []);
+
+  const handleCheckboxClick = useCallback((e: React.MouseEvent, currentId: string) => {
+    if (e.shiftKey && lastSelectedId) {
+      const visibleTx = paginatedTx;
+      const lastIdx = visibleTx.findIndex(t => t.id === lastSelectedId);
+      const currentIdx = visibleTx.findIndex(t => t.id === currentId);
+
+      if (lastIdx !== -1 && currentIdx !== -1) {
+        const start = Math.min(lastIdx, currentIdx);
+        const end = Math.max(lastIdx, currentIdx);
+        
+        const targetState = !selectedTxIds.has(currentId);
+
+        setSelectedTxIds(prev => {
+          const next = new Set(prev);
+          for (let i = start; i <= end; i++) {
+            const tx = visibleTx[i];
+            if (hasEditAccessForAccount(tx.accountId)) {
+              if (targetState) {
+                next.add(tx.id);
+              } else {
+                next.delete(tx.id);
+              }
+            }
+          }
+          return next;
+        });
+        setLastSelectedId(currentId);
+        return;
+      }
+    }
+
+    setSelectedTxIds(prev => {
+      const next = new Set(prev);
+      if (next.has(currentId)) {
+        next.delete(currentId);
+      } else {
+        next.add(currentId);
+      }
+      return next;
+    });
+    setLastSelectedId(currentId);
+  }, [paginatedTx, selectedTxIds, lastSelectedId, accountPermissions, user]);
 
   const toggleSelectAll = useCallback(() => {
     const editableFilteredIds = filteredTx.filter(t => hasEditAccessForAccount(t.accountId)).map(t => t.id);
@@ -1740,7 +1792,8 @@ export default function Ledger() {
                         <div className="flex items-center justify-center gap-1">
                           <Checkbox 
                             checked={selectedTxIds.has(t.id)} 
-                            onCheckedChange={() => toggleSelect(t.id)}
+                            onCheckedChange={() => {}}
+                            onClick={(e) => handleCheckboxClick(e, t.id)}
                             aria-label="Select row"
                           />
                           {t.status === 'imported' && (

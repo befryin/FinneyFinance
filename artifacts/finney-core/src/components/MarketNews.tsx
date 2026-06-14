@@ -1,9 +1,12 @@
 import { useState, useEffect } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Newspaper, ArrowLeft, ExternalLink } from 'lucide-react';
+import { Newspaper, ArrowLeft, ExternalLink, RefreshCw } from 'lucide-react';
+import { cn } from '@/lib/utils';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { defaultRssFeeds } from './RssFeedSettings';
+import { useAppSettings } from '../hooks/useFinanceData';
 
 export type NewsItem = {
   uuid: string;
@@ -14,7 +17,27 @@ export type NewsItem = {
   snippet?: string;
 };
 
-export function MarketNews({ refreshTrigger = 0 }: { refreshTrigger?: number }) {
+function normalizePublisher(p: string) {
+  if (!p) return "Unknown";
+  const lower = p.toLowerCase();
+  if (lower.includes("wsj") || lower.includes("wall street journal")) return "WSJ";
+  if (lower === "ft" || lower === "ft.com" || lower.includes("financial times")) return "FT";
+  if (lower.includes("nyt") || lower.includes("new york times")) return "NYT";
+  if (lower.includes("economist")) return "Economist";
+  if (lower.includes("globe and mail")) return "The Globe and Mail";
+  if (lower.includes("scmp") || lower.includes("south china morning post")) return "South China Morning Post";
+  return p;
+}
+
+export function MarketNews({ 
+  refreshTrigger = 0,
+  onRefresh,
+  isRefreshing
+}: { 
+  refreshTrigger?: number;
+  onRefresh?: () => void;
+  isRefreshing?: boolean;
+}) {
   const [news, setNews] = useState<NewsItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [lastFetched, setLastFetched] = useState<Date | null>(null);
@@ -22,11 +45,14 @@ export function MarketNews({ refreshTrigger = 0 }: { refreshTrigger?: number }) 
   const [filterPublisher, setFilterPublisher] = useState<string>('All');
   const [sortBy, setSortBy] = useState<string>('Default');
 
+  const appSettingsQuery = useAppSettings();
+  const appSettings = appSettingsQuery.data;
+
   useEffect(() => {
+    if (!appSettings) return;
+
     async function fetchNews() {
       try {
-        const appSettingsString = localStorage.getItem('finney_app_settings');
-        const appSettings = appSettingsString ? JSON.parse(appSettingsString) : {};
         const customFeeds = appSettings.rssFeeds;
 
         const query = new URLSearchParams();
@@ -50,9 +76,49 @@ export function MarketNews({ refreshTrigger = 0 }: { refreshTrigger?: number }) 
     // Auto-refresh every 30 minutes (aligns with server cache TTL)
     const interval = setInterval(fetchNews, 30 * 60 * 1000);
     return () => clearInterval(interval);
-  }, [refreshTrigger]);
+  }, [refreshTrigger, appSettings]);
 
-  const uniquePublishers = Array.from(new Set(news.map(n => n.publisher))).filter(Boolean).sort();
+  const customFeeds = appSettings?.rssFeeds || defaultRssFeeds;
+  const uniquePublishers = Array.from(
+    new Set(customFeeds.map((f: any) => f.publisher))
+  ).filter(Boolean).sort() as string[];
+
+  const handlePublisherChange = async (value: string) => {
+    setFilterPublisher(value);
+    if (value === 'All') return;
+
+    // Check if we already have articles for this publisher in the local state
+    const hasArticles = news.some(n => n.publisher === value);
+    if (!hasArticles) {
+      try {
+        setLoading(true);
+        const feed = customFeeds.find((f: any) => f.publisher === value);
+        if (feed) {
+          const query = new URLSearchParams();
+          query.append('feeds', JSON.stringify([feed]));
+          
+          const url = `/api/markets/news?${query.toString()}`;
+          const res = await fetch(url);
+          const data = await res.json();
+          
+          if (data.news && data.news.length > 0) {
+            setNews(prev => {
+              const combined = [...prev, ...data.news];
+              const uniqueMap = new Map();
+              for (const item of combined) {
+                uniqueMap.set(item.title, item);
+              }
+              return Array.from(uniqueMap.values());
+            });
+          }
+        }
+      } catch (err) {
+        console.error(`Failed to dynamically fetch news for ${value}`, err);
+      } finally {
+        setLoading(false);
+      }
+    }
+  };
 
   let filteredNews = [...news];
   if (filterPublisher !== 'All') {
@@ -78,20 +144,33 @@ export function MarketNews({ refreshTrigger = 0 }: { refreshTrigger?: number }) 
               </span>
             )}
           </CardTitle>
-          {activeLink && (
-            <div className="flex gap-1">
-              <Button variant="outline" size="sm" onClick={() => window.open(activeLink, '_blank')} className="h-7 px-2 text-xs" title="Open in new tab">
-                <ExternalLink className="h-3 w-3" />
+          <div className="flex items-center gap-1.5">
+            {onRefresh && !activeLink && (
+              <Button 
+                variant="ghost" 
+                size="icon" 
+                className="h-7 w-7 text-muted-foreground hover:text-foreground cursor-pointer"
+                onClick={onRefresh}
+                title="Refresh Markets"
+              >
+                <RefreshCw className={cn("h-3.5 w-3.5", isRefreshing && "animate-spin")} />
               </Button>
-              <Button variant="ghost" size="sm" onClick={() => setActiveLink(null)} className="h-7 px-2 text-xs">
-                <ArrowLeft className="h-3 w-3 mr-1" /> Close
-              </Button>
-            </div>
-          )}
+            )}
+            {activeLink && (
+              <>
+                <Button variant="outline" size="sm" onClick={() => window.open(activeLink, '_blank')} className="h-7 px-2 text-xs" title="Open in new tab">
+                  <ExternalLink className="h-3 w-3" />
+                </Button>
+                <Button variant="ghost" size="sm" onClick={() => setActiveLink(null)} className="h-7 px-2 text-xs">
+                  <ArrowLeft className="h-3 w-3 mr-1" /> Close
+                </Button>
+              </>
+            )}
+          </div>
         </div>
         {!activeLink && (
           <div className="flex items-center gap-2">
-            <Select value={filterPublisher} onValueChange={setFilterPublisher}>
+            <Select value={filterPublisher} onValueChange={handlePublisherChange}>
                <SelectTrigger className="h-7 text-xs flex-1">
                  <SelectValue placeholder="Publisher" />
                </SelectTrigger>
@@ -143,7 +222,19 @@ export function MarketNews({ refreshTrigger = 0 }: { refreshTrigger?: number }) 
                   >
                     <div className="flex items-center justify-between text-[10px] text-muted-foreground font-medium uppercase tracking-wider mb-1.5">
                       <span className="text-primary/80 font-bold">{item.publisher}</span>
-                      <span>{timeString}</span>
+                      <div className="flex items-center gap-2">
+                        <span>{timeString}</span>
+                        <a 
+                          href={item.link} 
+                          target="_blank" 
+                          rel="noopener noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                          className="hover:text-primary transition-colors p-0.5 rounded hover:bg-muted"
+                          title="Open directly in new tab"
+                        >
+                          <ExternalLink className="h-3 w-3" />
+                        </a>
+                      </div>
                     </div>
                     <div className="text-sm font-semibold leading-snug mb-1.5 line-clamp-2 group-hover:text-primary transition-colors">
                       {item.title}

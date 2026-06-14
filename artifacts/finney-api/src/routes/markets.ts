@@ -107,6 +107,8 @@ function normalizePublisher(p: string) {
   if (lower === "ft" || lower === "ft.com" || lower.includes("financial times")) return "FT";
   if (lower.includes("nyt") || lower.includes("new york times")) return "NYT";
   if (lower.includes("economist")) return "Economist";
+  if (lower.includes("globe and mail")) return "The Globe and Mail";
+  if (lower.includes("scmp") || lower.includes("south china morning post")) return "South China Morning Post";
   return p;
 }
 
@@ -127,20 +129,30 @@ async function fetchNewsData(customFeeds?: { url: string, publisher: string }[])
   const allNews: any[] = [];
   const feedsToUse = (customFeeds && customFeeds.length > 0) ? customFeeds : RSS_FEEDS;
 
+  const allowedNormalized = new Set(
+    feedsToUse.map(feed => normalizePublisher(feed.publisher).toLowerCase())
+  );
+
   // Fetch Yahoo Finance News
   try {
     const url = `https://query2.finance.yahoo.com/v1/finance/search?q=markets&newsCount=15`;
     const r = await fetch(url);
     if (r.ok) {
       const j = await r.json() as any;
-      const yNews = (j.news || []).map((n: any) => ({
-        uuid: n.uuid,
-        title: n.title,
-        publisher: normalizePublisher(n.publisher),
-        link: n.link,
-        providerPublishTime: n.providerPublishTime,
-        snippet: n.summary || ''
-      }));
+      const yNews = (j.news || [])
+        .map((n: any) => {
+          const normPub = normalizePublisher(n.publisher);
+          const matchedFeed = feedsToUse.find(feed => normalizePublisher(feed.publisher).toLowerCase() === normPub.toLowerCase());
+          return {
+            uuid: n.uuid,
+            title: n.title,
+            publisher: matchedFeed ? matchedFeed.publisher : normPub,
+            link: n.link,
+            providerPublishTime: n.providerPublishTime,
+            snippet: n.summary || ''
+          };
+        })
+        .filter((item: any) => allowedNormalized.has(normalizePublisher(item.publisher).toLowerCase()));
       allNews.push(...yNews);
     }
   } catch (e) {
@@ -154,7 +166,7 @@ async function fetchNewsData(customFeeds?: { url: string, publisher: string }[])
       const items = parsed.items.slice(0, 10).map((item) => ({
         uuid: item.guid || item.id || item.link,
         title: item.title,
-        publisher: normalizePublisher(feed.publisher),
+        publisher: feed.publisher, // Keep exact configured publisher name
         link: item.link,
         providerPublishTime: item.isoDate
           ? Math.floor(new Date(item.isoDate).getTime() / 1000)
@@ -184,7 +196,7 @@ async function fetchNewsData(customFeeds?: { url: string, publisher: string }[])
     return b.providerPublishTime - a.providerPublishTime;
   });
 
-  return uniqueNews.slice(0, 30);
+  return uniqueNews.slice(0, 100);
 }
 
 router.get("/news", async (req, res) => {

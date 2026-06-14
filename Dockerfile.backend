@@ -25,8 +25,8 @@ RUN pnpm install
 COPY . .
 RUN pnpm --filter @workspace/finney-api... run build
 
-EXPOSE 3001
-ENV PORT=3001
+EXPOSE 3030
+ENV PORT=3030
 ENV NODE_ENV=production
 
 # Run the API server

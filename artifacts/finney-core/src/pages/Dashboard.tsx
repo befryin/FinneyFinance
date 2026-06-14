@@ -5,7 +5,7 @@ import { db } from '@/lib/db';
 import { formatCurrency, formatPercent } from '@/lib/csvUtils';
 import { calculateDollarGainLoss, buildXirrFlows, buildXirrFlowsForPeriod, xirr } from '@workspace/finance-logic';
 import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer, Legend } from 'recharts';
-import { TrendingUp, TrendingDown, RefreshCw, Calendar, ArrowRightLeft, Eye, EyeOff, AlertTriangle, ChevronDown } from 'lucide-react';
+import { TrendingUp, TrendingDown, RefreshCw, Calendar, ArrowRightLeft, Eye, EyeOff, Hash, AlertTriangle, ChevronDown } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -23,11 +23,15 @@ import {
   DropdownMenuLabel,
   DropdownMenuSeparator
 } from '@/components/ui/dropdown-menu';
+import { Label } from '@/components/ui/label';
+import { Switch } from '@/components/ui/switch';
+import { useShowFullNumbers } from '@/hooks/useShowFullNumbers';
 
 const CHART_COLORS = ['#10b981', '#3b82f6', '#f59e0b', '#8b5cf6', '#ef4444', '#06b6d4', '#ec4899'];
 
 export default function Dashboard() {
   const { timeAgo, updateRefreshTime } = useRefreshTimer();
+  const [showFullNumbers, setShowFullNumbers] = useShowFullNumbers();
   const [refreshing, setRefreshing] = useState(false);
   const [selectedPortfolioIds, setSelectedPortfolioIds] = useState<string[]>([]);
   const [selectedAccountIds, setSelectedAccountIds] = useState<string[]>([]);
@@ -435,18 +439,31 @@ export default function Dashboard() {
     <div className="p-6 space-y-6">
       {/* Header */}
       <div className="flex items-center justify-between flex-wrap gap-3">
-        <div className="flex items-center gap-3">
-          <div>
+        <div className="flex flex-col gap-0.5">
+          <div className="flex items-center gap-2">
             <h1 className="text-2xl font-bold text-foreground">Dashboard</h1>
-            <p className="text-muted-foreground text-sm mt-0.5">Portfolio overview as of today</p>
+            <button
+              onClick={toggleBlur}
+              className="p-1 hover:bg-muted rounded transition-colors text-muted-foreground hover:text-foreground focus:outline-none cursor-pointer flex items-center justify-center border border-border bg-background shadow-xs shrink-0"
+              title={isBlurred ? "Show Info" : "Hide Info"}
+            >
+              {isBlurred ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+            </button>
+
+            <button
+              onClick={() => setShowFullNumbers(!showFullNumbers)}
+              className={cn(
+                "p-1 hover:bg-muted rounded transition-colors focus:outline-none cursor-pointer flex items-center justify-center border shadow-xs shrink-0",
+                showFullNumbers 
+                  ? "bg-accent text-accent-foreground border-accent" 
+                  : "text-muted-foreground hover:text-foreground border-border bg-background"
+              )}
+              title={showFullNumbers ? "Abbreviate number format" : "Unabbreviate number format"}
+            >
+              <Hash className="h-3.5 w-3.5" />
+            </button>
           </div>
-          <button
-            onClick={toggleBlur}
-            className="p-1.5 hover:bg-muted rounded transition-colors text-muted-foreground hover:text-foreground focus:outline-none cursor-pointer flex items-center justify-center border border-border bg-background shadow-sm mt-1"
-            title={isBlurred ? "Show Info" : "Hide Info"}
-          >
-            {isBlurred ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-          </button>
+          <p className="text-muted-foreground text-sm">Portfolio Overview</p>
         </div>
         <div className="flex items-center gap-3">
           <div className="flex gap-2 flex-wrap items-center">

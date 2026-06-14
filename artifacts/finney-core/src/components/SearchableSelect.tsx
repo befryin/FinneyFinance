@@ -15,6 +15,11 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
+import {
+  Tooltip,
+  TooltipTrigger,
+  TooltipContent,
+} from "@/components/ui/tooltip";
 
 interface SearchableSelectProps {
   options: { value: string; label: string }[];
@@ -39,19 +44,58 @@ export function SearchableSelect({
 }: SearchableSelectProps) {
   const [open, setOpen] = React.useState(false);
   const [searchQuery, setSearchQuery] = React.useState("");
+  
+  // Track if user explicitly selected an option to prevent onOpenChange auto-commit overwriting
+  const selectedRef = React.useRef(false);
 
-  const selectedOption = options.find((opt) => opt.value === value);
+  // Prepend current selection value if not present in options list
+  // so it renders as selected (with a checkmark) immediately.
+  const resolvedOptions = React.useMemo(() => {
+    if (value && !options.some((opt) => opt.value === value)) {
+      return [{ value, label: value }, ...options];
+    }
+    return options;
+  }, [options, value]);
+
+  const selectedOption = resolvedOptions.find((opt) => opt.value === value);
 
   // Check if query exactly matches an existing option (case-insensitive)
   const hasExactMatch = React.useMemo(() => {
     if (!searchQuery) return true;
-    return options.some(
-      (opt) => opt.label.toLowerCase() === searchQuery.toLowerCase() || opt.value.toLowerCase() === searchQuery.toLowerCase()
+    const query = searchQuery.toLowerCase();
+    return resolvedOptions.some(
+      (opt) => opt.label.toLowerCase() === query || opt.value.toLowerCase() === query
     );
-  }, [options, searchQuery]);
+  }, [resolvedOptions, searchQuery]);
+
+  // Pre-filter options in JS and limit to 100 to avoid rendering thousands of elements
+  const filteredOptions = React.useMemo(() => {
+    if (!searchQuery) {
+      return resolvedOptions.slice(0, 100);
+    }
+    const query = searchQuery.toLowerCase();
+    return resolvedOptions
+      .filter(
+        (opt) =>
+          opt.label.toLowerCase().includes(query) ||
+          opt.value.toLowerCase().includes(query)
+      )
+      .slice(0, 100);
+  }, [resolvedOptions, searchQuery]);
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={open} onOpenChange={(newOpen) => {
+      setOpen(newOpen);
+      if (!newOpen) {
+        if (!selectedRef.current) {
+          if (allowCustom && searchQuery && !hasExactMatch) {
+            onValueChange(searchQuery);
+          }
+        }
+        selectedRef.current = false;
+        setSearchQuery("");
+      }
+    }}>
       <PopoverTrigger asChild>
         <Button
           variant="outline"
@@ -66,23 +110,48 @@ export function SearchableSelect({
           <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent className="w-[var(--radix-popover-trigger-width)] p-0" align="start">
+      <PopoverContent className="min-w-[var(--radix-popover-trigger-width)] max-w-[500px] w-[var(--radix-popover-trigger-width)] resize-x overflow-hidden p-0" align="start">
         <Command shouldFilter={true}>
           <CommandInput
             placeholder={searchPlaceholder}
             value={searchQuery}
             onValueChange={setSearchQuery}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && allowCustom && searchQuery && !hasExactMatch) {
+                selectedRef.current = true;
+                onValueChange(searchQuery);
+                setOpen(false);
+                setSearchQuery("");
+                e.preventDefault();
+              }
+            }}
           />
           <CommandList>
             <CommandEmpty className="py-2 text-center text-sm">
               {allowCustom && searchQuery ? null : "No item found."}
             </CommandEmpty>
             <CommandGroup>
-              {options.map((opt) => (
+              {allowCustom && searchQuery && !hasExactMatch && (
+                <CommandItem
+                  value={searchQuery}
+                  onSelect={() => {
+                    selectedRef.current = true;
+                    onValueChange(searchQuery);
+                    setOpen(false);
+                    setSearchQuery("");
+                  }}
+                  className="text-blue-600 dark:text-blue-400 font-medium"
+                >
+                  <Plus className="mr-2 h-4 w-4" />
+                  Add "{searchQuery}"
+                </CommandItem>
+              )}
+              {filteredOptions.map((opt) => (
                 <CommandItem
                   key={opt.value}
                   value={opt.label}
                   onSelect={() => {
+                    selectedRef.current = true;
                     onValueChange(opt.value);
                     setOpen(false);
                     setSearchQuery("");
@@ -90,27 +159,20 @@ export function SearchableSelect({
                 >
                   <Check
                     className={cn(
-                      "mr-2 h-4 w-4",
+                      "mr-2 h-4 w-4 shrink-0",
                       value === opt.value ? "opacity-100" : "opacity-0"
                     )}
                   />
-                  <span className="truncate flex-1 text-left">{opt.label}</span>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <span className="truncate flex-1 text-left select-none cursor-default block w-full">{opt.label}</span>
+                    </TooltipTrigger>
+                    <TooltipContent side="right" align="center" className="max-w-[300px] z-50">
+                      {opt.label}
+                    </TooltipContent>
+                  </Tooltip>
                 </CommandItem>
               ))}
-              {allowCustom && searchQuery && !hasExactMatch && (
-                <CommandItem
-                  value={searchQuery}
-                  onSelect={() => {
-                    onValueChange(searchQuery);
-                    setOpen(false);
-                    setSearchQuery("");
-                  }}
-                  className="text-blue-500 font-medium"
-                >
-                  <Plus className="mr-2 h-4 w-4" />
-                  Add "{searchQuery}"
-                </CommandItem>
-              )}
             </CommandGroup>
           </CommandList>
         </Command>

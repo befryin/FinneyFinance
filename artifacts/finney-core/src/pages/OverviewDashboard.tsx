@@ -1,5 +1,6 @@
 import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useAssetCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useAppSettings } from '../hooks/useFinanceData';
 import { useState, useMemo, useEffect } from 'react';
+import { useLocation } from 'wouter';
 import { useRefreshTimer } from '../hooks/useRefreshTimer';
 import { db } from '@/lib/db';
 import { formatCurrency, formatPercent } from '@/lib/csvUtils';
@@ -9,18 +10,23 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { PieChart, Pie, Cell, Tooltip as RechartsTooltip, ResponsiveContainer, Legend, LineChart, Line, XAxis, YAxis, CartesianGrid, Area, AreaChart, ComposedChart, Bar } from 'recharts';
-import { TrendingUp, TrendingDown, ArrowRightLeft, DollarSign, Briefcase, Activity, RefreshCw, Eye, EyeOff, ArrowLeft } from 'lucide-react';
+import { TrendingUp, TrendingDown, ArrowRightLeft, DollarSign, Briefcase, Activity, RefreshCw, Eye, EyeOff, ArrowLeft, Tags, Hash } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { fetchQuotes } from '@/lib/marketData';
 import { APP_NAME } from '@/config';
 import { MarketOverview } from '@/components/MarketOverview';
 import { MarketNews } from '@/components/MarketNews';
+import { Switch } from '@/components/ui/switch';
+import { useShowFullNumbers } from '@/hooks/useShowFullNumbers';
+import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet';
+import Categories from '@/pages/Categories';
 
 const CHART_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#ef4444', '#06b6d4', '#ec4899', '#84cc16'];
 
 export default function OverviewDashboard() {
   const { timeAgo, updateRefreshTime } = useRefreshTimer();
+  const [showFullNumbers, setShowFullNumbers] = useShowFullNumbers();
 const [period, setPeriod] = useState<string>('ytd');
   const [customStart, setCustomStart] = useState('');
   const [customEnd, setCustomEnd] = useState('');
@@ -86,6 +92,45 @@ const [period, setPeriod] = useState<string>('ytd');
   const ledgerSplits = ledgerSplitsQuery.data || [];
   const investmentTransactions = allTransactionsQuery.data || [];
 
+  const [location] = useLocation();
+  const [netWorthExcludedAccounts, setNetWorthExcludedAccounts] = useState<string[]>(() => {
+    try {
+      const stored = localStorage.getItem('finney_net_worth_excluded_accounts');
+      if (stored) return JSON.parse(stored);
+    } catch {}
+    return [];
+  });
+
+  useEffect(() => {
+    if (!accounts || accounts.length === 0) return;
+
+    const hasExcludedKey = localStorage.getItem('finney_net_worth_excluded_accounts') !== null;
+    const hasIncludedKey = localStorage.getItem('finney_net_worth_accounts') !== null;
+
+    if (!hasExcludedKey && hasIncludedKey) {
+      try {
+        const storedIncluded = localStorage.getItem('finney_net_worth_accounts');
+        if (storedIncluded) {
+          const includedList: string[] = JSON.parse(storedIncluded);
+          const excludedList = accounts
+            .map(a => a.id)
+            .filter(id => !includedList.includes(id));
+
+          setNetWorthExcludedAccounts(excludedList);
+          localStorage.setItem('finney_net_worth_excluded_accounts', JSON.stringify(excludedList));
+          localStorage.removeItem('finney_net_worth_accounts');
+        }
+      } catch (e) {
+        console.error("Failed to migrate net worth settings in OverviewDashboard:", e);
+      }
+    } else {
+      try {
+        const stored = localStorage.getItem('finney_net_worth_excluded_accounts');
+        setNetWorthExcludedAccounts(stored ? JSON.parse(stored) : []);
+      } catch {}
+    }
+  }, [location, accounts]);
+
   const isLoading = portfoliosQuery.isLoading || accountsQuery.isLoading || holdingsQuery.isLoading || securitiesQuery.isLoading || pricesQuery.isLoading || contributionsQuery.isLoading || categoriesQuery.isLoading || assetCategoriesQuery.isLoading || ledgerTxQuery.isLoading || ledgerSplitsQuery.isLoading || allTransactionsQuery.isLoading || appSettingsQuery.isLoading;
 
   useEffect(() => {
@@ -133,15 +178,8 @@ const [period, setPeriod] = useState<string>('ytd');
     const securityMap = new Map((securities || []).map(s => [s.id, s]));
     const accMap = new Map((accounts || []).filter(a => !!a.portfolioId).map(a => [a.id, a]));
     
-    let netWorthAccountIds: string[] | null = null;
-    try {
-      const stored = localStorage.getItem('finney_net_worth_accounts');
-      if (stored) netWorthAccountIds = JSON.parse(stored);
-    } catch {}
-
     const isAccIncluded = (id: string) => {
-      if (netWorthAccountIds === null) return true;
-      return netWorthAccountIds.includes(id);
+      return !netWorthExcludedAccounts.includes(id);
     };
 
     let totalMarketValue = 0;
@@ -194,19 +232,12 @@ const [period, setPeriod] = useState<string>('ytd');
       totalMarketValue: totalMarketValue + cashTotal,
       cashTotal
     };
-  }, [accounts, holdings, securities, prices, usdCadRate, homeCurrency]);
+  }, [accounts, holdings, securities, prices, usdCadRate, homeCurrency, netWorthExcludedAccounts]);
 
   // Banking / Expense Calculations
   const bankingData = useMemo(() => {
-    let netWorthAccountIds: string[] | null = null;
-    try {
-      const stored = localStorage.getItem('finney_net_worth_accounts');
-      if (stored) netWorthAccountIds = JSON.parse(stored);
-    } catch {}
-
     const isAccIncluded = (id: string) => {
-      if (netWorthAccountIds === null) return true;
-      return netWorthAccountIds.includes(id);
+      return !netWorthExcludedAccounts.includes(id);
     };
 
     const bankingAccounts = (accounts || []).filter(a => !a.portfolioId && isAccIncluded(a.id));
@@ -268,6 +299,7 @@ const [period, setPeriod] = useState<string>('ytd');
         for (const s of txSplits) {
           const cat = catMap.get(s.categoryId);
           if (cat?.type === 'Transfer') continue;
+          if (cat?.excludeFromExpenses) continue;
           
           if (s.amount < 0) {
             totalExpenses += Math.abs(s.amount);
@@ -289,6 +321,7 @@ const [period, setPeriod] = useState<string>('ytd');
       } else {
         const cat = t.categoryId ? catMap.get(t.categoryId) : undefined;
         if (cat?.type === 'Transfer') continue;
+        if (cat?.excludeFromExpenses) continue;
         
         if (t.amount < 0) {
           totalExpenses += Math.abs(t.amount);
@@ -321,7 +354,7 @@ const [period, setPeriod] = useState<string>('ytd');
       expensesByCategory,
       catDetails
     };
-  }, [accounts, ledgerTx, ledgerSplits, categories, investmentTransactions, dateRange, usdCadRate, homeCurrency, groupingMode]);
+  }, [accounts, ledgerTx, ledgerSplits, categories, investmentTransactions, dateRange, usdCadRate, homeCurrency, groupingMode, netWorthExcludedAccounts]);
 
   const totalExpensesValue = useMemo(() => bankingData.expensesByCategory.reduce((sum, item) => sum + item.value, 0), [bankingData.expensesByCategory]);
 
@@ -369,22 +402,7 @@ const [period, setPeriod] = useState<string>('ytd');
   }
 
   return (
-    <div className="p-6 pt-2 space-y-4">
-      <div className="flex justify-end">
-        <Button 
-          variant="outline" 
-          size="icon" 
-          onClick={() => {
-            setIsRefreshing(true);
-            setRefreshTrigger(prev => prev + 1);
-            setTimeout(() => setIsRefreshing(false), 1000);
-          }} 
-          title="Refresh Markets"
-        >
-          <RefreshCw className={cn("h-4 w-4", isRefreshing && "animate-spin")} />
-        </Button>
-      </div>
-
+    <div className="p-4 sm:p-6 pt-2 space-y-4">
       <MarketOverview refreshTrigger={refreshTrigger} />
 
       <div className="grid grid-cols-1 xl:grid-cols-4 gap-6">
@@ -396,18 +414,32 @@ const [period, setPeriod] = useState<string>('ytd');
             <div className="text-xs text-white/80 uppercase tracking-widest font-bold flex items-center justify-between mb-2">
               <span className="flex items-center gap-2">
                 <span className="p-1.5 bg-white/20 rounded-md backdrop-blur-md flex items-center justify-center"><Briefcase className="h-4 w-4 text-white" /></span>
-                Total Net Worth
+                Net Worth
               </span>
-              <button 
-                onClick={toggleNetWorthBlur}
-                className="p-1 hover:bg-white/20 rounded transition-colors text-white/80 hover:text-white focus:outline-none cursor-pointer flex items-center justify-center"
-                title={isNetWorthBlurred ? "Show Net Worth" : "Hide Net Worth"}
-              >
-                {isNetWorthBlurred ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button 
+                  onClick={toggleNetWorthBlur}
+                  className="p-1 hover:bg-white/20 rounded transition-colors text-white/80 hover:text-white focus:outline-none cursor-pointer flex items-center justify-center"
+                  title={isNetWorthBlurred ? "Show Net Worth" : "Hide Net Worth"}
+                >
+                  {isNetWorthBlurred ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+                <button
+                  onClick={() => setShowFullNumbers(!showFullNumbers)}
+                  className={cn(
+                    "p-1 hover:bg-white/20 rounded transition-colors focus:outline-none cursor-pointer flex items-center justify-center",
+                    showFullNumbers 
+                      ? "bg-white/20 text-white" 
+                      : "text-white/80 hover:text-white"
+                  )}
+                  title={showFullNumbers ? "Abbreviate number format" : "Unabbreviate number format"}
+                >
+                  <Hash className="h-4 w-4" />
+                </button>
+              </div>
             </div>
             <p className={cn(
-              "text-2xl font-extrabold tracking-tight num transition-all duration-300",
+              "text-2xl sm:text-3xl font-extrabold tracking-tight num transition-all duration-300",
               isNetWorthBlurred && "filter blur-md select-none pointer-events-none"
             )}>
               {formatCurrency(totalNetWorth, homeCurrency)}
@@ -420,7 +452,7 @@ const [period, setPeriod] = useState<string>('ytd');
             <p className="text-xs text-emerald-600 dark:text-emerald-400 uppercase tracking-widest font-bold flex items-center gap-2 mb-2">
               <div className="p-1.5 bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 rounded-md"><TrendingUp className="h-4 w-4" /></div> Total Income
             </p>
-            <p className="text-4xl font-extrabold text-emerald-700 dark:text-emerald-400 num tracking-tight drop-shadow-sm">{formatCurrency(bankingData.totalIncome, homeCurrency)}</p>
+            <p className="text-2xl sm:text-3xl font-extrabold text-emerald-700 dark:text-emerald-400 num tracking-tight drop-shadow-sm">{formatCurrency(bankingData.totalIncome, homeCurrency)}</p>
             <p className="text-xs text-emerald-600/70 dark:text-emerald-400/70 mt-2 font-medium">For selected period</p>
           </CardContent>
         </Card>
@@ -429,7 +461,7 @@ const [period, setPeriod] = useState<string>('ytd');
             <p className="text-xs text-rose-600 dark:text-rose-400 uppercase tracking-widest font-bold flex items-center gap-2 mb-2">
               <div className="p-1.5 bg-rose-500/20 text-rose-600 dark:text-rose-400 rounded-md"><TrendingDown className="h-4 w-4" /></div> Total Expenses
             </p>
-            <p className="text-4xl font-extrabold text-rose-700 dark:text-rose-400 num tracking-tight drop-shadow-sm">{formatCurrency(bankingData.totalExpenses, homeCurrency)}</p>
+            <p className="text-2xl sm:text-3xl font-extrabold text-rose-700 dark:text-rose-400 num tracking-tight drop-shadow-sm">{formatCurrency(bankingData.totalExpenses, homeCurrency)}</p>
             <p className="text-xs text-rose-600/70 dark:text-rose-400/70 mt-2 font-medium">For selected period</p>
           </CardContent>
         </Card>
@@ -443,7 +475,7 @@ const [period, setPeriod] = useState<string>('ytd');
             <p className={cn("text-xs uppercase tracking-widest font-bold flex items-center gap-2 mb-2", bankingData.netCashFlow >= 0 ? "text-sky-600 dark:text-sky-400" : "text-amber-600 dark:text-amber-400")}>
               <div className={cn("p-1.5 rounded-md", bankingData.netCashFlow >= 0 ? "bg-sky-500/20 text-sky-600 dark:text-sky-400" : "bg-amber-500/20 text-amber-600 dark:text-amber-400")}><Activity className="h-4 w-4" /></div> Net Cash Flow
             </p>
-            <p className={cn("text-4xl font-extrabold num tracking-tight drop-shadow-sm", bankingData.netCashFlow >= 0 ? "text-sky-700 dark:text-sky-400" : "text-amber-700 dark:text-amber-400")}>
+            <p className={cn("text-2xl sm:text-3xl font-extrabold num tracking-tight drop-shadow-sm", bankingData.netCashFlow >= 0 ? "text-sky-700 dark:text-sky-400" : "text-amber-700 dark:text-amber-400")}>
               {formatCurrency(bankingData.netCashFlow, homeCurrency)}
             </p>
             <p className={cn("text-xs mt-2 font-medium", bankingData.netCashFlow >= 0 ? "text-sky-600/70 dark:text-sky-400/70" : "text-amber-600/70 dark:text-amber-400/70")}>
@@ -453,9 +485,9 @@ const [period, setPeriod] = useState<string>('ytd');
         </Card>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         
-        <Card className="lg:col-span-1">
+        <Card className="lg:col-span-5">
           <CardHeader className="pb-2 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2 space-y-0">
             <div>
               <CardTitle className="text-base">Expenses</CardTitle>
@@ -485,6 +517,16 @@ const [period, setPeriod] = useState<string>('ytd');
                     <SelectItem value="subcategory">Sub-category</SelectItem>
                   </SelectContent>
                 </Select>
+                <Sheet>
+                  <SheetTrigger asChild>
+                    <Button variant="outline" size="icon" className="h-8 w-8 shrink-0" title="Manage Categories">
+                      <Tags className="h-4 w-4" />
+                    </Button>
+                  </SheetTrigger>
+                  <SheetContent side="right" className="w-[90vw] sm:max-w-3xl overflow-y-auto p-0">
+                    <Categories />
+                  </SheetContent>
+                </Sheet>
               </div>
               {period === 'custom' && (
                 <div className="flex items-center gap-1">
@@ -539,7 +581,7 @@ const [period, setPeriod] = useState<string>('ytd');
         </Card>
 
         {/* Drill-down Details or Top Summary */}
-        <Card className="lg:col-span-2 flex flex-col">
+        <Card className="lg:col-span-7 flex flex-col">
           <CardHeader className="pb-2 flex flex-row items-center justify-between space-y-0">
             <div className="flex items-center gap-2">
               {drillDownDetails && (
@@ -630,7 +672,15 @@ const [period, setPeriod] = useState<string>('ytd');
       </div>
     </div>
     <div className="xl:col-span-1">
-      <MarketNews refreshTrigger={refreshTrigger} />
+      <MarketNews 
+        refreshTrigger={refreshTrigger} 
+        onRefresh={() => {
+          setIsRefreshing(true);
+          setRefreshTrigger(prev => prev + 1);
+          setTimeout(() => setIsRefreshing(false), 1000);
+        }}
+        isRefreshing={isRefreshing}
+      />
     </div>
   </div>
 </div>

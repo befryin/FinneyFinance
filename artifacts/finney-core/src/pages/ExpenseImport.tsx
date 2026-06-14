@@ -17,6 +17,7 @@ import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useLocation } from 'wouter';
+import { SearchableSelect } from '@/components/SearchableSelect';
 
 type Step = 'upload' | 'map' | 'preview' | 'done';
 
@@ -86,47 +87,10 @@ export default function ExpenseImport() {
   const [importProgress, setImportProgress] = useState<number | null>(null);
 
   // New state variables
-  const [filterTab, setFilterTab] = useState<'all' | 'errors' | 'duplicates'>('all');
+  const [filterTab, setFilterTab] = useState<'all' | 'errors' | 'duplicates' | 'uncategorized'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortConfig, setSortConfig] = useState<{ key: string; direction: 'asc' | 'desc' } | null>(null);
-  
-  const handleSort = (key: string) => {
-    setSortConfig(current => {
-      if (current?.key === key) {
-        return current.direction === 'asc' ? { key, direction: 'desc' } : null;
-      }
-      return { key, direction: 'asc' };
-    });
-  };
-
-  const SortIcon = ({ column }: { column: string }) => {
-    if (sortConfig?.key !== column) return null;
-    return <span className="ml-1 inline-block text-[10px]">{sortConfig.direction === 'asc' ? '▲' : '▼'}</span>;
-  };
-
-  const [resolveRowIdx, setResolveRowIdx] = useState<number | null>(null);
-  const [resolveData, setResolveData] = useState<Partial<ProcessedRow>>({});
   const [createdCategories, setCreatedCategories] = useState<ExpenseCategory[]>([]);
-  const [processing, setProcessing] = useState(false);
-  const [processingProgress, setProcessingProgress] = useState(0);
-
-  const [expenseTemplates, setExpenseTemplates] = useState<Record<string, Record<string, string>>>(() => {
-    try { const saved = localStorage.getItem('finney_expense_templates'); return saved ? JSON.parse(saved) : {}; } catch { return {}; }
-  });
-  useEffect(() => { localStorage.setItem('finney_expense_templates', JSON.stringify(expenseTemplates)); }, [expenseTemplates]);
-  const [templateNameForm, setTemplateNameForm] = useState('');
-  const [showSaveTemplateDialog, setShowSaveTemplateDialog] = useState(false);
-  const [dateFormat, setDateFormat] = useState<'auto' | 'MM/DD/YYYY' | 'DD/MM/YYYY' | 'YYYY-MM-DD'>(() => {
-    try {
-      return (localStorage.getItem('finney_expense_date_format') as any) || 'auto';
-    } catch {
-      return 'auto';
-    }
-  });
-  useEffect(() => {
-    localStorage.setItem('finney_expense_date_format', dateFormat);
-  }, [dateFormat]);
-
 
   const accounts = useAccounts().data || [];
   const categories = useCategories().data || [];
@@ -156,6 +120,129 @@ export default function ExpenseImport() {
   const bankingAccounts = useMemo(() => {
     return (accounts || []).filter(a => ['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit', 'Expenses'].includes(a.type as string));
   }, [accounts]);
+
+  const bankingAccountOptions = useMemo(() => {
+    return bankingAccounts.map(a => ({ value: a.id, label: a.name }));
+  }, [bankingAccounts]);
+  
+  const handleSort = (key: string) => {
+    setSortConfig(current => {
+      if (current?.key === key) {
+        return current.direction === 'asc' ? { key, direction: 'desc' } : null;
+      }
+      return { key, direction: 'asc' };
+    });
+  };
+
+  const handleAddCategory = useCallback(async (customVal: string): Promise<string> => {
+    const trimmed = customVal.trim();
+    if (!trimmed) return '';
+
+    let group = 'General';
+    let name = trimmed;
+    if (trimmed.includes(':')) {
+      const parts = trimmed.split(':');
+      group = parts[0].trim();
+      name = parts.slice(1).map(p => p.trim()).join(':');
+    }
+
+    const existing = allCategories.find(c => c.name.toLowerCase() === name.toLowerCase() && c.group.toLowerCase() === group.toLowerCase());
+    if (existing) return existing.id;
+
+    const newId = crypto.randomUUID();
+    const newCat: ExpenseCategory = {
+      id: newId,
+      name,
+      group,
+      type: 'Expense',
+      excludeFromExpenses: false
+    };
+
+    await db.expenseCategories.add(newCat);
+    setCreatedCategories(prev => [...prev, newCat]);
+    await queryClient.invalidateQueries({ queryKey: ['categories'] });
+    toast({
+      title: 'Category created',
+      description: `Created new category "${group}: ${name}"`
+    });
+    return newId;
+  }, [allCategories, queryClient, toast]);
+
+  const handleBulkCategorize = async (val: string) => {
+    let resolvedVal = val;
+    if (val !== 'none' && val !== '' && !allCategories.some(c => c.id === val)) {
+      resolvedVal = await handleAddCategory(val);
+    }
+    const categoryId = resolvedVal === 'none' || !resolvedVal ? undefined : resolvedVal;
+
+    setParsed(prev => prev.map(r => {
+      if (selectedRowIndices.has(r.originalIndex) && r.valid) {
+        if (categoryId) {
+          setCategoryResolutions(res => ({ ...res, [r.payee.trim()]: categoryId }));
+        }
+        return { ...r, assignedCategoryId: categoryId };
+      }
+      return r;
+    }));
+    toast({
+      title: `Bulk updated ${selectedRowIndices.size} transactions`,
+      description: `Assigned category: ${val === 'none' ? 'Uncategorized' : allCategories.find(c => c.id === resolvedVal)?.name || val}`
+    });
+    setSelectedRowIndices(new Set());
+  };
+
+  const handleBulkChangeSign = () => {
+    setParsed(prev => prev.map(r => {
+      if (selectedRowIndices.has(r.originalIndex)) {
+        return { ...r, amount: -r.amount };
+      }
+      return r;
+    }));
+    toast({
+      title: "Amounts inverted",
+      description: `Inverted sign of ${selectedRowIndices.size} selected transactions`
+    });
+  };
+
+  const handleBulkDelete = () => {
+    if (!confirm(`Delete ${selectedRowIndices.size} transactions from the import preview?`)) return;
+    setParsed(prev => prev.filter(r => !selectedRowIndices.has(r.originalIndex)));
+    setSelectedRowIndices(new Set());
+    toast({
+      title: 'Transactions deleted',
+      description: 'Removed selected transactions from preview'
+    });
+  };
+
+  const SortIcon = ({ column }: { column: string }) => {
+    if (sortConfig?.key !== column) return null;
+    return <span className="ml-1 inline-block text-[10px]">{sortConfig.direction === 'asc' ? '▲' : '▼'}</span>;
+  };
+
+  const [resolveRowIdx, setResolveRowIdx] = useState<number | null>(null);
+  const [resolveData, setResolveData] = useState<Partial<ProcessedRow>>({});
+  const [processing, setProcessing] = useState(false);
+  const [processingProgress, setProcessingProgress] = useState(0);
+
+  const [expenseTemplates, setExpenseTemplates] = useState<Record<string, Record<string, string>>>(() => {
+    try { const saved = localStorage.getItem('finney_expense_templates'); return saved ? JSON.parse(saved) : {}; } catch { return {}; }
+  });
+  useEffect(() => { localStorage.setItem('finney_expense_templates', JSON.stringify(expenseTemplates)); }, [expenseTemplates]);
+  const [templateNameForm, setTemplateNameForm] = useState('');
+  const [showSaveTemplateDialog, setShowSaveTemplateDialog] = useState(false);
+  const [dateFormat, setDateFormat] = useState<'auto' | 'MM/DD/YYYY' | 'DD/MM/YYYY' | 'YYYY-MM-DD'>(() => {
+    try {
+      return (localStorage.getItem('finney_expense_date_format') as any) || 'auto';
+    } catch {
+      return 'auto';
+    }
+  });
+  useEffect(() => {
+    localStorage.setItem('finney_expense_date_format', dateFormat);
+  }, [dateFormat]);
+
+
+
 
   // Auto-select from URL or first account if none selected
   useEffect(() => {
@@ -282,6 +369,8 @@ export default function ExpenseImport() {
       sorted = sorted.filter(r => !r.valid);
     } else if (filterTab === 'duplicates') {
       sorted = sorted.filter(r => r.isDuplicate);
+    } else if (filterTab === 'uncategorized') {
+      sorted = sorted.filter(r => r.valid && !r.assignedCategoryId);
     }
     
     if (searchQuery.trim()) {
@@ -482,7 +571,16 @@ export default function ExpenseImport() {
     const txs: ParsedTransaction[] = rawRows.map(r => {
       const dateRaw = mapping.date ? r[mapping.date] : '';
       const date = parseDateWithFormat(dateRaw, dateFormat) || '';
-      const amountRaw = parseFloat((mapping.amount ? r[mapping.amount] : '0').replace(/[$,]/g, '')) || 0;
+      let amountStr = (mapping.amount ? r[mapping.amount] : '0').trim().replace(/[$, ]/g, '');
+      let isNegative = false;
+      if (amountStr.startsWith('(') && amountStr.endsWith(')')) {
+        isNegative = true;
+        amountStr = amountStr.slice(1, -1);
+      } else if (amountStr.startsWith('-')) {
+        isNegative = true;
+        amountStr = amountStr.substring(1);
+      }
+      let amountRaw = (parseFloat(amountStr) || 0) * (isNegative ? -1 : 1);
       const payee = mapping.payee ? r[mapping.payee] : 'Unknown Payee';
       const category = mapping.category ? r[mapping.category] : undefined;
       const memo = mapping.memo ? r[mapping.memo] : undefined;
@@ -651,7 +749,7 @@ export default function ExpenseImport() {
           isSplit: false,
           memo: r.memo || null,
           tags: [],
-          status: 'cleared',
+          status: 'imported',
           importId: `${selectedAccountId}-${r.date}-${r.amount}-${r.payee}`,
           createdAt: new Date().toISOString(),
       }));
@@ -722,6 +820,30 @@ export default function ExpenseImport() {
               <TabsTrigger value="banking">Banking Import</TabsTrigger>
             </TabsList>
           </Tabs>
+
+          <div className="space-y-1.5 max-w-md pt-2">
+            <Label className="font-semibold text-blue-600 dark:text-blue-400">Import into account</Label>
+            <div className="flex items-center gap-2 px-3 py-2 rounded-lg border-2 border-blue-500 bg-blue-50/40 dark:bg-blue-950/10">
+              {bankingAccounts.length > 5 ? (
+                <SearchableSelect
+                  options={bankingAccountOptions}
+                  value={selectedAccountId}
+                  onValueChange={setSelectedAccountId}
+                  placeholder="Select account"
+                  className="border-blue-500/20 dark:border-blue-400/20 font-medium bg-background"
+                />
+              ) : (
+                <Select value={selectedAccountId} onValueChange={setSelectedAccountId}>
+                  <SelectTrigger className="border-blue-500/20 dark:border-blue-400/20 font-medium bg-background">
+                    <SelectValue placeholder="Select account" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {bankingAccounts.map(a => <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              )}
+            </div>
+          </div>
 
           <div
             onDragOver={e => { e.preventDefault(); setDragging(true); }}
@@ -810,103 +932,108 @@ export default function ExpenseImport() {
 
       {step === 'preview' && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-4">
-              <Badge className={cn('border-0', parsed.filter(r => r.valid).length > 0 ? 'bg-emerald-100 text-emerald-700' : 'bg-gray-100 text-gray-600')}>
+          {/* Row 1: Badges & Destination Account */}
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-muted/20 p-3 rounded-lg border border-border/60">
+            <div className="flex flex-wrap items-center gap-3">
+              <Badge className={cn('border-0 font-medium py-1 px-2.5', parsed.filter(r => r.valid).length > 0 ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400' : 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400')}>
                 {parsed.filter(r => r.valid).length} valid
               </Badge>
               {parsed.filter(r => !r.valid).length > 0 && (
-                <Badge className="border-0 bg-rose-100 text-rose-700">
+                <Badge className="border-0 bg-rose-100 text-rose-700 dark:bg-rose-950/40 dark:text-rose-400 font-medium py-1 px-2.5">
                   {parsed.filter(r => !r.valid).length} errors
                 </Badge>
               )}
-              <div className="flex items-center gap-4">
-                <Tabs value={filterTab} onValueChange={(v) => setFilterTab(v as any)}>
-                  <TabsList className="h-8">
-                    <TabsTrigger value="all" className="text-xs px-2.5 h-7">All ({parsed.length})</TabsTrigger>
-                    {parsed.filter(r => !r.valid).length > 0 && (
-                      <TabsTrigger value="errors" className="text-xs px-2.5 h-7 data-[state=active]:bg-rose-100 data-[state=active]:text-rose-800 bg-rose-50/50 text-rose-700">
-                        Errors ({parsed.filter(r => !r.valid).length})
-                      </TabsTrigger>
-                    )}
-                    {duplicateCount > 0 && (
-                      <TabsTrigger value="duplicates" className="text-xs px-2.5 h-7 data-[state=active]:bg-amber-100 data-[state=active]:text-amber-800 bg-amber-50/50 text-amber-700">
-                        Duplicates ({duplicateCount})
-                      </TabsTrigger>
-                    )}
-                  </TabsList>
-                </Tabs>
-                <Input
-                  placeholder="Search payee, memo, category..."
-                  value={searchQuery}
-                  onChange={e => setSearchQuery(e.target.value)}
-                  className="h-8 w-64 text-xs bg-background"
-                />
-                {selectedRowIndices.size > 0 && (
-                  <Button 
-                    variant="ghost" 
-                    size="sm" 
-                    className="h-8 px-2 text-xs text-muted-foreground hover:text-foreground border border-border animate-in fade-in"
-                    onClick={() => setSelectedRowIndices(new Set())}
-                  >
-                    Clear Selection
-                  </Button>
-                )}
-                {filterTab === 'errors' && selectedErrorsCount > 0 && (
-                  <Button 
-                    variant="ghost" 
-                    size="sm" 
-                    className="h-7 px-2 text-xs text-rose-600 hover:text-rose-700 hover:bg-rose-50 border border-rose-200"
-                    onClick={() => {
-                      setParsed(prev => prev.filter(r => r.valid || !selectedRowIndices.has(r.originalIndex)));
-                      setSelectedRowIndices(prev => {
-                        const next = new Set(prev);
-                        parsed.forEach(r => {
-                          if (!r.valid && selectedRowIndices.has(r.originalIndex)) {
-                            next.delete(r.originalIndex);
-                          }
-                        });
-                        return next;
-                      });
-                      toast({ title: `Deleted ${selectedErrorsCount} error transactions` });
-                    }}
-                  >
-                    Delete Selected Errors ({selectedErrorsCount})
-                  </Button>
-                )}
-                {filterTab === 'duplicates' && selectedDuplicatesCount > 0 && (
-                  <Button 
-                    variant="ghost" 
-                    size="sm" 
-                    className="h-7 px-2 text-xs text-amber-600 hover:text-amber-700 hover:bg-amber-50 border border-amber-200"
-                    onClick={() => {
-                      const duplicatesToDelete = new Set(
-                        processedRows.filter(r => r.isDuplicate && selectedRowIndices.has(r.originalIndex)).map(r => r.originalIndex)
-                      );
-                      setParsed(prev => prev.filter(r => !duplicatesToDelete.has(r.originalIndex)));
-                      setSelectedRowIndices(prev => {
-                        const next = new Set(prev);
-                        duplicatesToDelete.forEach(idx => next.delete(idx));
-                        return next;
-                      });
-                      toast({ title: `Deleted ${selectedDuplicatesCount} duplicate transactions` });
-                    }}
-                  >
-                    Delete Selected Duplicates ({selectedDuplicatesCount})
-                  </Button>
-                )}
-              </div>
             </div>
-            <div className="flex items-center gap-2 px-3 py-2 rounded-lg border-2 border-primary/50 bg-primary/5">
-              <Label className="font-semibold text-primary whitespace-nowrap">Import into:</Label>
-              <Select value={selectedAccountId} onValueChange={setSelectedAccountId}>
-                <SelectTrigger className="w-56 border-primary/30 font-medium"><SelectValue placeholder="Select account" /></SelectTrigger>
-                <SelectContent>
-                  {bankingAccounts.map(a => <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>)}
-                </SelectContent>
-              </Select>
+            <div className="flex items-center gap-2 text-sm text-muted-foreground">
+              <span>Importing into:</span>
+              <span className="font-semibold text-foreground">
+                {bankingAccounts.find(a => a.id === selectedAccountId)?.name || 'Unknown Account'}
+              </span>
             </div>
           </div>
+
+          {/* Row 2: Filtering Tabs & Search */}
+          <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 mt-1">
+            <Tabs value={filterTab} onValueChange={(v) => setFilterTab(v as any)} className="w-full md:w-auto">
+              <TabsList className="h-9 w-full md:w-auto justify-start">
+                <TabsTrigger value="all" className="text-xs px-3 h-8 flex-1 md:flex-initial">All ({parsed.length})</TabsTrigger>
+                {parsed.filter(r => !r.valid).length > 0 && (
+                  <TabsTrigger value="errors" className="text-xs px-3 h-8 data-[state=active]:bg-rose-100 data-[state=active]:text-rose-800 dark:data-[state=active]:bg-rose-950/40 dark:data-[state=active]:text-rose-400 bg-rose-50/50 text-rose-700 dark:bg-rose-950/10 dark:text-rose-500 flex-1 md:flex-initial">
+                    Errors ({parsed.filter(r => !r.valid).length})
+                  </TabsTrigger>
+                )}
+                {duplicateCount > 0 && (
+                  <TabsTrigger value="duplicates" className="text-xs px-3 h-8 data-[state=active]:bg-amber-100 data-[state=active]:text-amber-800 dark:data-[state=active]:bg-amber-950/40 dark:data-[state=active]:text-amber-400 bg-amber-50/50 text-amber-700 dark:bg-amber-950/10 dark:text-amber-500 flex-1 md:flex-initial">
+                    Duplicates ({duplicateCount})
+                  </TabsTrigger>
+                )}
+                {processedRows.filter(r => r.valid && !r.assignedCategoryId).length > 0 && (
+                  <TabsTrigger value="uncategorized" className="text-xs px-3 h-8 data-[state=active]:bg-blue-100 data-[state=active]:text-blue-800 dark:data-[state=active]:bg-blue-950/40 dark:data-[state=active]:text-blue-400 bg-blue-50/50 text-blue-700 dark:bg-blue-950/10 dark:text-blue-500 flex-1 md:flex-initial">
+                    Uncategorized ({processedRows.filter(r => r.valid && !r.assignedCategoryId).length})
+                  </TabsTrigger>
+                )}
+              </TabsList>
+            </Tabs>
+            <Input
+              placeholder="Search payee, memo, category..."
+              value={searchQuery}
+              onChange={e => setSearchQuery(e.target.value)}
+              className="h-9 w-full md:w-72 text-xs bg-background"
+            />
+          </div>
+
+          {/* Row 3: Conditional Selection & Bulk Action Bar */}
+          {selectedRowIndices.size > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-3 p-3 bg-purple-500/5 dark:bg-purple-950/15 border border-purple-500/20 rounded-lg animate-in fade-in slide-in-from-top-1">
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="text-xs font-semibold text-purple-700 dark:text-purple-400 whitespace-nowrap">
+                  {selectedRowIndices.size} selected
+                </span>
+                <Button 
+                  variant="ghost" 
+                  size="sm" 
+                  className="h-8 px-2.5 text-xs text-muted-foreground hover:text-foreground border border-border bg-background"
+                  onClick={() => setSelectedRowIndices(new Set())}
+                >
+                  Clear Selection
+                </Button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                <SearchableSelect
+                  options={[
+                    { value: 'none', label: 'Uncategorized' },
+                    ...(sortedCategoriesForDropdown || []).map(c => ({
+                      value: c.id,
+                      label: c.group === c.name ? c.name : `${c.group}:${c.name}`
+                    }))
+                  ]}
+                  value=""
+                  allowCustom={true}
+                  onValueChange={(val) => handleBulkCategorize(val)}
+                  className="h-8 text-xs w-full sm:w-48 bg-background"
+                  placeholder="Bulk set category..."
+                  searchPlaceholder="Search categories..."
+                />
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-8 px-2.5 text-xs border-purple-500/20 hover:bg-purple-500/10 text-purple-700 dark:text-purple-400 bg-background flex-1 sm:flex-initial"
+                  onClick={handleBulkChangeSign}
+                >
+                  Change Sign (+/-)
+                </Button>
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  className="h-8 px-2.5 text-xs flex-1 sm:flex-initial"
+                  onClick={handleBulkDelete}
+                >
+                  Delete Selected
+                </Button>
+              </div>
+            </div>
+          )}
           
           <div className="rounded-lg border border-border overflow-hidden bg-card">
             <div className="overflow-x-auto max-h-[500px]">
@@ -963,16 +1090,9 @@ export default function ExpenseImport() {
                             Error
                           </Badge>
                         ) : r.isDuplicate ? (
-                          <div className="space-y-0.5">
-                            <Badge variant="outline" className="border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-50 text-[10px]">
-                              Potential Duplicate
-                            </Badge>
-                            {r.duplicateOf && (
-                              <div className="text-[10px] text-amber-600 font-mono truncate max-w-[150px]" title={r.duplicateOf}>
-                                Matches: {r.duplicateOf}
-                              </div>
-                            )}
-                          </div>
+                          <Badge variant="outline" className="border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-50 text-[10px]">
+                            Potential Duplicate
+                          </Badge>
                         ) : (
                           <Badge variant="outline" className="border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-50 text-[10px]">
                             New
@@ -980,36 +1100,59 @@ export default function ExpenseImport() {
                         )}
                       </td>
                       <td className="px-3 py-2 whitespace-nowrap">{r.date || <span className="text-rose-500 font-medium">invalid</span>}</td>
-                      <td className="px-3 py-2">
-                        <div className="font-medium">{r.payee}</div>
-                        {r.memo && <div className="text-xs text-muted-foreground">{r.memo}</div>}
-                      </td>
-                      <td className="px-3 py-2">
-                        <Select 
-                          value={r.assignedCategoryId || 'none'} 
-                          onValueChange={(val) => {
+                      <td className="px-3 py-2 min-w-[200px]">
+                        <div className="font-medium mb-1">{r.payee}</div>
+                        <Input
+                          placeholder="Add memo..."
+                          value={r.memo || ''}
+                          onChange={(e) => {
                             const newParsed = [...parsed];
                             const targetIdx = newParsed.findIndex(x => x.originalIndex === r.originalIndex);
                             if (targetIdx !== -1) {
-                              newParsed[targetIdx].assignedCategoryId = val === 'none' ? undefined : val;
+                              newParsed[targetIdx].memo = e.target.value;
+                              setParsed(newParsed);
+                            }
+                          }}
+                          className="h-7 text-xs bg-muted/40 hover:bg-muted/80 focus:bg-background border-border/50 text-muted-foreground focus:text-foreground w-full max-w-md"
+                        />
+                        {r.isDuplicate && r.duplicateOf && (
+                          <div className="text-[10px] text-amber-600 dark:text-amber-500 font-medium mt-1 bg-amber-50 dark:bg-amber-950/20 border border-amber-200/50 px-2 py-0.5 rounded w-fit max-w-lg" title={r.duplicateOf}>
+                            Potential duplicate match: {r.duplicateOf}
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-3 py-2">
+                        <SearchableSelect
+                          options={[
+                            { value: 'none', label: 'Uncategorized' },
+                            ...(sortedCategoriesForDropdown || []).map(c => ({
+                              value: c.id,
+                              label: c.group === c.name ? c.name : `${c.group}:${c.name}`
+                            }))
+                          ]}
+                          value={r.assignedCategoryId || 'none'}
+                          allowCustom={true}
+                          onValueChange={async (val) => {
+                            let resolvedVal = val;
+                            if (val !== 'none' && !allCategories.some(c => c.id === val)) {
+                              resolvedVal = await handleAddCategory(val);
+                            }
+                            
+                            const newParsed = [...parsed];
+                            const targetIdx = newParsed.findIndex(x => x.originalIndex === r.originalIndex);
+                            if (targetIdx !== -1) {
+                              newParsed[targetIdx].assignedCategoryId = resolvedVal === 'none' || !resolvedVal ? undefined : resolvedVal;
                               setParsed(newParsed);
                               
-                              if (val !== 'none') {
-                                setCategoryResolutions(prev => ({ ...prev, [r.payee.trim()]: val }));
+                              if (resolvedVal !== 'none' && resolvedVal) {
+                                setCategoryResolutions(prev => ({ ...prev, [r.payee.trim()]: resolvedVal }));
                               }
                             }
                           }}
-                        >
-                          <SelectTrigger className="h-8 text-xs">
-                            <SelectValue placeholder="Uncategorized" />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="none">Uncategorized</SelectItem>
-                            {(sortedCategoriesForDropdown || []).map(c => (
-                              <SelectItem key={c.id} value={c.id}>{c.group === c.name ? c.name : `${c.group}:${c.name}`}</SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
+                          className="h-8 text-xs"
+                          placeholder="Uncategorized"
+                          searchPlaceholder="Search categories..."
+                        />
                         {r.isNewCategory && (
                           <div className="mt-1 flex items-center gap-1 text-[10px] text-blue-600 font-medium bg-blue-50 px-1.5 py-0.5 rounded w-fit">
                             <Wand2 className="h-3 w-3" /> Auto-added

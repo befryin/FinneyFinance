@@ -1247,9 +1247,9 @@ export default function TargetAllocation() {
               <span className="num">{Object.values(tempAllocations).reduce((sum, v) => sum + (parseInt(v) || 0), 0)}%</span>
             </div>
 
-            <DialogFooter className="flex sm:justify-between items-center border-t pt-3 mt-1">
-              <Button variant="outline" size="sm" onClick={() => setEditSecAlloc(null)}>Cancel</Button>
-              <Button size="sm" onClick={saveEditedAllocations}>Save Changes</Button>
+            <DialogFooter className="flex flex-col sm:flex-row sm:justify-between items-stretch sm:items-center gap-2 border-t pt-3 mt-1">
+              <Button variant="outline" size="sm" onClick={() => setEditSecAlloc(null)} className="w-full sm:w-auto">Cancel</Button>
+              <Button size="sm" onClick={saveEditedAllocations} className="w-full sm:w-auto">Save Changes</Button>
             </DialogFooter>
           </DialogContent>
         )}

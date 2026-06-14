@@ -9,16 +9,50 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Command, CommandInput, CommandList, CommandEmpty, CommandGroup, CommandItem } from '@/components/ui/command';
-import { BarChart3, TrendingDown, ArrowRightLeft, Target, LineChart, Check, ChevronsUpDown } from 'lucide-react';
+import { BarChart3, TrendingDown, ArrowRightLeft, Target, LineChart, Check, ChevronsUpDown, Tags } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet';
+import Categories from '@/pages/Categories';
 
 const CHART_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#ef4444', '#06b6d4', '#ec4899', '#84cc16'];
+
+function CustomizedAxisTick(props: any) {
+  const { x, y, payload } = props;
+  if (!payload || !payload.value) return null;
+  
+  const valueStr = String(payload.value);
+  if (valueStr.includes('\n')) {
+    const [top, bottom] = valueStr.split('\n');
+    return (
+      <g transform={`translate(${x},${y})`}>
+        <text x={0} y={0} dy={12} textAnchor="middle" className="fill-muted-foreground text-[10px] sm:text-[11px]">
+          <tspan x="0" dy="0" fontWeight="500">{top}</tspan>
+          <tspan x="0" dy="14" className="fill-muted-foreground/60 text-[9px] sm:text-[10px]">{bottom}</tspan>
+        </text>
+      </g>
+    );
+  }
+  
+  return (
+    <g transform={`translate(${x},${y})`}>
+      <text x={0} y={0} dy={12} textAnchor="middle" className="fill-muted-foreground text-[10px] sm:text-[11px]">
+        {valueStr}
+      </text>
+    </g>
+  );
+}
 
 export default function ExpenseReports() {
   const [timeFilter, setTimeFilter] = useState<'thisMonth' | 'lastMonth' | 'thisYear' | 'lastYear' | 'ytd' | 'all' | 'custom'>('ytd');
   const [customStartDate, setCustomStartDate] = useState<string>('');
   const [customEndDate, setCustomEndDate] = useState<string>('');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
+
+  const [trendsTimeFilter, setTrendsTimeFilter] = useState<string>('ytd');
+  const [trendsCustomStartDate, setTrendsCustomStartDate] = useState<string>('');
+  const [trendsCustomEndDate, setTrendsCustomEndDate] = useState<string>('');
+  const [trendsCategoryFilter, setTrendsCategoryFilter] = useState<string>('all');
+  const [trendsCategoryOpen, setTrendsCategoryOpen] = useState(false);
   const [activeExpenseGroup, setActiveExpenseGroup] = useState<string | null>(null);
   const [categoryOpen, setCategoryOpen] = useState(false);
   const [activeIncomeGroup, setActiveIncomeGroup] = useState<string | null>(null);
@@ -107,6 +141,8 @@ export default function ExpenseReports() {
           const cat = catMap.get(s.categoryId);
           if (cat?.type === 'Transfer') {
             totalTransfers += Math.abs(s.amount);
+          } else if (cat?.excludeFromExpenses) {
+            continue;
           } else if (s.amount < 0) {
             if (isMatched(s.categoryId)) {
               const group = cat?.group || 'Uncategorized';
@@ -132,6 +168,8 @@ export default function ExpenseReports() {
         const cat = t.categoryId ? catMap.get(t.categoryId) : undefined;
         if (cat?.type === 'Transfer') {
           totalTransfers += Math.abs(t.amount);
+        } else if (cat?.excludeFromExpenses) {
+          continue;
         } else if (t.amount < 0) {
           if (isMatched(t.categoryId)) {
             const group = cat?.group || 'Uncategorized';
@@ -237,30 +275,38 @@ export default function ExpenseReports() {
     return options;
   }, [expenseCategories]);
 
+  const pastYearsList = useMemo(() => {
+    const currentYear = new Date().getFullYear();
+    const years = new Set<number>();
+    (transactions || []).forEach(t => {
+      if (t.date) {
+        const yr = new Date(t.date).getFullYear();
+        if (!isNaN(yr) && yr < currentYear) {
+          years.add(yr);
+        }
+      }
+    });
+    return Array.from(years).sort((a, b) => b - a);
+  }, [transactions]);
+
   const spendingTrendsData = useMemo(() => {
     let txs = transactions || [];
     
     const isMatched = (tCategoryId: string | null | undefined) => {
-      if (categoryFilter === 'all') return true;
+      if (trendsCategoryFilter === 'all') return true;
       const cat = tCategoryId ? catMap.get(tCategoryId) : null;
-      if (categoryFilter.startsWith('group:')) {
-        const groupName = categoryFilter.substring(6);
+      if (trendsCategoryFilter.startsWith('group:')) {
+        const groupName = trendsCategoryFilter.substring(6);
         return cat?.group === groupName;
       }
-      if (categoryFilter.startsWith('subcat:')) {
-        const catId = categoryFilter.substring(7);
+      if (trendsCategoryFilter.startsWith('subcat:')) {
+        const catId = trendsCategoryFilter.substring(7);
         return tCategoryId === catId;
       }
       return true;
     };
 
-    txs = txs.filter(t => {
-      if (t.transferAccountId) return false;
-      const cat = t.categoryId ? catMap.get(t.categoryId) : null;
-      if (cat?.type === 'Transfer') return false;
-      if (!isMatched(t.categoryId)) return false;
-      return t.amount < 0;
-    });
+    txs = txs.filter(t => !t.transferAccountId);
 
     const now = new Date();
     const currentYear = now.getFullYear();
@@ -269,23 +315,36 @@ export default function ExpenseReports() {
     let endDate: Date | null = null;
     let groupByFormat: 'day' | 'month' = 'month';
 
-    if (timeFilter === 'thisMonth') {
+    if (trendsTimeFilter === 'thisMonth') {
       startDate = new Date(currentYear, currentMonth, 1);
       groupByFormat = 'day';
-    } else if (timeFilter === 'lastMonth') {
+    } else if (trendsTimeFilter === 'lastMonth') {
       startDate = new Date(currentYear, currentMonth - 1, 1);
       endDate = new Date(currentYear, currentMonth, 0);
       groupByFormat = 'day';
-    } else if (timeFilter === 'thisYear' || timeFilter === 'ytd') {
+    } else if (trendsTimeFilter === 'thisYear' || trendsTimeFilter === 'ytd') {
       startDate = new Date(currentYear, 0, 1);
       groupByFormat = 'month';
-    } else if (timeFilter === 'lastYear') {
+    } else if (trendsTimeFilter === 'lastYear') {
       startDate = new Date(currentYear - 1, 0, 1);
       endDate = new Date(currentYear - 1, 11, 31);
       groupByFormat = 'month';
-    } else if (timeFilter === 'custom') {
-      startDate = customStartDate ? new Date(customStartDate) : new Date(currentYear, 0, 1);
-      endDate = customEndDate ? new Date(customEndDate) : new Date();
+    } else if (trendsTimeFilter === 'pastYearsAll') {
+      let minYear = currentYear - 1;
+      if (pastYearsList.length > 0) {
+        minYear = pastYearsList[pastYearsList.length - 1];
+      }
+      startDate = new Date(minYear, 0, 1);
+      endDate = new Date(currentYear - 1, 11, 31);
+      groupByFormat = 'month';
+    } else if (trendsTimeFilter.startsWith('year:')) {
+      const targetYear = parseInt(trendsTimeFilter.substring(5), 10);
+      startDate = new Date(targetYear, 0, 1);
+      endDate = new Date(targetYear, 11, 31);
+      groupByFormat = 'month';
+    } else if (trendsTimeFilter === 'custom') {
+      startDate = trendsCustomStartDate ? new Date(trendsCustomStartDate) : new Date(currentYear, 0, 1);
+      endDate = trendsCustomEndDate ? new Date(trendsCustomEndDate) : new Date();
       const diffDays = Math.ceil(Math.abs(endDate.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24));
       groupByFormat = diffDays <= 60 ? 'day' : 'month';
     }
@@ -299,7 +358,6 @@ export default function ExpenseReports() {
       const curr = new Date(start.getFullYear(), start.getMonth(), start.getDate());
       let iterations = 0;
       while (curr <= end && iterations < 366) {
-        // use local ISO string parsing to avoid UTC shifting
         const yyyy = curr.getFullYear();
         const mm = String(curr.getMonth() + 1).padStart(2, '0');
         const dd = String(curr.getDate()).padStart(2, '0');
@@ -329,7 +387,34 @@ export default function ExpenseReports() {
       const dateStr = t.date.split('T')[0];
       const key = groupByFormat === 'day' ? dateStr : dateStr.substring(0, 7);
       if (trendMap.has(key) || groupByFormat === 'month') {
-        trendMap.set(key, (trendMap.get(key) || 0) + Math.abs(t.amount));
+        if (groupByFormat === 'month') {
+          if (startDate && dateStr < startDate.toISOString().split('T')[0]) continue;
+          if (endDate && dateStr > endDate.toISOString().split('T')[0]) continue;
+        }
+
+        let txExpenseAmount = 0;
+        if (t.isSplit && splits) {
+          const txSplits = splits.filter(s => s.transactionId === t.id);
+          for (const s of txSplits) {
+            const cat = catMap.get(s.categoryId);
+            if (cat?.type === 'Transfer') continue;
+            if (cat?.excludeFromExpenses) continue;
+            if (s.amount < 0 && isMatched(s.categoryId)) {
+              txExpenseAmount += Math.abs(s.amount);
+            }
+          }
+        } else {
+          const cat = t.categoryId ? catMap.get(t.categoryId) : undefined;
+          if (cat?.type === 'Transfer') continue;
+          if (cat?.excludeFromExpenses) continue;
+          if (t.amount < 0 && isMatched(t.categoryId)) {
+            txExpenseAmount += Math.abs(t.amount);
+          }
+        }
+
+        if (txExpenseAmount > 0) {
+          trendMap.set(key, (trendMap.get(key) || 0) + txExpenseAmount);
+        }
       }
     }
 
@@ -337,10 +422,20 @@ export default function ExpenseReports() {
       .map(([date, amount]) => {
         let label = date;
         if (groupByFormat === 'day') {
-          label = date.substring(8);
+          try {
+            const d = new Date(date + 'T12:00:00');
+            const day = String(d.getDate()).padStart(2, '0');
+            const month = d.toLocaleString('default', { month: 'short' });
+            label = `${day}\n${month}`;
+          } catch {
+            label = date.substring(8);
+          }
         } else {
           try {
-            label = new Date(date + '-02').toLocaleString('default', { month: 'short' });
+            const d = new Date(date + '-02');
+            const month = d.toLocaleString('default', { month: 'short' });
+            const year = d.getFullYear();
+            label = `${month}\n${year}`;
           } catch {
             label = date.substring(5);
           }
@@ -352,7 +447,7 @@ export default function ExpenseReports() {
         };
       })
       .sort((a, b) => a.rawDate.localeCompare(b.rawDate));
-  }, [transactions, categories, timeFilter, customStartDate, customEndDate, categoryFilter, catMap]);
+  }, [transactions, splits, categories, trendsTimeFilter, trendsCustomStartDate, trendsCustomEndDate, trendsCategoryFilter, catMap, pastYearsList]);
 
   const activeExpenses = useMemo(() => {
     if (activeExpenseGroup === null) {
@@ -399,6 +494,19 @@ export default function ExpenseReports() {
         <div>
           <h1 className="text-2xl font-bold">Spending Reports</h1>
           <p className="text-muted-foreground text-sm">Analyze your cash flow and categories</p>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <Sheet>
+            <SheetTrigger asChild>
+              <Button variant="outline" size="sm" className="gap-2">
+                <Tags className="h-4 w-4" />
+                <span>Categories</span>
+              </Button>
+            </SheetTrigger>
+            <SheetContent side="right" className="w-[90vw] sm:max-w-3xl overflow-y-auto p-0">
+              <Categories />
+            </SheetContent>
+          </Sheet>
         </div>
       </div>
 
@@ -498,6 +606,17 @@ export default function ExpenseReports() {
                   </Command>
                 </PopoverContent>
               </Popover>
+
+              <Sheet>
+                <SheetTrigger asChild>
+                  <Button variant="outline" size="icon" className="h-9 w-9 shrink-0" title="Manage Categories">
+                    <Tags className="h-4 w-4" />
+                  </Button>
+                </SheetTrigger>
+                <SheetContent side="right" className="w-[90vw] sm:max-w-3xl overflow-y-auto p-0">
+                  <Categories />
+                </SheetContent>
+              </Sheet>
 
               <Select value={timeFilter} onValueChange={(v: any) => setTimeFilter(v)}>
                 <SelectTrigger className="w-32 h-9 text-xs"><SelectValue /></SelectTrigger>
@@ -762,17 +881,115 @@ export default function ExpenseReports() {
 
       {/* Spending Trends Card */}
       <Card className="mt-6">
-        <CardHeader>
-          <CardTitle className="text-base font-semibold flex items-center gap-2">
+        <CardHeader className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pb-2 border-b">
+          <CardTitle className="text-base font-semibold flex items-center gap-2 flex-wrap">
             <LineChart className="h-5 w-5 text-blue-500" />
             Spending Trends
           </CardTitle>
+          <div className="flex flex-wrap items-center gap-2">
+            <Popover open={trendsCategoryOpen} onOpenChange={setTrendsCategoryOpen}>
+              <PopoverTrigger asChild>
+                <Button
+                  variant="outline"
+                  role="combobox"
+                  aria-expanded={trendsCategoryOpen}
+                  className="w-40 h-9 justify-between text-left font-normal text-xs"
+                >
+                  <span className="truncate">
+                    {trendsCategoryFilter === 'all'
+                      ? 'All Categories'
+                      : trendsCategoryFilter.startsWith('group:')
+                        ? `${trendsCategoryFilter.substring(6)} (Group)`
+                        : (() => {
+                            const catId = trendsCategoryFilter.substring(7);
+                            const c = categories.find(cat => cat.id === catId);
+                            return c ? `${c.group}: ${c.name}` : 'All Categories';
+                          })()}
+                  </span>
+                  <ChevronsUpDown className="ml-1 h-3 w-3 shrink-0 opacity-50" />
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent className="w-[220px] p-0" align="end">
+                <Command>
+                  <CommandInput placeholder="Search categories..." />
+                  <CommandList>
+                    <CommandEmpty>No category found.</CommandEmpty>
+                    <CommandGroup className="max-h-[300px] overflow-y-auto">
+                      {searchableCategoryOptions.map(opt => (
+                        <CommandItem
+                          key={opt.value}
+                          value={opt.label}
+                          onSelect={() => {
+                            setTrendsCategoryFilter(opt.value);
+                            setTrendsCategoryOpen(false);
+                          }}
+                        >
+                          <Check
+                            className={cn(
+                              "mr-2 h-4 w-4",
+                              trendsCategoryFilter === opt.value ? "opacity-100" : "opacity-0"
+                            )}
+                          />
+                          <span className="truncate">{opt.label}</span>
+                        </CommandItem>
+                      ))}
+                    </CommandGroup>
+                  </CommandList>
+                </Command>
+              </PopoverContent>
+            </Popover>
+
+            <Sheet>
+              <SheetTrigger asChild>
+                <Button variant="outline" size="icon" className="h-9 w-9 shrink-0" title="Manage Categories">
+                  <Tags className="h-4 w-4" />
+                </Button>
+              </SheetTrigger>
+              <SheetContent side="right" className="w-[90vw] sm:max-w-3xl overflow-y-auto p-0">
+                <Categories />
+              </SheetContent>
+            </Sheet>
+
+            <Select value={trendsTimeFilter} onValueChange={(v: any) => setTrendsTimeFilter(v)}>
+              <SelectTrigger className="w-32 h-9 text-xs"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="thisMonth">This Month</SelectItem>
+                <SelectItem value="lastMonth">Last Month</SelectItem>
+                <SelectItem value="thisYear">This Year</SelectItem>
+                <SelectItem value="lastYear">Last Year</SelectItem>
+                <SelectItem value="ytd">YTD</SelectItem>
+                <SelectItem value="pastYearsAll">All Past Years</SelectItem>
+                {pastYearsList.map(yr => (
+                  <SelectItem key={yr} value={`year:${yr}`}>{yr}</SelectItem>
+                ))}
+                <SelectItem value="custom">Custom Date</SelectItem>
+              </SelectContent>
+            </Select>
+
+            {trendsTimeFilter === 'custom' && (
+              <div className="flex items-center gap-1.5 animate-in fade-in slide-in-from-right-1 duration-200">
+                <Input 
+                  type="date" 
+                  value={trendsCustomStartDate} 
+                  onChange={e => setTrendsCustomStartDate(e.target.value)} 
+                  className="w-28 h-9 text-xs px-2 py-1 bg-background" 
+                />
+                <span className="text-[10px] text-muted-foreground uppercase font-bold px-0.5">to</span>
+                <Input 
+                  type="date" 
+                  value={trendsCustomEndDate} 
+                  onChange={e => setTrendsCustomEndDate(e.target.value)} 
+                  className="w-28 h-9 text-xs px-2 py-1 bg-background" 
+                />
+              </div>
+            )}
+          </div>
         </CardHeader>
-        <CardContent>
+        <CardContent className="pt-4">
           {spendingTrendsData.length > 0 ? (
             <div className="h-[250px] w-full">
               <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={spendingTrendsData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+                <AreaChart data={spendingTrendsData} margin={{ top: 10, right: 10, left: -20, bottom: 20 }}>
                   <defs>
                     <linearGradient id="colorAmount" x1="0" y1="0" x2="0" y2="1">
                       <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.2}/>
@@ -780,7 +997,14 @@ export default function ExpenseReports() {
                     </linearGradient>
                   </defs>
                   <CartesianGrid strokeDasharray="3 3" opacity={0.15} />
-                  <XAxis dataKey="date" tickLine={false} axisLine={false} fontSize={11} />
+                  <XAxis 
+                    dataKey="date" 
+                    tickLine={false} 
+                    axisLine={false} 
+                    fontSize={11} 
+                    tick={<CustomizedAxisTick />}
+                    height={45}
+                  />
                   <YAxis tickLine={false} axisLine={false} fontSize={11} tickFormatter={(v) => `$${v}`} />
                   <RechartsTooltip formatter={(v: number) => [formatCurrency(v), 'Spending']} contentStyle={{ borderRadius: 8 }} />
                   <Area type="monotone" dataKey="amount" stroke="#3b82f6" strokeWidth={2} fillOpacity={1} fill="url(#colorAmount)" />

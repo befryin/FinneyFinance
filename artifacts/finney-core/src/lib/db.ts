@@ -63,6 +63,7 @@ export interface Transaction {
   importBatch?: string;
   transferAccountId?: string;
   transferTransactionId?: string;
+  status?: 'cleared' | 'imported' | 'pending' | 'reconciled';
   createdAt: string;
 }
 
@@ -146,6 +147,7 @@ export interface ExpenseCategory {
   group: string; // e.g., "Housing", "Food", "Income"
   type: 'Expense' | 'Income' | 'Transfer';
   isSystem?: boolean; // system categories like "Transfer" cannot be deleted
+  excludeFromExpenses?: boolean;
 }
 
 export interface LedgerTransaction {
@@ -158,7 +160,7 @@ export interface LedgerTransaction {
   isSplit: boolean;
   memo?: string | null;
   tags: string[]; // Array of tag names
-  status: 'cleared' | 'pending' | 'reconciled';
+  status: 'cleared' | 'pending' | 'reconciled' | 'imported';
   transferAccountId?: string; // If it's a transfer to another account
   importId?: string; // To prevent duplicate imports
   createdAt: string;

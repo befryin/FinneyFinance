@@ -1,8 +1,8 @@
 import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports } from '../hooks/useFinanceData';
 import { useFormDraft } from '../hooks/useFormDraft';
-import { useState, Fragment } from 'react';
+import { useState, Fragment, useMemo } from 'react';
 import { db, type ExpenseCategory } from '@/lib/db';
-import { Plus, Pencil, Trash2, Tags, ChevronRight, ChevronDown } from 'lucide-react';
+import { Plus, Pencil, Trash2, Tags, ChevronRight, ChevronDown, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
@@ -12,21 +12,25 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useToast } from '@/hooks/use-toast';
 import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
+import { useQueryClient } from '@tanstack/react-query';
 
 type CategoryForm = {
   name: string;
   group: string;
   type: 'Expense' | 'Income' | 'Transfer';
+  excludeFromExpenses: boolean;
 };
 
 const defaultCategoryForm: CategoryForm = {
   name: '',
   group: 'General',
   type: 'Expense',
+  excludeFromExpenses: false,
 };
 
 export default function Categories() {
   const { toast } = useToast();
+  const queryClient = useQueryClient();
   const [dialog, setDialog] = useState<{ open: boolean; editing?: ExpenseCategory }>({ open: false });
   const [form, setForm, clearDraft] = useFormDraft<CategoryForm & { id?: string }>('finney_category_draft', defaultCategoryForm);
 
@@ -39,36 +43,43 @@ export default function Categories() {
   // Bulk Selection
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [bulkEditOpen, setBulkEditOpen] = useState(false);
-  const [bulkForm, setBulkForm] = useState<{ group?: string; type?: CategoryForm['type'] | '' }>({});
+  const [bulkForm, setBulkForm] = useState<{ group?: string; type?: CategoryForm['type'] | ''; excludeFromExpenses?: 'Include' | 'Exclude' | '' }>({});
+  const [searchTerm, setSearchTerm] = useState('');
 
   const categories = useCategories().data || [];
 
   function openNew() {
-    if (dialog.editing) {
-      setForm(defaultCategoryForm);
-    }
+    setForm(defaultCategoryForm);
     setDialog({ open: true });
   }
 
   function openEdit(c: ExpenseCategory) {
     if (c.isSystem) return;
-    setForm({ id: c.id, name: c.name, group: c.group, type: c.type });
+    setForm({ id: c.id, name: c.name, group: c.group, type: c.type, excludeFromExpenses: !!c.excludeFromExpenses });
     setDialog({ open: true, editing: c });
   }
 
   async function save() {
     if (!form.name.trim() || !form.group.trim()) return;
     
+    const dataToSave = {
+      name: form.name.trim(),
+      group: form.group.trim(),
+      type: form.type,
+      excludeFromExpenses: form.type === 'Expense' ? form.excludeFromExpenses : false,
+    };
+
     if (dialog.editing) {
-      await db.expenseCategories.update(dialog.editing.id, form);
+      await db.expenseCategories.update(dialog.editing.id, dataToSave);
       toast({ title: 'Category updated' });
     } else {
       await db.expenseCategories.add({
         id: crypto.randomUUID(),
-        ...form,
+        ...dataToSave,
       });
       toast({ title: 'Category created' });
     }
+    await queryClient.invalidateQueries({ queryKey: ['categories'] });
     clearDraft();
     setDialog({ open: false });
   }
@@ -77,6 +88,7 @@ export default function Categories() {
     if (isSystem) return;
     if (!confirm('Delete category? Transactions using this category will be uncategorized.')) return;
     await db.expenseCategories.delete(id);
+    await queryClient.invalidateQueries({ queryKey: ['categories'] });
     toast({ title: 'Category deleted' });
   }
 
@@ -99,6 +111,7 @@ export default function Categories() {
     for (const item of itemsToUpdate) {
       await db.expenseCategories.update(item.id, { group: newName });
     }
+    await queryClient.invalidateQueries({ queryKey: ['categories'] });
 
     toast({ title: `Category group renamed to "${newName}"` });
     setRenameGroupDialog({ open: false });
@@ -118,6 +131,7 @@ export default function Categories() {
     for (const item of nonSystemItems) {
       await db.expenseCategories.delete(item.id);
     }
+    await queryClient.invalidateQueries({ queryKey: ['categories'] });
 
     toast({ title: `Category group "${groupName}" deleted` });
   }
@@ -146,6 +160,7 @@ export default function Categories() {
         await db.expenseCategories.delete(id);
       }
     }
+    await queryClient.invalidateQueries({ queryKey: ['categories'] });
     setSelectedIds(new Set());
     toast({ title: 'Categories deleted' });
   }
@@ -154,6 +169,12 @@ export default function Categories() {
     const updates: any = {};
     if (bulkForm.group) updates.group = bulkForm.group;
     if (bulkForm.type) updates.type = bulkForm.type;
+    
+    if (bulkForm.excludeFromExpenses === 'Exclude') {
+      updates.excludeFromExpenses = true;
+    } else if (bulkForm.excludeFromExpenses === 'Include') {
+      updates.excludeFromExpenses = false;
+    }
 
     if (Object.keys(updates).length === 0) {
       setBulkEditOpen(false);
@@ -163,17 +184,47 @@ export default function Categories() {
     for (const id of Array.from(selectedIds)) {
       const c = categories.find(x => x.id === id);
       if (c && !c.isSystem) {
-        await db.expenseCategories.update(id, updates);
+        const nextType = updates.type || c.type;
+        const nextExclude = nextType === 'Expense' ? (updates.excludeFromExpenses !== undefined ? updates.excludeFromExpenses : c.excludeFromExpenses) : false;
+        await db.expenseCategories.update(id, {
+          ...updates,
+          excludeFromExpenses: nextExclude
+        });
       }
     }
+    await queryClient.invalidateQueries({ queryKey: ['categories'] });
     setBulkEditOpen(false);
     setSelectedIds(new Set());
     setBulkForm({});
     toast({ title: 'Categories updated' });
   }
 
+  async function handleToggleExclude(id: string, exclude: boolean) {
+    await db.expenseCategories.update(id, { excludeFromExpenses: exclude });
+    await queryClient.invalidateQueries({ queryKey: ['categories'] });
+    toast({ title: exclude ? 'Category excluded from expense totals' : 'Category included in expense totals' });
+  }
+
+  async function handleToggleExcludeGroup(groupName: string, exclude: boolean) {
+    const groupItems = categories.filter(c => c.type === 'Expense' && c.group === groupName);
+    for (const item of groupItems) {
+      await db.expenseCategories.update(item.id, { excludeFromExpenses: exclude });
+    }
+    await queryClient.invalidateQueries({ queryKey: ['categories'] });
+    toast({ title: exclude ? `Group "${groupName}" excluded from expense totals` : `Group "${groupName}" included in expense totals` });
+  }
+
+  const filteredCategories = useMemo(() => {
+    if (!searchTerm.trim()) return categories;
+    const term = searchTerm.toLowerCase();
+    return categories.filter(c => 
+      c.name.toLowerCase().includes(term) || 
+      c.group.toLowerCase().includes(term)
+    );
+  }, [categories, searchTerm]);
+
   // Group categories by Type, then by Group
-  const grouped = (categories || []).reduce((acc, cat) => {
+  const grouped = (filteredCategories || []).reduce((acc, cat) => {
     if (!acc[cat.type]) acc[cat.type] = {};
     if (!acc[cat.type][cat.group]) acc[cat.type][cat.group] = [];
     acc[cat.type][cat.group].push(cat);
@@ -181,16 +232,28 @@ export default function Categories() {
   }, {} as Record<string, Record<string, ExpenseCategory[]>>);
 
   return (
-    <div className="p-6 space-y-5">
-      <div className="flex items-center justify-between">
+    <div className="p-4 sm:p-6 space-y-4 sm:space-y-5">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold">Categories</h1>
+          <h1 className="text-xl sm:text-2xl font-bold">Categories</h1>
           <p className="text-muted-foreground text-sm">Manage income and expense categories</p>
         </div>
-        <Button onClick={openNew} size="sm">
+        <Button onClick={openNew} size="sm" className="w-full sm:w-auto">
           <Plus className="h-4 w-4 mr-1" /> Add Category
         </Button>
       </div>
+
+      {categories.length > 0 && (
+        <div className="relative">
+          <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+          <Input 
+            placeholder="Search categories or groups..." 
+            className="pl-8 h-9 text-sm" 
+            value={searchTerm} 
+            onChange={(e) => setSearchTerm(e.target.value)} 
+          />
+        </div>
+      )}
 
       {selectedIds.size > 0 && (
         <div className="bg-muted/50 border rounded-lg p-3 flex items-center justify-between">
@@ -209,6 +272,12 @@ export default function Categories() {
         </div>
       )}
 
+      {filteredCategories.length === 0 && categories.length > 0 && (
+        <div className="text-center py-12 text-muted-foreground border rounded-lg border-dashed mt-4">
+          <p>No matching categories found for "{searchTerm}"</p>
+        </div>
+      )}
+
       <div className="space-y-6 mt-4">
         {['Expense', 'Income', 'Transfer'].map(type => {
           if (!grouped[type]) return null;
@@ -222,6 +291,7 @@ export default function Categories() {
                       <th className="px-4 py-2 w-12 text-center">Select</th>
                       <th className="px-4 py-2 w-16 text-center">Edit</th>
                       <th className="px-4 py-2">Category / Sub-category</th>
+                      {type === 'Expense' && <th className="px-4 py-2 w-24 text-center">Exclude Total</th>}
                       <th className="px-4 py-2 w-16 text-center">Delete</th>
                     </tr>
                   </thead>
@@ -275,6 +345,20 @@ export default function Categories() {
                               <span className="font-bold text-foreground">{groupName}</span>
                               <span className="text-xs text-muted-foreground">({groupItems.length} items)</span>
                             </td>
+                            {type === 'Expense' && (
+                              <td className="px-4 py-3 text-center" onClick={(e) => e.stopPropagation()}>
+                                <Checkbox
+                                  checked={
+                                    groupItems.length > 0 && groupItems.every(c => c.excludeFromExpenses)
+                                      ? true
+                                      : groupItems.some(c => c.excludeFromExpenses)
+                                      ? "indeterminate"
+                                      : false
+                                  }
+                                  onCheckedChange={(checked) => handleToggleExcludeGroup(groupName, checked === 'indeterminate' ? true : !!checked)}
+                                />
+                              </td>
+                            )}
                             <td className="px-4 py-3 text-center">
                               {editableItems.length > 0 && (
                                 <Button
@@ -322,6 +406,14 @@ export default function Categories() {
                                 <span className="text-foreground">{cat.name}</span>
                                 {cat.isSystem && <Badge variant="secondary" className="text-[9px] scale-90 px-1 py-0 bg-muted text-muted-foreground font-mono">System</Badge>}
                               </td>
+                              {type === 'Expense' && (
+                                <td className="px-4 py-2.5 text-center">
+                                  <Checkbox
+                                    checked={!!cat.excludeFromExpenses}
+                                    onCheckedChange={(checked) => handleToggleExclude(cat.id, !!checked)}
+                                  />
+                                </td>
+                              )}
                               <td className="px-4 py-2.5 text-center">
                                 {!cat.isSystem && (
                                   <Button
@@ -375,6 +467,18 @@ export default function Categories() {
                 <Input value={form.group} onChange={e => setForm(f => ({ ...f, group: e.target.value }))} placeholder="e.g. Food" />
               </div>
             </div>
+            {form.type === 'Expense' && (
+              <div className="flex items-center space-x-2 pt-2">
+                <Checkbox
+                  id="excludeFromExpenses"
+                  checked={form.excludeFromExpenses}
+                  onCheckedChange={checked => setForm(f => ({ ...f, excludeFromExpenses: !!checked }))}
+                />
+                <Label htmlFor="excludeFromExpenses" className="text-sm font-medium leading-none cursor-pointer">
+                  Exclude from total expenses
+                </Label>
+              </div>
+            )}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setDialog({ open: false })}>Cancel</Button>
@@ -403,6 +507,16 @@ export default function Categories() {
             <div className="space-y-1.5">
               <Label>Group</Label>
               <Input value={bulkForm.group || ''} onChange={e => setBulkForm(f => ({ ...f, group: e.target.value }))} placeholder="Leave empty to keep existing group" />
+            </div>
+            <div className="space-y-1.5">
+              <Label>Expense Total Exclusion</Label>
+              <Select value={bulkForm.excludeFromExpenses || ''} onValueChange={v => setBulkForm(f => ({ ...f, excludeFromExpenses: v as any }))}>
+                <SelectTrigger><SelectValue placeholder="Leave unchanged" /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="Include">Include in Expense Totals (Default)</SelectItem>
+                  <SelectItem value="Exclude">Exclude from Expense Totals</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
           </div>
           <DialogFooter>

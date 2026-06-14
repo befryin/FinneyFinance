@@ -16,12 +16,22 @@ export function useAppSettings() {
   const { user } = useAuth();
   return useQuery({
     queryKey: ["appSettings"],
-    queryFn: () => apiFetch("/db/appSettings").then(res => res[0] || {
-      yahooFinanceUrl: "https://query2.finance.yahoo.com/v8/finance/chart/",
-      stooqUrl: "https://stooq.com/q/l/",
-      tradingViewWidgetUrl: "https://s.tradingview.com/widgetembed/",
-      tradingViewChartUrl: "https://www.tradingview.com/chart/",
-      googleFinanceUrl: "https://www.google.com/finance/beta/quote/"
+    queryFn: () => apiFetch("/db/appSettings").then(res => {
+      const data = res[0] || {
+        yahooFinanceUrl: "https://query2.finance.yahoo.com/v8/finance/chart/",
+        stooqUrl: "https://stooq.com/q/l/",
+        tradingViewWidgetUrl: "https://s.tradingview.com/widgetembed/",
+        tradingViewChartUrl: "https://www.tradingview.com/chart/",
+        googleFinanceUrl: "https://www.google.com/finance/beta/quote/"
+      };
+      if (data && typeof data.rssFeeds === 'string') {
+        try {
+          data.rssFeeds = JSON.parse(data.rssFeeds);
+        } catch (e) {
+          console.error("Failed to parse rssFeeds:", e);
+        }
+      }
+      return data;
     }),
     enabled: !!user,
     staleTime: STALE.settings,

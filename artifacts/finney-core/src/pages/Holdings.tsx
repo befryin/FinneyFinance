@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Badge } from '@/components/ui/badge';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet';
-import { ExternalLink, Newspaper, LineChart, Edit, Eye, EyeOff, History, Coins, DollarSign, AlertTriangle } from 'lucide-react';
+import { ExternalLink, Newspaper, LineChart, Edit, Eye, EyeOff, Hash, History, Coins, DollarSign, AlertTriangle } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Link } from 'wouter';
 import { format, formatDistanceToNow } from 'date-fns';
@@ -18,6 +18,9 @@ import { EditSecurityDialog } from '@/components/EditSecurityDialog';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { PieChart, Pie, Cell, ResponsiveContainer } from 'recharts';
 import { useToast } from '@/hooks/use-toast';
+import { Label } from '@/components/ui/label';
+import { Switch } from '@/components/ui/switch';
+import { useShowFullNumbers } from '@/hooks/useShowFullNumbers';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 
@@ -222,6 +225,7 @@ function renderFmpTable(endpoint: string, data: any) {
 
 export default function Holdings() {
   const { timeAgo, updateRefreshTime } = useRefreshTimer();
+  const [showFullNumbers, setShowFullNumbers] = useShowFullNumbers();
   const [refreshing, setRefreshing] = useState(false);
   const { toast } = useToast();
   const [portfolioFilter, setPortfolioFilter] = useState<string>('all');
@@ -1293,24 +1297,37 @@ export default function Holdings() {
   }
 
   return (
-    <div className="p-6 space-y-5">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <div>
-            <h1 className="text-2xl font-bold">Holdings</h1>
-            <p className="text-muted-foreground text-sm">Book value vs. market value across all accounts</p>
+    <div className="p-4 sm:p-6 space-y-4 sm:space-y-5">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-0.5">
+          <div className="flex items-center gap-2">
+            <h1 className="text-xl sm:text-2xl font-bold">Holdings</h1>
+            <button
+              onClick={toggleBlur}
+              className="p-1 hover:bg-muted rounded transition-colors text-muted-foreground hover:text-foreground focus:outline-none cursor-pointer flex items-center justify-center border border-border bg-background shadow-xs shrink-0"
+              title={isBlurred ? "Show Info" : "Hide Info"}
+            >
+              {isBlurred ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+            </button>
+
+            <button
+              onClick={() => setShowFullNumbers(!showFullNumbers)}
+              className={cn(
+                "p-1 hover:bg-muted rounded transition-colors focus:outline-none cursor-pointer flex items-center justify-center border shadow-xs shrink-0",
+                showFullNumbers 
+                  ? "bg-accent text-accent-foreground border-accent" 
+                  : "text-muted-foreground hover:text-foreground border-border bg-background"
+              )}
+              title={showFullNumbers ? "Abbreviate number format" : "Unabbreviate number format"}
+            >
+              <Hash className="h-3.5 w-3.5" />
+            </button>
           </div>
-          <button
-            onClick={toggleBlur}
-            className="p-1.5 hover:bg-muted rounded transition-colors text-muted-foreground hover:text-foreground focus:outline-none cursor-pointer flex items-center justify-center border border-border bg-background shadow-sm mt-1"
-            title={isBlurred ? "Show Info" : "Hide Info"}
-          >
-            {isBlurred ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-          </button>
+          <p className="text-muted-foreground text-sm">Book value vs. market value across all accounts</p>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
           {timeAgo && <span className="text-xs text-muted-foreground whitespace-nowrap">Refreshed {timeAgo}</span>}
-          <Button variant="outline" size="sm" onClick={handleRefresh} disabled={refreshing} data-testid="button-refresh-holdings">
+          <Button variant="outline" size="sm" onClick={handleRefresh} disabled={refreshing} data-testid="button-refresh-holdings" className="w-full sm:w-auto">
             <RefreshCw className={cn('h-3.5 w-3.5 mr-1.5', refreshing && 'animate-spin')} />
             Refresh Prices
           </Button>
@@ -1775,7 +1792,7 @@ export default function Holdings() {
                       </div>
                     </td>
                     <td className={cn('px-3 py-2 text-right font-mono text-xs', (h.price?.change || 0) >= 0 ? 'text-emerald-600' : 'text-rose-600')}>
-                      {h.price ? `${(h.price.change || 0) >= 0 ? '+' : ''}${formatPercent(h.price.changePct || 0)}` : '—'}
+                      {h.price ? formatPercent(h.price.changePct || 0) : '—'}
                     </td>
                     <td className="px-3 py-2 text-center">
                       <div className="flex items-center justify-center gap-1">
@@ -1955,7 +1972,7 @@ export default function Holdings() {
                             </div>
                           </td>
                           <td className={cn('px-3 py-2 text-right font-mono text-xs', (h.price?.change || 0) >= 0 ? 'text-emerald-600' : 'text-rose-600')}>
-                            {h.price ? `${(h.price.change || 0) >= 0 ? '+' : ''}${formatPercent(h.price.changePct || 0)}` : '—'}
+                            {h.price ? formatPercent(h.price.changePct || 0) : '—'}
                           </td>
                           <td className="px-3 py-2 text-center">
                             <div className="flex items-center justify-center gap-1">

@@ -19,6 +19,7 @@ import { searchSymbols, inferAssetAllocations, type SearchResult } from '@/lib/m
 import { generateId } from '@/lib/utils';
 import { apiFetch } from '@/lib/api';
 import { Link, useLocation } from 'wouter';
+import { SearchableSelect } from '@/components/SearchableSelect';
 
 
 // const TX_TYPES = ['Buy', 'Sell', 'Dividend', 'Interest', 'Contribution', 'Withdrawal', 'Transfer In', 'Transfer Out', 'Distribution', 'Return of Capital', 'Capital Gain Distribution', 'Fee', 'Reinvested Dividend', 'Stock Split', 'Tax', 'Cash', 'Stock Lending', 'Currency Conversion'] as const;
@@ -126,6 +127,14 @@ export default function ImportPage() {
 
   const accountsData = useAccounts().data || [];
   const accounts = [...accountsData]; 
+
+  const eligibleAccounts = useMemo(() => {
+    return (accounts || []).filter(a => importMode === 'investment' ? !['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit', 'Expenses'].includes(a.type as string) : ['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit', 'Expenses'].includes(a.type as string));
+  }, [accounts, importMode]);
+
+  const eligibleAccountOptions = useMemo(() => {
+    return eligibleAccounts.map(a => ({ value: a.id, label: `${a.name} (${a.type})` }));
+  }, [eligibleAccounts]);
   
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -189,9 +198,9 @@ export default function ImportPage() {
 
       const candidates = amountMap.get(Math.abs(r.amount)) || [];
       const dup = candidates.find(t => {
-        // Date within 1 day
+        // Date within 5 days
         const days = getDaysDiff(t.date, r.date || '');
-        if (days > 1.05) return false;
+        if (days > 5.05) return false;
 
         // Type match (case-insensitive)
         if (t.type.toLowerCase() !== mappedType.toLowerCase()) return false;
@@ -654,6 +663,7 @@ export default function ImportPage() {
           description: r.notes || null,
           approved: true,
           createdAt: new Date().toISOString(),
+          status: 'imported',
         };
       });
 
@@ -1012,7 +1022,7 @@ export default function ImportPage() {
           description: r.notes || null,
           distributionClassification: (r.classification as Transaction['distributionClassification']) || null,
           splitRatio: r.splitRatio ?? null,
-          approved: true, createdAt: new Date().toISOString(),
+          approved: true, createdAt: new Date().toISOString(), status: 'imported',
         } as any;
       });
       
@@ -1324,14 +1334,24 @@ export default function ImportPage() {
             
             {importSource === 'csv' && (
               <div className="space-y-1.5 max-w-md pt-2">
-                <Label className="font-semibold text-primary">Import into account</Label>
-                <div className="flex items-center gap-2 px-3 py-2 rounded-lg border-2 border-primary/50 bg-primary/5">
-                  <Select value={selectedAccountId} onValueChange={setSelectedAccountId}>
-                    <SelectTrigger data-testid="select-import-account" className="border-primary/30 font-medium"><SelectValue placeholder="Select account" /></SelectTrigger>
-                    <SelectContent>
-                      {(accounts || []).filter(a => importMode === 'investment' ? !['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit', 'Expenses'].includes(a.type as string) : ['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit', 'Expenses'].includes(a.type as string)).map(a => <SelectItem key={a.id} value={a.id}>{a.name} ({a.type})</SelectItem>)}
-                    </SelectContent>
-                  </Select>
+                <Label className="font-semibold text-blue-600 dark:text-blue-400">Import into account</Label>
+                <div className="flex items-center gap-2 px-3 py-2 rounded-lg border-2 border-blue-500 bg-blue-50/40 dark:bg-blue-950/10">
+                  {eligibleAccounts.length > 5 ? (
+                    <SearchableSelect
+                      options={eligibleAccountOptions}
+                      value={selectedAccountId}
+                      onValueChange={setSelectedAccountId}
+                      placeholder="Select account"
+                      className="border-blue-500/20 dark:border-blue-400/20 font-medium bg-background"
+                    />
+                  ) : (
+                    <Select value={selectedAccountId} onValueChange={setSelectedAccountId}>
+                      <SelectTrigger data-testid="select-import-account" className="border-blue-500/20 dark:border-blue-400/20 font-medium bg-background"><SelectValue placeholder="Select account" /></SelectTrigger>
+                      <SelectContent>
+                        {eligibleAccounts.map(a => <SelectItem key={a.id} value={a.id}>{a.name} ({a.type})</SelectItem>)}
+                      </SelectContent>
+                    </Select>
+                  )}
                   {importMode === 'investment' && (
                     <Button variant="outline" size="sm" onClick={() => setShowCreateDialog(true)}>
                       New Portfolio

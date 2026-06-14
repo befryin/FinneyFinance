@@ -33,11 +33,11 @@ pnpm install
 
 ### 2. Environment Configuration
 
-If the application requires environment variables, create a `.env` file in `artifacts/finney-api/`. By default, the API server will run on a local port (`3001`), and the frontend will proxy API requests to it.
+If the application requires environment variables, create a `.env` file in `artifacts/finney-api/`. By default, the API server will run on a local port (`3030`), and the frontend will proxy API requests to it.
 
 ```bash
 # Example: artifacts/finney-api/.env
-PORT=3001
+PORT=3030
 ```
 
 ### 3. Run the Development Servers
@@ -53,10 +53,10 @@ If you need to run the services individually, you can start them in separate ter
 **Terminal 1 — Start the API Server:**
 ```bash
 # On Linux/macOS
-PORT=3001 pnpm --filter @workspace/finney-api run dev
+PORT=3030 pnpm --filter @workspace/finney-api run dev
 
 # On Windows (PowerShell)
-$env:PORT=3001; pnpm --filter @workspace/finney-api run dev
+$env:PORT=3030; pnpm --filter @workspace/finney-api run dev
 ```
 
 **Terminal 2 — Start Finney (Finance & Investment Tracker):**
@@ -85,7 +85,7 @@ The deployment consists of two primary services defined in `docker-compose.yml`:
 1. **`finney-api` (Backend)**:
    - Built using `Dockerfile.backend` (based on Node 20 Bookworm).
    - Serves the stock quotes proxy, data imports, and report calculations.
-   - Listens on port `3001` internally.
+   - Listens on port `3030` internally.
    - Persists data to a local SQLite database (`finney.db`).
 2. **`finney-core` (Frontend)**:
    - Built using `Dockerfile.frontend` (multi-stage build that compiles the React/Vite app and serves it via an Nginx Alpine container).

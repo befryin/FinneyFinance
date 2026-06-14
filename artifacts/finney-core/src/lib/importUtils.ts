@@ -50,7 +50,17 @@ export async function parseFile(file: File): Promise<ParseFileResult> {
       } else if (type === 'D') {
         current.date = parseDate(val) || undefined;
       } else if (type === 'T' || type === 'U') {
-        current.amount = parseFloat(val.replace(/[$,]/g, ''));
+        let amountStr = val.trim().replace(/[$, ]/g, '');
+        let isNegative = false;
+        if (amountStr.startsWith('(') && amountStr.endsWith(')')) {
+          isNegative = true;
+          amountStr = amountStr.slice(1, -1);
+        } else if (amountStr.startsWith('-')) {
+          isNegative = true;
+          amountStr = amountStr.substring(1);
+        }
+        let parsedAmt = (parseFloat(amountStr) || 0) * (isNegative ? -1 : 1);
+        current.amount = parsedAmt;
       } else if (type === 'P') {
         current.payee = val;
       } else if (type === 'M') {

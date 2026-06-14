@@ -6,9 +6,9 @@ services:
       context: .
       dockerfile: Dockerfile.backend
     ports:
-      - "3001:3001"
+      - "3030:3030"
     environment:
-      - PORT=3001
+      - PORT=3030
       - NODE_ENV=production
       - DATABASE_URL=/app/data/finney.db
     volumes:

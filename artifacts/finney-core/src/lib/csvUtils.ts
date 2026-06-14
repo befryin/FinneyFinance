@@ -1,4 +1,5 @@
 import Papa from 'papaparse';
+import { numberPreferences } from './numberPreferences';
 
 export interface ColumnMapping {
   date: string;
@@ -86,6 +87,19 @@ export function formatCurrency(amount: number, currency: string = 'CAD'): string
   const formattedCcy = validCurrencies.includes(cleanCurrency) ? cleanCurrency : 'CAD';
   const cleanAmount = (typeof amount === 'number' && !isNaN(amount) && isFinite(amount)) ? amount : 0;
   try {
+    if (!numberPreferences.getShowFullNumbers() && Math.abs(cleanAmount) >= 100000) {
+      const isM = Math.abs(cleanAmount) >= 1000000;
+      const divisor = isM ? 1000000 : 1000;
+      const suffix = isM ? 'M' : 'k';
+      const abbreviatedVal = cleanAmount / divisor;
+      return new Intl.NumberFormat('en-CA', {
+        style: 'currency',
+        currency: formattedCcy,
+        minimumFractionDigits: 0,
+        maximumFractionDigits: 2,
+      }).format(abbreviatedVal) + suffix;
+    }
+
     return new Intl.NumberFormat('en-CA', {
       style: 'currency',
       currency: formattedCcy,
@@ -93,6 +107,13 @@ export function formatCurrency(amount: number, currency: string = 'CAD'): string
       maximumFractionDigits: 2,
     }).format(cleanAmount);
   } catch (err) {
+    if (!numberPreferences.getShowFullNumbers() && Math.abs(cleanAmount) >= 100000) {
+      const isM = Math.abs(cleanAmount) >= 1000000;
+      const divisor = isM ? 1000000 : 1000;
+      const suffix = isM ? 'M' : 'k';
+      const abbreviatedVal = cleanAmount / divisor;
+      return `${formattedCcy} ${abbreviatedVal.toFixed(2)}${suffix}`;
+    }
     return `${formattedCcy} ${cleanAmount.toFixed(2)}`;
   }
 }
@@ -103,8 +124,22 @@ export function formatPercent(value: number, showSign = true): string {
 }
 
 export function formatNumber(value: number, decimals = 2): string {
+  const cleanValue = (typeof value === 'number' && !isNaN(value) && isFinite(value)) ? value : 0;
+  
+  if (!numberPreferences.getShowFullNumbers() && Math.abs(cleanValue) >= 100000) {
+    const isM = Math.abs(cleanValue) >= 1000000;
+    const divisor = isM ? 1000000 : 1000;
+    const suffix = isM ? 'M' : 'k';
+    const abbreviatedVal = cleanValue / divisor;
+    
+    return new Intl.NumberFormat('en-CA', {
+      minimumFractionDigits: 0,
+      maximumFractionDigits: decimals,
+    }).format(abbreviatedVal) + suffix;
+  }
+
   return new Intl.NumberFormat('en-CA', {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
-  }).format(value);
+  }).format(cleanValue);
 }

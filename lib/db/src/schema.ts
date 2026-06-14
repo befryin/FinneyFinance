@@ -84,6 +84,7 @@ export const transactions = sqliteTable("transactions", {
   splitRatio: real("split_ratio"),
   transferAccountId: text("transfer_account_id"),
   transferTransactionId: text("transfer_transaction_id"),
+  status: text("status").notNull().default("cleared"),
 });
 
 export const holdings = sqliteTable("holdings", {
@@ -115,6 +116,7 @@ export const expenseCategories = sqliteTable("expense_categories", {
   group: text("group_name").notNull(),
   type: text("type").notNull(),
   isSystem: integer("is_system", { mode: "boolean" }).default(false),
+  excludeFromExpenses: integer("exclude_from_expenses", { mode: "boolean" }).notNull().default(false),
 });
 
 export const ledgerTransactions = sqliteTable("ledger_transactions", {
@@ -173,6 +175,7 @@ export const appSettings = sqliteTable("app_settings", {
   googleFinanceUrl: text("google_finance_url").notNull().default("https://www.google.com/finance/beta/quote/"),
   fmpBaseUrl: text("fmp_base_url").notNull().default("https://financialmodelingprep.com"),
   fmpApiKey: text("fmp_api_key"),
+  rssFeeds: text("rss_feeds"), // JSON array of RSS feeds { url, publisher }
 });
 
 export const transactionTypes = sqliteTable("transaction_types", {

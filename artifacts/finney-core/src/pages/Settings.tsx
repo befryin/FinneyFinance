@@ -597,35 +597,50 @@ export default function SettingsPage() {
     localStorage.setItem('finney_income_accounts', JSON.stringify(newAccounts));
   };
 
-  const [netWorthAccounts, setNetWorthAccounts] = useState<string[]>(() => {
+  const [netWorthExcludedAccounts, setNetWorthExcludedAccounts] = useState<string[]>(() => {
     try {
-      const stored = localStorage.getItem('finney_net_worth_accounts');
+      const stored = localStorage.getItem('finney_net_worth_excluded_accounts');
       if (stored) return JSON.parse(stored);
     } catch {}
     return [];
   });
 
+  useEffect(() => {
+    if (!accounts || accounts.length === 0) return;
+
+    const hasExcludedKey = localStorage.getItem('finney_net_worth_excluded_accounts') !== null;
+    const hasIncludedKey = localStorage.getItem('finney_net_worth_accounts') !== null;
+
+    if (!hasExcludedKey && hasIncludedKey) {
+      try {
+        const storedIncluded = localStorage.getItem('finney_net_worth_accounts');
+        if (storedIncluded) {
+          const includedList: string[] = JSON.parse(storedIncluded);
+          const excludedList = accounts
+            .map(a => a.id)
+            .filter(id => !includedList.includes(id));
+
+          setNetWorthExcludedAccounts(excludedList);
+          localStorage.setItem('finney_net_worth_excluded_accounts', JSON.stringify(excludedList));
+          localStorage.removeItem('finney_net_worth_accounts');
+        }
+      } catch (e) {
+        console.error("Failed to migrate net worth settings in Settings:", e);
+      }
+    }
+  }, [accounts]);
+
   const isNetWorthChecked = (accId: string) => {
-    const stored = localStorage.getItem('finney_net_worth_accounts');
-    if (stored === null) return true;
-    return netWorthAccounts.includes(accId);
+    return !netWorthExcludedAccounts.includes(accId);
   };
 
   const toggleNetWorthAccount = (id: string) => {
-    const stored = localStorage.getItem('finney_net_worth_accounts');
-    let currentList: string[];
-    if (stored === null) {
-      currentList = (accounts || []).map(a => a.id);
-    } else {
-      currentList = netWorthAccounts;
-    }
-
-    const newAccounts = currentList.includes(id)
-      ? currentList.filter(a => a !== id)
-      : [...currentList, id];
+    const newExcluded = netWorthExcludedAccounts.includes(id)
+      ? netWorthExcludedAccounts.filter(a => a !== id)
+      : [...netWorthExcludedAccounts, id];
     
-    setNetWorthAccounts(newAccounts);
-    localStorage.setItem('finney_net_worth_accounts', JSON.stringify(newAccounts));
+    setNetWorthExcludedAccounts(newExcluded);
+    localStorage.setItem('finney_net_worth_excluded_accounts', JSON.stringify(newExcluded));
   };
 
   const [rememberBlurState, setRememberBlurState] = useState(() => {

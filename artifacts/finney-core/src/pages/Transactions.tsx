@@ -1,4 +1,5 @@
-import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useTransactionTypes } from '../hooks/useFinanceData';
+import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useTransactionTypes, useAssetCategories } from '../hooks/useFinanceData';
+import { fetchQuotes, searchSymbols } from '../lib/marketData';
 import { useFormDraft } from '../hooks/useFormDraft';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState, useMemo, useEffect } from 'react';
@@ -7,7 +8,7 @@ import { formatCurrency } from '@/lib/csvUtils';
 import { apiFetch } from '@/lib/api';
 import { calculateRunningBalances, getChronologicalOrder, sortTransactionsChronologically } from '@workspace/finance-logic';
 import { Link } from 'wouter';
-import { Plus, Pencil, Trash2, Search, Filter, ArrowUpDown, ChevronDown, ChevronUp, RefreshCw, Copy, Undo2 } from "lucide-react";
+import { Plus, Pencil, Trash2, Search, Filter, ArrowUpDown, ChevronDown, ChevronUp, RefreshCw, Copy, Undo2, Check } from "lucide-react";
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
@@ -60,6 +61,7 @@ export default function Transactions() {
   const [accountFilter, setAccountFilter] = useState<string[]>([]);
   const [securityFilter, setSecurityFilter] = useState<string[]>([]);
   const [yearFilter, setYearFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'imported' | 'cleared'>('all');
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -99,19 +101,97 @@ export default function Transactions() {
   const securitiesQuery = useSecurities();
   const allTxQuery = useTransactions('all');
   const txTypesQuery = useTransactionTypes();
+  const assetCategoriesQuery = useAssetCategories();
 
   const accounts = accountsQuery.data || [];
   const investmentAccounts = accounts.filter(a => !['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit', 'Expenses'].includes(a.type as string));
   const securities = securitiesQuery.data || [];
   const allTx = allTxQuery.data || [];
   const txTypes = txTypesQuery.data || [];
+  const assetCategories = assetCategoriesQuery.data || [];
   const typeMap = new Map(txTypes.map(t => [t.name.toLowerCase(), t]));
   const dynamicTxTypes = txTypes.map(t => t.name).sort();
 
-  const isLoading = accountsQuery.isLoading || securitiesQuery.isLoading || allTxQuery.isLoading || txTypesQuery.isLoading;
+  const investmentAccountOptions = useMemo(() => {
+    return investmentAccounts.map(a => ({ value: a.id, label: a.name }));
+  }, [investmentAccounts]);
+
+  const bulkInvestmentAccountOptions = useMemo(() => {
+    return [
+      { value: 'unchanged', label: '— No Change —' },
+      ...investmentAccountOptions
+    ];
+  }, [investmentAccountOptions]);
+
+  const dialogInvestmentAccountOptions = useMemo(() => {
+    return investmentAccounts.map(a => ({ value: a.id, label: `${a.name} (${a.currency})` }));
+  }, [investmentAccounts]);
+
+  const isLoading = accountsQuery.isLoading || securitiesQuery.isLoading || allTxQuery.isLoading || txTypesQuery.isLoading || assetCategoriesQuery.isLoading;
 
   const secMap = useMemo(() => new Map((securities || []).map(s => [s.id, s])), [securities]);
   const acctMap = useMemo(() => new Map((accounts || []).map(a => [a.id, a])), [accounts]);
+
+  // Add custom security dialog state
+  const [newSecDialog, setNewSecDialog] = useState<{ open: boolean; symbol: string } | null>(null);
+  const [newSecName, setNewSecName] = useState('');
+  const [newSecCurrency, setNewSecCurrency] = useState<'CAD' | 'USD'>('USD');
+  const [newSecType, setNewSecType] = useState<'Stock' | 'ETF' | 'Mutual Fund' | 'Bond' | 'GIC' | 'Cash' | 'Other'>('ETF');
+  const [isFetchingQuote, setIsFetchingQuote] = useState(false);
+  const [isSavingNewSec, setIsSavingNewSec] = useState(false);
+
+  useEffect(() => {
+    if (newSecDialog?.open && newSecDialog.symbol) {
+      const cleanSymbol = newSecDialog.symbol.trim().toUpperCase();
+      setNewSecName(cleanSymbol);
+      setNewSecCurrency(cleanSymbol.endsWith('.TO') ? 'CAD' : 'USD');
+      setNewSecType('ETF');
+      setIsFetchingQuote(true);
+
+      fetchQuotes([cleanSymbol])
+        .then(quotes => {
+          const quote = quotes.find(q => q.symbol.toUpperCase() === cleanSymbol);
+          if (quote && quote.currency) {
+            const cur = quote.currency.toUpperCase();
+            if (cur === 'CAD' || cur === 'USD') {
+              setNewSecCurrency(cur as 'CAD' | 'USD');
+            }
+          }
+        })
+        .catch(err => {
+          console.warn("Failed to auto-fetch Yahoo Quote for security:", err);
+        });
+
+      searchSymbols(cleanSymbol)
+        .then(results => {
+          const res = results.find(r => r.symbol.toUpperCase() === cleanSymbol);
+          if (res) {
+            if (res.shortname) setNewSecName(res.shortname);
+            if (res.type) {
+              const typeLower = res.type.toLowerCase();
+              if (typeLower.includes('equity')) setNewSecType('Stock');
+              else if (typeLower.includes('etf')) setNewSecType('ETF');
+              else if (typeLower.includes('mutualfund')) setNewSecType('Mutual Fund');
+            }
+          }
+        })
+        .catch(err => {
+          console.warn("Failed to search Yahoo symbol info:", err);
+        })
+        .finally(() => {
+          setIsFetchingQuote(false);
+        });
+    }
+  }, [newSecDialog]);
+
+  const txTypeOptions = useMemo(() => {
+    return dynamicTxTypes.map(t => ({ value: t, label: t }));
+  }, [dynamicTxTypes]);
+
+  const securityOptions = useMemo(() => {
+    return securities.map(s => ({ value: s.id, label: `${s.symbol} — ${s.name}` }));
+  }, [securities]);
+
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -142,6 +222,10 @@ export default function Transactions() {
   const filtered = useMemo(() => {
     return (allTx || []).filter(t => {
       if (accountFilter.length > 0 && !accountFilter.includes(t.accountId)) return false;
+      if (statusFilter !== 'all') {
+        const tStatus = t.status || 'cleared';
+        if (tStatus !== statusFilter) return false;
+      }
       if (securityFilter.length > 0) {
         if (!t.securityId || !securityFilter.includes(t.securityId)) return false;
       }
@@ -358,6 +442,22 @@ export default function Transactions() {
     toast({ title: 'Pre-filled for duplication' });
   }
 
+  const handleApproveInvestmentTxs = async (ids: string[]) => {
+    try {
+      await Promise.all(ids.map(id => db.transactions.update(id, { status: 'cleared' })));
+      toast({ title: `Successfully approved ${ids.length} transaction(s)` });
+      await queryClient.invalidateQueries({ queryKey: ['transactions'] });
+      setSelectedIds(prev => {
+        const next = new Set(prev);
+        ids.forEach(id => next.delete(id));
+        return next;
+      });
+    } catch (err: any) {
+      console.error("Approve failed:", err);
+      toast({ title: 'Failed to approve transactions', description: err.message, variant: 'destructive' });
+    }
+  };
+
   async function handleUndo() {
     if (!lastMutation) return;
     const { type, tx, oldTx, linkedTx, oldLinkedTx } = lastMutation;
@@ -434,6 +534,59 @@ export default function Transactions() {
       else if (price && next.amount && !next.shares) next.shares = next.amount / price;
       return next;
     });
+  }
+
+  async function saveNewSecurity() {
+    if (!newSecDialog?.symbol || !newSecName.trim() || isSavingNewSec) return;
+    setIsSavingNewSec(true);
+    const cleanSymbol = newSecDialog.symbol.trim().toUpperCase();
+    const cleanName = newSecName.trim();
+
+    try {
+      const conflict = securities.find((s: any) => s.symbol.toUpperCase() === cleanSymbol);
+      if (conflict) {
+        setForm(f => ({ ...f, securityId: conflict.id, currency: conflict.currency }));
+        setNewSecDialog(null);
+        toast({ title: "Security already exists", description: `Selected existing entry for ${cleanSymbol}.` });
+        return;
+      }
+
+      const otherCatId = assetCategories.find((c: any) => c.name.toLowerCase() === 'other')?.id || 'other';
+      const newSecId = crypto.randomUUID();
+      const newSec = {
+        id: newSecId,
+        symbol: cleanSymbol,
+        name: cleanName,
+        type: newSecType,
+        currency: newSecCurrency,
+        assetClass: 'Other',
+        assetAllocations: JSON.stringify([{ categoryId: otherCatId, weight: 1.0 }])
+      };
+
+      await db.securities.add(newSec);
+
+      apiFetch(`/finance/securities/${newSecId}/refresh-yahoo-data`, { method: 'POST' })
+        .catch(err => console.warn("Auto Yahoo allocation load failed:", err));
+
+      await queryClient.invalidateQueries({ queryKey: ['securities'] });
+      await queryClient.invalidateQueries({ queryKey: ['prices'] });
+
+      setForm(f => ({ ...f, securityId: newSecId, currency: newSecCurrency }));
+      setNewSecDialog(null);
+
+      toast({
+        title: "Security created",
+        description: `Successfully created ${cleanSymbol} — ${cleanName}`,
+      });
+    } catch (err: any) {
+      toast({
+        title: "Failed to create security",
+        description: err.message,
+        variant: "destructive"
+      });
+    } finally {
+      setIsSavingNewSec(false);
+    }
   }
 
   async function saveTx() {
@@ -624,18 +777,18 @@ export default function Transactions() {
     return <div className="p-8 flex justify-center"><RefreshCw className="h-6 w-6 animate-spin text-muted-foreground" /></div>;
   }
 
-  const isAnyFilterActive = accountFilter.length > 0 || securityFilter.length > 0 || typeFilter.length > 0 || yearFilter !== 'all' || minAmount || maxAmount || startDate || endDate || search;
+  const isAnyFilterActive = accountFilter.length > 0 || securityFilter.length > 0 || typeFilter.length > 0 || yearFilter !== 'all' || minAmount || maxAmount || startDate || endDate || search || statusFilter !== 'all';
 
   return (
-    <div className="p-6 space-y-5">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-4">
+    <div className="p-4 sm:p-6 space-y-4 sm:space-y-5">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-wrap items-center gap-3 sm:gap-4">
           <div>
-            <h1 className="text-2xl font-bold">Transactions</h1>
+            <h1 className="text-xl sm:text-2xl font-bold">Transactions</h1>
             <p className="text-muted-foreground text-sm">{filtered.length} transactions</p>
           </div>
           {isFilteredBySingleAccount && selectedAccount && (
-            <div className="ml-4 flex items-center gap-3 bg-muted/50 px-4 py-2 rounded-lg border text-sm">
+            <div className="flex items-center gap-3 bg-muted/50 px-3 py-1.5 sm:px-4 sm:py-2 rounded-lg border text-xs sm:text-sm">
               <span className="font-semibold text-foreground">{selectedAccount.name}</span>
               <span className="text-muted-foreground/40">|</span>
               <span className="text-muted-foreground">Cash:</span>
@@ -650,21 +803,19 @@ export default function Transactions() {
             </div>
           )}
         </div>
-        <div className="flex flex-col items-end gap-2">
-          <div className="flex gap-2">
-            {lastMutation && (
-              <Button size="sm" variant="outline" onClick={handleUndo} className="border-amber-500 text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/20 flex items-center gap-1.5">
-                <Undo2 className="h-3.5 w-3.5" />
-                Undo Last ({lastMutation.type})
-              </Button>
-            )}
-            <Button size="sm" variant="outline" asChild>
-              <Link href="/import">Import Transactions</Link>
+        <div className="flex flex-wrap gap-2">
+          {lastMutation && (
+            <Button size="sm" variant="outline" onClick={handleUndo} className="border-amber-500 text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/20 flex items-center gap-1.5">
+              <Undo2 className="h-3.5 w-3.5" />
+              Undo Last ({lastMutation.type})
             </Button>
-            <Button size="sm" onClick={openNew} data-testid="button-add-transaction">
-              <Plus className="h-4 w-4 mr-1" /> Add Transaction
-            </Button>
-          </div>
+          )}
+          <Button size="sm" variant="outline" asChild>
+            <Link href="/import">Import Transactions</Link>
+          </Button>
+          <Button size="sm" onClick={openNew} data-testid="button-add-transaction">
+            <Plus className="h-4 w-4 mr-1" /> Add Transaction
+          </Button>
         </div>
       </div>
 
@@ -724,7 +875,7 @@ export default function Transactions() {
 
         <div className="w-48">
           <MultiSelect
-            options={(securities || []).map(s => ({ value: s.id, label: `${s.symbol} — ${s.name}` }))}
+            options={securityOptions}
             value={securityFilter}
             onValueChange={v => { setSecurityFilter(v); setPage(0); }}
             placeholder="All Securities"
@@ -733,7 +884,7 @@ export default function Transactions() {
 
         <div className="w-40">
           <MultiSelect
-            options={dynamicTxTypes.map(t => ({ value: t, label: t }))}
+            options={txTypeOptions}
             value={typeFilter}
             onValueChange={v => { setTypeFilter(v); setPage(0); }}
             placeholder="All Types"
@@ -748,6 +899,15 @@ export default function Transactions() {
           </SelectContent>
         </Select>
 
+        <Select value={statusFilter} onValueChange={v => { setStatusFilter(v as any); setPage(0); }}>
+          <SelectTrigger className="w-40 h-8 text-sm"><SelectValue placeholder="All Statuses" /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All Statuses</SelectItem>
+            <SelectItem value="imported">Imported (Pending Approval)</SelectItem>
+            <SelectItem value="cleared">Approved / Cleared</SelectItem>
+          </SelectContent>
+        </Select>
+
         {isAnyFilterActive && (
           <Button
             variant="ghost"
@@ -757,6 +917,7 @@ export default function Transactions() {
               setSecurityFilter([]);
               setTypeFilter([]);
               setYearFilter('all');
+              setStatusFilter('all');
               setMinAmount('');
               setMaxAmount('');
               setStartDate('');
@@ -777,6 +938,16 @@ export default function Transactions() {
             <div className="flex items-center gap-2">
               <Button size="sm" variant="outline" onClick={() => setBulkEditOpen(true)}>Bulk Edit {selectedIds.size} Selected</Button>
               <Button size="sm" variant="destructive" onClick={() => setBulkDeleteConfirmOpen(true)}>Delete {selectedIds.size} Selected</Button>
+              {allTx.filter(t => selectedIds.has(t.id) && t.status === 'imported').length > 0 && (
+                <Button 
+                  size="sm" 
+                  variant="outline" 
+                  className="border-emerald-500/20 hover:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+                  onClick={() => handleApproveInvestmentTxs(allTx.filter(t => selectedIds.has(t.id) && t.status === 'imported').map(t => t.id))}
+                >
+                  Approve Selected ({allTx.filter(t => selectedIds.has(t.id) && t.status === 'imported').length})
+                </Button>
+              )}
               <Button size="sm" variant="ghost" className="h-8 text-xs" onClick={() => setSelectedIds(new Set())}>Clear Selection</Button>
             </div>
           ) : (
@@ -811,7 +982,7 @@ export default function Transactions() {
 
       {/* Table */}
       <div className="rounded-lg border border-border overflow-hidden bg-card">
-        <div className="max-h-[calc(100vh-250px)] overflow-auto custom-scrollbar">
+        <div className="max-h-[350px] md:max-h-[calc(100vh-250px)] overflow-auto custom-scrollbar">
           <table className="w-full text-sm relative">
             <thead className="sticky top-0 z-20 shadow-sm bg-muted/95 backdrop-blur-xs">
               <tr className="border-b border-border group">
@@ -885,9 +1056,23 @@ export default function Transactions() {
                 })();
 
                 return (
-                  <tr key={t.id} data-testid={`row-tx-${t.id}`} className="border-b border-border last:border-0 hover:bg-muted/30 transition-colors">
+                  <tr key={t.id} data-testid={`row-tx-${t.id}`} className={cn(
+                    "border-b border-border last:border-0 hover:bg-muted/30 transition-colors",
+                    t.status === 'imported' && "bg-cyan-50/50 hover:bg-cyan-100/50 dark:bg-cyan-950/10 dark:hover:bg-cyan-900/20"
+                  )}>
                     <td className="px-2 py-2 text-center">
                       <div className="flex items-center justify-center gap-0.5">
+                        {t.status === 'imported' && (
+                          <Button 
+                            variant="ghost" 
+                            size="icon" 
+                            className="h-7 w-7 text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 dark:hover:bg-emerald-950/20" 
+                            onClick={() => handleApproveInvestmentTxs([t.id])} 
+                            title="Approve Transaction"
+                          >
+                            <Check className="h-3.5 w-3.5" />
+                          </Button>
+                        )}
                         <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => openEdit(t)} data-testid={`button-edit-tx-${t.id}`} title="Edit Transaction">
                           <Pencil className="h-3.5 w-3.5" />
                         </Button>
@@ -1001,13 +1186,22 @@ export default function Transactions() {
           <div className="space-y-4 py-2">
             <div className="space-y-1.5">
               <Label>Account</Label>
-              <Select value={bulkForm.accountId} onValueChange={v => setBulkForm(f => ({ ...f, accountId: v }))}>
-                <SelectTrigger><SelectValue placeholder="Leave unchanged" /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="unchanged">— No Change —</SelectItem>
-                  {investmentAccounts.map(a => <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>)}
-                </SelectContent>
-              </Select>
+              {investmentAccounts.length > 5 ? (
+                <SearchableSelect
+                  options={bulkInvestmentAccountOptions}
+                  value={bulkForm.accountId || ''}
+                  onValueChange={v => setBulkForm(f => ({ ...f, accountId: v }))}
+                  placeholder="Leave unchanged"
+                />
+              ) : (
+                <Select value={bulkForm.accountId} onValueChange={v => setBulkForm(f => ({ ...f, accountId: v }))}>
+                  <SelectTrigger><SelectValue placeholder="Leave unchanged" /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="unchanged">— No Change —</SelectItem>
+                    {investmentAccounts.map(a => <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              )}
             </div>
             <div className="space-y-1.5">
               <Label>Type</Label>
@@ -1026,14 +1220,17 @@ export default function Transactions() {
             </div>
             <div className="space-y-1.5">
               <Label>Security (Symbol / Name)</Label>
-              <Select value={bulkForm.securityId} onValueChange={v => setBulkForm(f => ({ ...f, securityId: v }))}>
-                <SelectTrigger><SelectValue placeholder="Leave unchanged" /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="unchanged">— No Change —</SelectItem>
-                  <SelectItem value="none">None (clear security)</SelectItem>
-                  {(securities || []).map(s => <SelectItem key={s.id} value={s.id}>{s.symbol} — {s.name}</SelectItem>)}
-                </SelectContent>
-              </Select>
+              <SearchableSelect
+                options={[
+                  { value: 'unchanged', label: '— No Change —' },
+                  { value: 'none', label: 'None (clear security)' },
+                  ...(securities || []).map(s => ({ value: s.id, label: `${s.symbol} — ${s.name}` }))
+                ]}
+                value={bulkForm.securityId || 'unchanged'}
+                onValueChange={v => setBulkForm(f => ({ ...f, securityId: v }))}
+                placeholder="Leave unchanged"
+                searchPlaceholder="Search securities..."
+              />
             </div>
             <div className="space-y-1.5">
               <Label>Currency</Label>
@@ -1064,18 +1261,32 @@ export default function Transactions() {
           {/* Account Context Visual Highlight Block */}
           <div className="bg-emerald-500/10 dark:bg-emerald-500/20 border-2 border-emerald-500/30 p-3 rounded-lg space-y-1.5 -mx-1 mt-1">
             <Label className="text-emerald-700 dark:text-emerald-400 font-bold text-xs uppercase tracking-wider">Account</Label>
-            <Select value={form.accountId} onValueChange={v => setForm(f => {
-              const recentTx = allTx.find(x => x.accountId === v);
-              const defaultCurrency = recentTx ? recentTx.currency : 'CAD';
-              return { ...f, accountId: v, currency: defaultCurrency as any };
-            })}>
-              <SelectTrigger className="font-semibold text-foreground bg-background border-emerald-500/30" data-testid="select-tx-account">
-                <SelectValue placeholder="Select account" />
-              </SelectTrigger>
-              <SelectContent>
-                {investmentAccounts.map(a => <SelectItem key={a.id} value={a.id} className="font-semibold">{a.name} ({a.currency})</SelectItem>)}
-              </SelectContent>
-            </Select>
+            {investmentAccounts.length > 5 ? (
+              <SearchableSelect
+                options={dialogInvestmentAccountOptions}
+                value={form.accountId}
+                onValueChange={v => setForm(f => {
+                  const recentTx = allTx.find(x => x.accountId === v);
+                  const defaultCurrency = recentTx ? recentTx.currency : 'CAD';
+                  return { ...f, accountId: v, currency: defaultCurrency as any };
+                })}
+                placeholder="Select account"
+                className="font-semibold text-foreground bg-background border-emerald-500/30"
+              />
+            ) : (
+              <Select value={form.accountId} onValueChange={v => setForm(f => {
+                const recentTx = allTx.find(x => x.accountId === v);
+                const defaultCurrency = recentTx ? recentTx.currency : 'CAD';
+                return { ...f, accountId: v, currency: defaultCurrency as any };
+              })}>
+                <SelectTrigger className="font-semibold text-foreground bg-background border-emerald-500/30" data-testid="select-tx-account">
+                  <SelectValue placeholder="Select account" />
+                </SelectTrigger>
+                <SelectContent>
+                  {investmentAccounts.map(a => <SelectItem key={a.id} value={a.id} className="font-semibold">{a.name} ({a.currency})</SelectItem>)}
+                </SelectContent>
+              </Select>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-3 py-2">
@@ -1087,7 +1298,7 @@ export default function Transactions() {
             <div className="space-y-1.5">
               <Label>Transaction Type</Label>
               <SearchableSelect
-                options={dynamicTxTypes.map(t => ({ value: t, label: t }))}
+                options={txTypeOptions}
                 value={form.type}
                 onValueChange={v => setForm(f => ({ ...f, type: v as Transaction['type'] }))}
                 placeholder="Select type..."
@@ -1133,14 +1344,24 @@ export default function Transactions() {
             {(form.type === 'Transfer In' || form.type === 'Transfer Out') && (
               <div className="col-span-2 space-y-1.5 bg-cyan-500/5 dark:bg-cyan-500/10 border border-cyan-500/20 p-2.5 rounded-md">
                 <Label className="text-cyan-700 dark:text-cyan-400 font-semibold text-xs">Transfer Destination/Source Account</Label>
-                <Select value={form.transferAccountId || ''} onValueChange={v => setForm(f => ({ ...f, transferAccountId: v }))}>
-                  <SelectTrigger className="border-cyan-500/30 bg-background"><SelectValue placeholder="Select opposing account" /></SelectTrigger>
-                  <SelectContent>
-                    {investmentAccounts.filter(a => a.id !== form.accountId).map(a => (
-                      <SelectItem key={a.id} value={a.id}>{a.name} ({a.currency})</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                {investmentAccounts.filter(a => a.id !== form.accountId).length > 5 ? (
+                  <SearchableSelect
+                    options={investmentAccounts.filter(a => a.id !== form.accountId).map(a => ({ value: a.id, label: `${a.name} (${a.currency})` }))}
+                    value={form.transferAccountId || ''}
+                    onValueChange={v => setForm(f => ({ ...f, transferAccountId: v }))}
+                    placeholder="Select opposing account"
+                    className="border-cyan-500/30 bg-background"
+                  />
+                ) : (
+                  <Select value={form.transferAccountId || ''} onValueChange={v => setForm(f => ({ ...f, transferAccountId: v }))}>
+                    <SelectTrigger className="border-cyan-500/30 bg-background"><SelectValue placeholder="Select opposing account" /></SelectTrigger>
+                    <SelectContent>
+                      {investmentAccounts.filter(a => a.id !== form.accountId).map(a => (
+                        <SelectItem key={a.id} value={a.id}>{a.name} ({a.currency})</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
                 <p className="text-[10px] text-muted-foreground mt-1">Creating a transfer will automatically create a matching transaction in the target account.</p>
               </div>
             )}
@@ -1148,13 +1369,18 @@ export default function Transactions() {
             <div className="col-span-2 space-y-1.5">
               <Label>Security (optional)</Label>
               <SearchableSelect
-                options={securities.map(s => ({ value: s.id, label: `${s.symbol} — ${s.name}` }))}
+                options={securityOptions}
                 value={form.securityId || ''}
                 onValueChange={v => {
-                  const secId = v === '' ? undefined : v;
-                  const sec = securities?.find(s => s.id === secId);
-                  setForm(f => ({ ...f, securityId: secId, currency: sec && sec.currency ? (sec.currency as 'CAD'|'USD') : f.currency }));
+                  if (v && !securities.some(s => s.id === v)) {
+                    setNewSecDialog({ open: true, symbol: v });
+                  } else {
+                    const secId = v === '' ? undefined : v;
+                    const sec = securities?.find(s => s.id === secId);
+                    setForm(f => ({ ...f, securityId: secId, currency: sec && sec.currency ? (sec.currency as 'CAD'|'USD') : f.currency }));
+                  }
                 }}
+                allowCustom
                 placeholder="Select security (or none)"
                 searchPlaceholder="Search security..."
               />
@@ -1205,15 +1431,88 @@ export default function Transactions() {
               <Input data-testid="input-tx-notes" value={form.notes || ''} onChange={e => setForm(f => ({ ...f, notes: e.target.value }))} />
             </div>
           </div>
-          <DialogFooter className="flex items-center justify-between sm:justify-between w-full border-t pt-4">
+          <DialogFooter className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between w-full border-t pt-4">
             <div className="flex items-center gap-2">
               <Checkbox id="add-another" checked={addAnother} onCheckedChange={(checked) => setAddAnother(!!checked)} />
               <Label htmlFor="add-another" className="text-xs text-muted-foreground select-none cursor-pointer">Add another after saving</Label>
             </div>
-            <div className="flex gap-2">
-              <Button variant="outline" onClick={() => setDialogOpen(false)}>Cancel</Button>
-              <Button onClick={saveTx} disabled={isSaving} data-testid="button-save-tx">{isSaving ? 'Saving...' : 'Save'}</Button>
+            <div className="flex gap-2 justify-end w-full sm:w-auto">
+              <Button variant="outline" onClick={() => setDialogOpen(false)} className="flex-1 sm:flex-initial">Cancel</Button>
+              <Button onClick={saveTx} disabled={isSaving} data-testid="button-save-tx" className="flex-1 sm:flex-initial">{isSaving ? 'Saving...' : 'Save'}</Button>
             </div>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!newSecDialog?.open} onOpenChange={(o) => !o && setNewSecDialog(null)}>
+        <DialogContent className="max-w-[450px]">
+          <DialogHeader>
+            <DialogTitle>Add New Security</DialogTitle>
+            <p className="text-sm text-muted-foreground">
+              Create a new security configuration. Ticker information will be auto-loaded if available on Yahoo Finance.
+            </p>
+          </DialogHeader>
+          <div className="space-y-4 py-4">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <Label htmlFor="new-sec-symbol" className="text-xs">Ticker Symbol</Label>
+                <Input
+                  id="new-sec-symbol"
+                  disabled
+                  value={newSecDialog?.symbol || ''}
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="new-sec-name" className="text-xs">Security Name</Label>
+                <Input
+                  id="new-sec-name"
+                  placeholder={isFetchingQuote ? "Loading quote name..." : "e.g. Manulife US REIT"}
+                  value={newSecName}
+                  onChange={(e) => setNewSecName(e.target.value)}
+                  disabled={isFetchingQuote}
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <Label htmlFor="new-sec-type" className="text-xs">Security Type</Label>
+                <Select value={newSecType} onValueChange={(v: any) => setNewSecType(v)}>
+                  <SelectTrigger id="new-sec-type">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="Stock">Stock</SelectItem>
+                    <SelectItem value="ETF">ETF</SelectItem>
+                    <SelectItem value="Mutual Fund">Mutual Fund</SelectItem>
+                    <SelectItem value="Bond">Bond</SelectItem>
+                    <SelectItem value="GIC">GIC</SelectItem>
+                    <SelectItem value="Other">Other</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="new-sec-currency" className="text-xs">Currency</Label>
+                <Select value={newSecCurrency} onValueChange={(v: any) => setNewSecCurrency(v)}>
+                  <SelectTrigger id="new-sec-currency">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="CAD">CAD</SelectItem>
+                    <SelectItem value="USD">USD</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            <p className="text-[10px] text-muted-foreground mt-2">
+              Note: This will automatically allocate 100% of the asset distribution to the "Other" category. You can modify allocations later on the Settings or Target Allocation pages.
+            </p>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setNewSecDialog(null)}>Cancel</Button>
+            <Button onClick={saveNewSecurity} disabled={isSavingNewSec || isFetchingQuote || !newSecName.trim()}>
+              {isSavingNewSec ? "Saving..." : "Add Security"}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

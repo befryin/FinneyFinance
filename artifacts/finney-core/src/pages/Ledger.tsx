@@ -4,7 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useState, useMemo, useEffect, useCallback } from 'react';
 import { db, type LedgerTransaction, type LedgerSplit } from '@/lib/db';
 import { formatCurrency } from '@/lib/csvUtils';
-import { Plus, Pencil, Trash2, ReceiptText, ArrowRightLeft, Search, Filter, ChevronDown, ChevronUp, ArrowUpDown, SlidersHorizontal, X, Check, ChevronsUpDown, Copy, Undo2, Download } from 'lucide-react';
+import { Plus, Pencil, Trash2, ReceiptText, ArrowRightLeft, Search, Filter, ChevronDown, ChevronUp, ArrowUpDown, SlidersHorizontal, X, Check, ChevronsUpDown, Copy, Undo2, Download, Tags } from 'lucide-react';
 import { Link } from 'wouter';
 import { exportCSV } from '@/lib/exportUtils';
 import { Button } from '@/components/ui/button';
@@ -21,6 +21,9 @@ import { Command, CommandInput, CommandList, CommandEmpty, CommandGroup, Command
 import { cn } from '@/lib/utils';
 import { Checkbox } from '@/components/ui/checkbox';
 import { SearchableSelect } from '@/components/SearchableSelect';
+import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet';
+import Categories from '@/pages/Categories';
+import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu';
 
 type SplitForm = { categoryId: string; amount: number; memo: string; accountId?: string };
 type TransactionForm = {
@@ -31,7 +34,7 @@ type TransactionForm = {
   categoryId: string; // 'split' if it's a split, 'transfer' if it's a transfer
   transferAccountId: string;
   memo: string;
-  status: 'cleared' | 'pending' | 'reconciled';
+  status: 'cleared' | 'pending' | 'reconciled' | 'imported';
   splits: SplitForm[];
 };
 
@@ -78,11 +81,22 @@ export default function Ledger() {
 
   // Bulk Edit selection and form states
   const [selectedTxIds, setSelectedTxIds] = useState<Set<string>>(new Set());
-  const [bulkFields, setBulkFields] = useState({ date: false, payee: false, category: false });
-  const [bulkValues, setBulkValues] = useState({ date: '', payee: '', categoryId: '' });
+  const [dedupOpen, setDedupOpen] = useState(false);
+  const [dedupGroups, setDedupGroups] = useState<LedgerTransaction[][]>([]);
+  const [selectedDupIds, setSelectedDupIds] = useState<Set<string>>(new Set());
+  const [bulkFields, setBulkFields] = useState({ date: false, payee: false, category: false, account: false });
+  const [bulkValues, setBulkValues] = useState({ date: '', payee: '', categoryId: '', accountId: '' });
   const [bulkCategoryOpen, setBulkCategoryOpen] = useState(false);
   const [bulkPayeeOpen, setBulkPayeeOpen] = useState(false);
   const [bulkPayeeSearch, setBulkPayeeSearch] = useState('');
+  const [renamePayeeDialog, setRenamePayeeDialog] = useState<{ open: boolean; oldName?: string; newName?: string }>({ open: false });
+
+  // Reconciliation states
+  const [reconcileOpen, setReconcileOpen] = useState(false);
+  const [reconcileStep, setReconcileStep] = useState<'details' | 'match'>('details');
+  const [statementDate, setStatementDate] = useState(new Date().toISOString().split('T')[0]);
+  const [statementEndingBalance, setStatementEndingBalance] = useState('');
+  const [reconcileClearedIds, setReconcileClearedIds] = useState<Set<string>>(new Set());
 
   const accounts = useAccounts().data || [];
   const categories = useCategories().data || [];
@@ -106,6 +120,111 @@ export default function Ledger() {
 
   const catMap = new Map((categories || []).map(c => [c.id, c]));
   const accMap = new Map((accounts || []).map(a => [a.id, a]));
+
+  // Computed running balances for single account view
+  const runningBalances = useMemo(() => {
+    if (accountFilter === 'all') return new Map<string, number>();
+    
+    // Get all transactions for the selected account (either as source or destination)
+    const acctTx = transactions.filter(t => t.accountId === accountFilter || t.transferAccountId === accountFilter);
+    
+    // Sort them chronologically (ascending)
+    acctTx.sort((a, b) => {
+      if (a.date !== b.date) {
+        return a.date.localeCompare(b.date);
+      }
+      const timeA = a.createdAt || '';
+      const timeB = b.createdAt || '';
+      if (timeA !== timeB) {
+        return timeA.localeCompare(timeB);
+      }
+      return a.id.localeCompare(b.id);
+    });
+    
+    const balances = new Map<string, number>();
+    let currentBalance = 0;
+    for (const t of acctTx) {
+      const change = t.accountId === accountFilter ? t.amount : -t.amount;
+      currentBalance += change;
+      balances.set(t.id, currentBalance);
+    }
+    return balances;
+  }, [transactions, accountFilter]);
+
+  // Reconciliation calculations
+  const acctTransactions = useMemo(() => {
+    if (accountFilter === 'all') return [];
+    return transactions.filter(t => t.accountId === accountFilter || t.transferAccountId === accountFilter);
+  }, [transactions, accountFilter]);
+
+  const reconciledBalance = useMemo(() => {
+    let sum = 0;
+    for (const t of acctTransactions) {
+      if (t.status === 'reconciled') {
+        const change = t.accountId === accountFilter ? t.amount : -t.amount;
+        sum += change;
+      }
+    }
+    return sum;
+  }, [acctTransactions, accountFilter]);
+
+  const unreconciledTx = useMemo(() => {
+    return acctTransactions.filter(t => t.status !== 'reconciled');
+  }, [acctTransactions]);
+
+  const clearedBalance = useMemo(() => {
+    let sum = reconciledBalance;
+    for (const t of unreconciledTx) {
+      if (reconcileClearedIds.has(t.id)) {
+        const change = t.accountId === accountFilter ? t.amount : -t.amount;
+        sum += change;
+      }
+    }
+    return sum;
+  }, [reconciledBalance, unreconciledTx, reconcileClearedIds, accountFilter]);
+
+  const diff = useMemo(() => {
+    return Number(statementEndingBalance || 0) - clearedBalance;
+  }, [statementEndingBalance, clearedBalance]);
+
+  const startReconciliation = () => {
+    const initialCleared = new Set(
+      unreconciledTx
+        .filter(t => t.status === 'cleared' || t.status === 'imported')
+        .map(t => t.id)
+    );
+    setReconcileClearedIds(initialCleared);
+    setReconcileStep('match');
+  };
+
+  const finishReconciliation = async () => {
+    try {
+      const transactionsToUpdate = unreconciledTx
+        .filter(t => reconcileClearedIds.has(t.id))
+        .map(t => ({ ...t, status: 'reconciled' as const }));
+
+      if (transactionsToUpdate.length > 0) {
+        await db.ledgerTransactions.bulkPut(transactionsToUpdate);
+      }
+      
+      await queryClient.invalidateQueries({ queryKey: ['ledgerTransactions'] });
+      toast({
+        title: "Reconciliation complete",
+        description: `Successfully reconciled ${transactionsToUpdate.length} transactions.`,
+      });
+      setReconcileOpen(false);
+      setReconcileStep('details');
+      setReconcileClearedIds(new Set());
+      setStatementEndingBalance('');
+    } catch (err) {
+      console.error(err);
+      toast({
+        title: "Error",
+        description: "Failed to save reconciled transactions.",
+        variant: "destructive"
+      });
+    }
+  };
 
   const uniquePayees = useMemo(() => {
     const payees = new Set<string>();
@@ -135,6 +254,50 @@ export default function Ledger() {
       return labelA.localeCompare(labelB);
     });
   }, [categories]);
+
+  const payeeOptions = useMemo(() => {
+    return uniquePayees.map(p => ({ value: p, label: p }));
+  }, [uniquePayees]);
+
+  const plainCategoryOptions = useMemo(() => {
+    return sortedCategoriesForDropdown.map(c => ({
+      value: c.id,
+      label: c.group === c.name ? c.name : `${c.group}:${c.name}`
+    }));
+  }, [sortedCategoriesForDropdown]);
+
+  const categoryOptions = useMemo(() => {
+    return [
+      { value: 'split', label: '➗ Split Transaction...' },
+      { value: 'transfer', label: '🔄 Transfer to/from...' },
+      ...plainCategoryOptions
+    ];
+  }, [plainCategoryOptions]);
+
+  const bulkCategoryOptions = useMemo(() => {
+    return [
+      { value: 'uncategorized', label: 'Uncategorized (Clear)' },
+      ...plainCategoryOptions
+    ];
+  }, [plainCategoryOptions]);
+
+  const bulkAccountOptions = useMemo(() => {
+    return accounts
+      .filter(a => ['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit', 'Expenses'].includes(a.type as string))
+      .map(a => ({ value: a.id, label: `${a.name} (${a.type})` }));
+  }, [accounts]);
+
+  const filterAccountOptions = useMemo(() => {
+    return [
+      { value: 'all', label: 'All Accounts' },
+      ...bankingAccounts.map(a => ({ value: a.id, label: a.name }))
+    ];
+  }, [bankingAccounts]);
+
+  const dialogAccountOptions = useMemo(() => {
+    return bankingAccounts.map(a => ({ value: a.id, label: `${a.name} (${a.currency})` }));
+  }, [bankingAccounts]);
+
 
   const filteredTx = useMemo(() => {
     let res = [...(transactions || [])];
@@ -283,6 +446,125 @@ export default function Ledger() {
     setPage(0);
   }, [sortCol]);
 
+  const getDaysDiff = useCallback((d1Str: string, d2Str: string): number => {
+    const d1 = new Date(d1Str);
+    const d2 = new Date(d2Str);
+    if (isNaN(d1.getTime()) || isNaN(d2.getTime())) return 999;
+    const diffTime = Math.abs(d1.getTime() - d2.getTime());
+    return diffTime / (1000 * 60 * 60 * 24);
+  }, []);
+
+  const isPayeeMatch = useCallback((p1: string, p2: string): boolean => {
+    const s1 = p1.toLowerCase().trim();
+    const s2 = p2.toLowerCase().trim();
+    if (!s1 || !s2) return false;
+
+    if (s1 === s2 || s1.includes(s2) || s2.includes(s1)) return true;
+
+    const tokens1 = s1.split(/\s+/).filter(t => t.length > 2);
+    const tokens2 = s2.split(/\s+/).filter(t => t.length > 2);
+    if (tokens1.length > 0 && tokens2.length > 0) {
+      const set1 = new Set(tokens1);
+      const set2 = new Set(tokens2);
+      const intersection = [...set1].filter(t => set2.has(t));
+      const minLen = Math.min(set1.size, set2.size);
+      if (minLen > 0 && (intersection.length / minLen) >= 0.5) return true;
+    }
+
+    if (s1.length > 4 && s2.length > 4) {
+      const track = Array(s2.length + 1).fill(null).map(() => Array(s1.length + 1).fill(null));
+      for (let i = 0; i <= s1.length; i += 1) track[0][i] = i;
+      for (let j = 0; j <= s2.length; j += 1) track[j][0] = j;
+      for (let j = 1; j <= s2.length; j += 1) {
+        for (let i = 1; i <= s1.length; i += 1) {
+          const indicator = s1[i - 1] === s2[j - 1] ? 0 : 1;
+          track[j][i] = Math.min(
+            track[j][i - 1] + 1,
+            track[j - 1][i] + 1,
+            track[j - 1][i - 1] + indicator
+          );
+        }
+      }
+      const distance = track[s2.length][s1.length];
+      const maxLen = Math.max(s1.length, s2.length);
+      const similarity = 1 - distance / maxLen;
+      if (similarity >= 0.8) return true;
+    }
+    return false;
+  }, []);
+
+  const findDuplicates = useCallback(() => {
+    const targetTxs = accountFilter !== 'all' ? transactions.filter(t => t.accountId === accountFilter) : transactions;
+    const sorted = [...targetTxs].sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+    const groups: LedgerTransaction[][] = [];
+    const visited = new Set<string>();
+
+    for (let i = 0; i < sorted.length; i++) {
+      const t1 = sorted[i];
+      if (visited.has(t1.id)) continue;
+      const group: LedgerTransaction[] = [t1];
+      for (let j = i + 1; j < sorted.length; j++) {
+        const t2 = sorted[j];
+        if (visited.has(t2.id)) continue;
+        if (t1.accountId !== t2.accountId) continue;
+        if (Math.abs(t1.amount) !== Math.abs(t2.amount)) continue;
+        const days = getDaysDiff(t1.date, t2.date);
+        if (days > 5.05) continue;
+        if (!isPayeeMatch(t1.payee, t2.payee)) continue;
+        group.push(t2);
+        visited.add(t2.id);
+      }
+      if (group.length > 1) {
+        groups.push(group);
+        visited.add(t1.id);
+      }
+    }
+    return groups;
+  }, [transactions, accountFilter, getDaysDiff, isPayeeMatch]);
+
+  const handleOpenDeduplicate = () => {
+    const groups = findDuplicates();
+    setDedupGroups(groups);
+    const toDelete = new Set<string>();
+    groups.forEach(group => {
+      for (let i = 1; i < group.length; i++) {
+        toDelete.add(group[i].id);
+      }
+    });
+    setSelectedDupIds(toDelete);
+    if (groups.length === 0) {
+      toast({ title: 'No duplicates found', description: 'All transactions appear to be unique.' });
+    } else {
+      setDedupOpen(true);
+    }
+  };
+
+  const handleResolveDuplicates = async () => {
+    const idsToDelete = Array.from(selectedDupIds);
+    if (idsToDelete.length === 0) return;
+    try {
+      const txsToDelete = transactions.filter(t => idsToDelete.includes(t.id));
+      for (const t of txsToDelete) {
+        if (t.isSplit) {
+          const txSplits = splits.filter(s => s.transactionId === t.id);
+          for (const s of txSplits) {
+            await db.ledgerSplits.delete(s.id);
+          }
+        }
+        await db.ledgerTransactions.delete(t.id);
+      }
+      toast({ title: `Successfully deleted ${txsToDelete.length} duplicate transaction(s)` });
+      await queryClient.invalidateQueries({ queryKey: ['ledgerTransactions'] });
+      await queryClient.invalidateQueries({ queryKey: ['ledgerSplits'] });
+      await queryClient.invalidateQueries({ queryKey: ['accounts'] });
+      setDedupOpen(false);
+      setSelectedDupIds(new Set());
+    } catch (err: any) {
+      console.error("Deduplication resolution failed:", err);
+      toast({ title: 'Failed to delete duplicates', description: err.message, variant: 'destructive' });
+    }
+  };
+
   const toggleSelect = useCallback((id: string) => {
     setSelectedTxIds(prev => {
       const next = new Set(prev);
@@ -332,6 +614,9 @@ export default function Ledger() {
             item.isSplit = false;
             item.transferAccountId = undefined;
           }
+          if (bulkFields.account && bulkValues.accountId) {
+            item.accountId = bulkValues.accountId;
+          }
           return item;
         });
 
@@ -350,11 +635,66 @@ export default function Ledger() {
       await queryClient.invalidateQueries({ queryKey: ['accounts'] });
       
       setSelectedTxIds(new Set());
-      setBulkFields({ date: false, payee: false, category: false });
-      setBulkValues({ date: '', payee: '', categoryId: '' });
+      setBulkFields({ date: false, payee: false, category: false, account: false });
+      setBulkValues({ date: '', payee: '', categoryId: '', accountId: '' });
     } catch (err: any) {
       console.error("Bulk update failed:", err);
       toast({ title: 'Failed to bulk update transactions', description: err.message, variant: 'destructive' });
+    }
+  };
+
+  const handleApproveTxs = async (ids: string[]) => {
+    try {
+      const updated = transactions
+        .filter(t => ids.includes(t.id))
+        .map(t => ({ ...t, status: 'cleared' as const }));
+      
+      await db.ledgerTransactions.bulkPut(updated);
+      toast({ title: `Successfully approved ${updated.length} transaction(s)` });
+      await queryClient.invalidateQueries({ queryKey: ['ledgerTransactions'] });
+      await queryClient.invalidateQueries({ queryKey: ['accounts'] });
+      
+      setSelectedTxIds(prev => {
+        const next = new Set(prev);
+        ids.forEach(id => next.delete(id));
+        return next;
+      });
+    } catch (err: any) {
+      console.error("Approve failed:", err);
+      toast({ title: 'Failed to approve transactions', description: err.message, variant: 'destructive' });
+    }
+  };
+
+  const handleBulkChangeSign = async () => {
+    const idsToEdit = filteredTx.filter(t => selectedTxIds.has(t.id)).map(t => t.id);
+    if (idsToEdit.length === 0) return;
+    try {
+      const updated = transactions
+        .filter(t => idsToEdit.includes(t.id))
+        .map(t => ({ ...t, amount: -t.amount }));
+      
+      const splitTxIds = updated.filter(t => t.isSplit).map(t => t.id);
+      if (splitTxIds.length > 0) {
+        const splitsToUpdate = [];
+        for (let i = 0; i < splitTxIds.length; i += 200) {
+          const chunk = splitTxIds.slice(i, i + 200);
+          const chunkSplits = await db.ledgerSplits.where('transactionId').anyOf(chunk).toArray();
+          splitsToUpdate.push(...chunkSplits.map((s: any) => ({ ...s, amount: -s.amount })));
+        }
+        if (splitsToUpdate.length > 0) {
+          await db.ledgerSplits.bulkPut(splitsToUpdate);
+        }
+      }
+
+      await db.ledgerTransactions.bulkPut(updated);
+      toast({ title: `Successfully inverted signs for ${updated.length} transaction(s)` });
+      await queryClient.invalidateQueries({ queryKey: ['ledgerTransactions'] });
+      await queryClient.invalidateQueries({ queryKey: ['ledgerSplits'] });
+      await queryClient.invalidateQueries({ queryKey: ['accounts'] });
+      setSelectedTxIds(new Set());
+    } catch (err: any) {
+      console.error("Bulk sign change failed:", err);
+      toast({ title: 'Failed to bulk change transaction signs', description: err.message, variant: 'destructive' });
     }
   };
 
@@ -497,6 +837,26 @@ export default function Ledger() {
     }));
   }
 
+  async function renamePayee() {
+    if (!renamePayeeDialog.oldName || !renamePayeeDialog.newName?.trim()) return;
+    const oldName = renamePayeeDialog.oldName;
+    const newName = renamePayeeDialog.newName.trim();
+
+    try {
+      const itemsToUpdate = transactions.filter(t => t.payee === oldName);
+      if (itemsToUpdate.length > 0) {
+        const updated = itemsToUpdate.map(t => ({ ...t, payee: newName }));
+        await db.ledgerTransactions.bulkPut(updated);
+      }
+      toast({ title: `Successfully renamed payee "${oldName}" to "${newName}" across ${itemsToUpdate.length} transactions.` });
+      await queryClient.invalidateQueries({ queryKey: ['ledgerTransactions'] });
+      setRenamePayeeDialog({ open: false });
+    } catch (err: any) {
+      console.error("Rename payee failed:", err);
+      toast({ title: 'Failed to rename payee', description: err.message, variant: 'destructive' });
+    }
+  }
+
   async function save() {
     if (!form.accountId || !form.date || !form.payee) {
       toast({ title: 'Missing fields', description: 'Please fill in all required fields.', variant: 'destructive' });
@@ -596,14 +956,17 @@ export default function Ledger() {
     }
   }
 
+  const isAllSelected = filteredTx.length > 0 && filteredTx.every(t => selectedTxIds.has(t.id));
+  const isSomeSelected = !isAllSelected && filteredTx.some(t => selectedTxIds.has(t.id));
+
   return (
-    <div className="p-6 space-y-5 h-full flex flex-col">
-      <div className="flex items-center justify-between">
+    <div className="p-4 sm:p-6 space-y-4 sm:space-y-5 flex-1 min-h-0 flex flex-col">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <div className="flex items-baseline gap-3">
-            <h1 className="text-2xl font-bold">Ledger</h1>
+          <div className="flex flex-wrap items-baseline gap-2 sm:gap-3">
+            <h1 className="text-xl sm:text-2xl font-bold">Ledger</h1>
             {selectedAccount && (
-              <span className="text-sm font-semibold text-muted-foreground bg-muted px-2.5 py-1 rounded-md border">
+              <span className="text-xs sm:text-sm font-semibold text-muted-foreground bg-muted px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-md border">
                 {selectedAccount.name}:{' '}
                 <span className="font-mono text-foreground font-bold">
                   {(() => {
@@ -618,31 +981,65 @@ export default function Ledger() {
           </div>
           <p className="text-muted-foreground text-sm">All transactions across your accounts</p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           {lastMutation && (
             <Button size="sm" variant="outline" onClick={handleUndo} className="border-amber-500 text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/20 flex items-center gap-1.5">
               <Undo2 className="h-3.5 w-3.5" />
               Undo Last ({lastMutation.type})
             </Button>
           )}
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => {
-              const expensesToExport = filteredTx.filter(t => t.amount < 0);
-              exportCSV(expensesToExport, categories, accounts);
-            }}
-            disabled={filteredTx.length === 0}
-            className="flex items-center gap-1.5"
-          >
-            <Download className="h-3.5 w-3.5" /> Export Expenses CSV
+
+          {/* Primary Action */}
+          <Button onClick={openNew} size="sm" className="bg-primary hover:bg-primary/95 text-primary-foreground font-semibold flex items-center gap-1">
+            <Plus className="h-4 w-4" /> Add Transaction
           </Button>
+
           <Button size="sm" variant="outline" asChild>
             <Link href="/import">Import Transactions</Link>
           </Button>
-          <Button onClick={openNew} size="sm">
-            <Plus className="h-4 w-4 mr-1" /> Add Transaction
+
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => setReconcileOpen(true)}
+            disabled={accountFilter === 'all'}
+            title={accountFilter === 'all' ? "Select a single account to reconcile" : "Reconcile account"}
+          >
+            Reconcile
           </Button>
+
+          {/* Utilities Dropdown */}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button size="sm" variant="outline" className="flex items-center gap-1">
+                Utilities <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-56">
+              <DropdownMenuItem
+                disabled={filteredTx.length === 0}
+                onClick={() => {
+                  const expensesToExport = filteredTx.filter(t => t.amount < 0);
+                  exportCSV(expensesToExport, categories, accounts);
+                }}
+                className="flex items-center gap-2 cursor-pointer text-sm"
+              >
+                <Download className="h-4 w-4 text-muted-foreground" /> Export Expenses CSV
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() => setRenamePayeeDialog({ open: true })}
+                className="flex items-center gap-2 cursor-pointer text-sm"
+              >
+                <Pencil className="h-4 w-4 text-muted-foreground" /> Rename Payee
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={handleOpenDeduplicate}
+                className="flex items-center gap-2 cursor-pointer text-sm"
+              >
+                <ArrowRightLeft className="h-4 w-4 text-muted-foreground" /> De-duplicate
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       </div>
 
@@ -658,17 +1055,27 @@ export default function Ledger() {
             />
           </div>
           
-          <Select value={accountFilter} onValueChange={v => { setAccountFilter(v); setPage(0); }}>
-            <SelectTrigger className="w-[180px] h-9 text-sm">
-              <SelectValue placeholder="All Accounts" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All Accounts</SelectItem>
-              {bankingAccounts.map(a => (
-                <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          {bankingAccounts.length > 5 ? (
+            <SearchableSelect
+              options={filterAccountOptions}
+              value={accountFilter}
+              onValueChange={v => { setAccountFilter(v); setPage(0); }}
+              placeholder="All Accounts"
+              className="w-[180px] h-9 text-sm"
+            />
+          ) : (
+            <Select value={accountFilter} onValueChange={v => { setAccountFilter(v); setPage(0); }}>
+              <SelectTrigger className="w-[180px] h-9 text-sm">
+                <SelectValue placeholder="All Accounts" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Accounts</SelectItem>
+                {bankingAccounts.map(a => (
+                  <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
 
           <Select value={yearFilter} onValueChange={v => { setYearFilter(v); setPage(0); }}>
             <SelectTrigger className="w-[120px] h-9 text-sm">
@@ -681,110 +1088,45 @@ export default function Ledger() {
               ))}
             </SelectContent>
           </Select>
-
-          <Popover open={categoryOpen} onOpenChange={setCategoryOpen}>
-            <PopoverTrigger asChild>
-              <Button
-                variant="outline"
-                role="combobox"
-                aria-expanded={categoryOpen}
-                className="w-[180px] h-9 justify-between text-left font-normal text-sm"
-              >
-                <span className="truncate">
-                  {categoryFilter === 'all'
-                    ? 'All Categories'
-                    : categoryFilter === 'uncategorized'
-                      ? 'Uncategorized'
-                      : categoryFilter === 'split'
-                        ? 'Split'
-                        : categoryFilter === 'transfer'
-                          ? 'Transfer'
-                          : categories.find(c => c.id === categoryFilter)
-                            ? (() => {
-                                const c = categories.find(c => c.id === categoryFilter)!;
-                                return c.group === c.name ? c.name : `${c.group}:${c.name}`;
-                              })()
-                            : 'All Categories'}
-                </span>
-                <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent className="w-[200px] p-0" align="start">
-              <Command>
-                <CommandInput placeholder="Search categories..." />
-                <CommandList>
-                  <CommandEmpty>No category found.</CommandEmpty>
-                  <CommandGroup className="max-h-[300px] overflow-y-auto">
-                    <CommandItem
-                      value="all"
-                      onSelect={() => {
-                        setCategoryFilter('all');
-                        setPage(0);
-                        setCategoryOpen(false);
-                      }}
-                    >
-                      <Check
-                        className={cn(
-                          "mr-2 h-4 w-4",
-                          categoryFilter === 'all' ? "opacity-100" : "opacity-0"
-                        )}
-                      />
-                      All Categories
-                    </CommandItem>
-                    <CommandItem
-                      value="uncategorized"
-                      onSelect={() => {
-                        setCategoryFilter('uncategorized');
-                        setPage(0);
-                        setCategoryOpen(false);
-                      }}
-                    >
-                      <Check
-                        className={cn(
-                          "mr-2 h-4 w-4",
-                          categoryFilter === 'uncategorized' ? "opacity-100" : "opacity-0"
-                        )}
-                      />
-                      Uncategorized
-                    </CommandItem>
-                    <CommandItem
-                      value="split"
-                      onSelect={() => {
-                        setCategoryFilter('split');
-                        setPage(0);
-                        setCategoryOpen(false);
-                      }}
-                    >
-                      <Check
-                        className={cn(
-                          "mr-2 h-4 w-4",
-                          categoryFilter === 'split' ? "opacity-100" : "opacity-0"
-                        )}
-                      />
-                      Split
-                    </CommandItem>
-                    <CommandItem
-                      value="transfer"
-                      onSelect={() => {
-                        setCategoryFilter('transfer');
-                        setPage(0);
-                        setCategoryOpen(false);
-                      }}
-                    >
-                      <Check
-                        className={cn(
-                          "mr-2 h-4 w-4",
-                          categoryFilter === 'transfer' ? "opacity-100" : "opacity-0"
-                        )}
-                      />
-                      Transfer
-                    </CommandItem>
-                    {sortedCategoriesForDropdown.map((c) => (
+          
+          <div className="flex items-center gap-1">
+            <Popover open={categoryOpen} onOpenChange={setCategoryOpen}>
+              <PopoverTrigger asChild>
+                <Button
+                  variant="outline"
+                  role="combobox"
+                  aria-expanded={categoryOpen}
+                  className="w-[180px] h-9 justify-between text-left font-normal text-sm"
+                >
+                  <span className="truncate">
+                    {categoryFilter === 'all'
+                      ? 'All Categories'
+                      : categoryFilter === 'uncategorized'
+                        ? 'Uncategorized'
+                        : categoryFilter === 'split'
+                          ? 'Split'
+                          : categoryFilter === 'transfer'
+                            ? 'Transfer'
+                            : categories.find(c => c.id === categoryFilter)
+                              ? (() => {
+                                  const c = categories.find(c => c.id === categoryFilter)!;
+                                  return c.group === c.name ? c.name : `${c.group}:${c.name}`;
+                                })()
+                              : 'All Categories'}
+                  </span>
+                  <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent className="w-[200px] p-0" align="start">
+                <Command>
+                  <CommandInput placeholder="Search categories..." />
+                  <CommandList>
+                    <CommandEmpty>No category found.</CommandEmpty>
+                    <CommandGroup className="max-h-[300px] overflow-y-auto">
                       <CommandItem
-                        key={c.id}
-                        value={`${c.group}:${c.name}`}
+                        value="all"
                         onSelect={() => {
-                          setCategoryFilter(c.id);
+                          setCategoryFilter('all');
                           setPage(0);
                           setCategoryOpen(false);
                         }}
@@ -792,19 +1134,97 @@ export default function Ledger() {
                         <Check
                           className={cn(
                             "mr-2 h-4 w-4",
-                            categoryFilter === c.id ? "opacity-100" : "opacity-0"
+                            categoryFilter === 'all' ? "opacity-100" : "opacity-0"
                           )}
                         />
-                        <span className="truncate">
-                          {c.group === c.name ? c.name : `${c.group}:${c.name}`}
-                        </span>
+                        All Categories
                       </CommandItem>
-                    ))}
-                  </CommandGroup>
-                </CommandList>
-              </Command>
-            </PopoverContent>
-          </Popover>
+                      <CommandItem
+                        value="uncategorized"
+                        onSelect={() => {
+                          setCategoryFilter('uncategorized');
+                          setPage(0);
+                          setCategoryOpen(false);
+                        }}
+                      >
+                        <Check
+                          className={cn(
+                            "mr-2 h-4 w-4",
+                            categoryFilter === 'uncategorized' ? "opacity-100" : "opacity-0"
+                          )}
+                        />
+                        Uncategorized
+                      </CommandItem>
+                      <CommandItem
+                        value="split"
+                        onSelect={() => {
+                          setCategoryFilter('split');
+                          setPage(0);
+                          setCategoryOpen(false);
+                        }}
+                      >
+                        <Check
+                          className={cn(
+                            "mr-2 h-4 w-4",
+                            categoryFilter === 'split' ? "opacity-100" : "opacity-0"
+                          )}
+                        />
+                        Split
+                      </CommandItem>
+                      <CommandItem
+                        value="transfer"
+                        onSelect={() => {
+                          setCategoryFilter('transfer');
+                          setPage(0);
+                          setCategoryOpen(false);
+                        }}
+                      >
+                        <Check
+                          className={cn(
+                            "mr-2 h-4 w-4",
+                            categoryFilter === 'transfer' ? "opacity-100" : "opacity-0"
+                          )}
+                        />
+                        Transfer
+                      </CommandItem>
+                      {sortedCategoriesForDropdown.map(c => (
+                        <CommandItem
+                          key={c.id}
+                          value={`${c.group}:${c.name}`}
+                          onSelect={() => {
+                            setCategoryFilter(c.id);
+                            setPage(0);
+                            setCategoryOpen(false);
+                          }}
+                        >
+                          <Check
+                            className={cn(
+                              "mr-2 h-4 w-4",
+                              categoryFilter === c.id ? "opacity-100" : "opacity-0"
+                            )}
+                          />
+                          <span className="truncate">
+                            {c.group === c.name ? c.name : `${c.group}:${c.name}`}
+                          </span>
+                        </CommandItem>
+                      ))}
+                    </CommandGroup>
+                  </CommandList>
+                </Command>
+              </PopoverContent>
+            </Popover>
+
+            <Sheet>
+              <SheetTrigger asChild>
+                <Button variant="outline" size="icon" className="h-9 w-9 shrink-0" title="Manage Categories">
+                  <Tags className="h-4 w-4 text-muted-foreground hover:text-foreground" />
+                </Button>
+              </SheetTrigger>
+              <SheetContent side="right" className="w-[90vw] sm:max-w-3xl overflow-y-auto p-0">
+                <Categories />
+              </SheetContent>
+            </Sheet>
+          </div>
 
           <Popover open={payeeOpen} onOpenChange={setPayeeOpen}>
             <PopoverTrigger asChild>
@@ -933,6 +1353,7 @@ export default function Ledger() {
                 <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">All Statuses</SelectItem>
+                  <SelectItem value="imported">Imported (Pending Approval)</SelectItem>
                   <SelectItem value="cleared">Cleared</SelectItem>
                   <SelectItem value="reconciled">Reconciled</SelectItem>
                   <SelectItem value="pending">Pending</SelectItem>
@@ -982,7 +1403,7 @@ export default function Ledger() {
               {bulkFields.payee && (
                 <div className="w-[180px]">
                   <SearchableSelect
-                    options={uniquePayees.map(p => ({ value: p, label: p }))}
+                    options={payeeOptions}
                     value={bulkValues.payee}
                     onValueChange={v => setBulkValues(prev => ({ ...prev, payee: v }))}
                     allowCustom
@@ -1002,17 +1423,39 @@ export default function Ledger() {
               {bulkFields.category && (
                 <div className="w-[180px]">
                   <SearchableSelect
-                    options={[
-                      { value: 'uncategorized', label: 'Uncategorized (Clear)' },
-                      ...sortedCategoriesForDropdown.map(c => ({
-                        value: c.id,
-                        label: c.group === c.name ? c.name : `${c.group}:${c.name}`
-                      }))
-                    ]}
+                    options={bulkCategoryOptions}
                     value={bulkValues.categoryId}
                     onValueChange={v => setBulkValues(prev => ({ ...prev, categoryId: v }))}
                     placeholder="Select category..."
                   />
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <Checkbox 
+                id="bulk-edit-account" 
+                checked={bulkFields.account} 
+                onCheckedChange={(checked) => setBulkFields(prev => ({ ...prev, account: !!checked }))}
+              />
+              <Label htmlFor="bulk-edit-account" className="text-xs font-semibold text-muted-foreground select-none cursor-pointer">Account</Label>
+              {bulkFields.account && (
+                <div className="w-[180px]">
+                  {bulkAccountOptions.length > 5 ? (
+                    <SearchableSelect
+                      options={bulkAccountOptions}
+                      value={bulkValues.accountId}
+                      onValueChange={v => setBulkValues(prev => ({ ...prev, accountId: v }))}
+                      placeholder="Select account..."
+                    />
+                  ) : (
+                    <Select value={bulkValues.accountId} onValueChange={v => setBulkValues(prev => ({ ...prev, accountId: v }))}>
+                      <SelectTrigger className="h-8 text-xs font-semibold text-foreground bg-background"><SelectValue placeholder="Select account..." /></SelectTrigger>
+                      <SelectContent>
+                        {bulkAccountOptions.map(o => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}
+                      </SelectContent>
+                    </Select>
+                  )}
                 </div>
               )}
             </div>
@@ -1023,11 +1466,30 @@ export default function Ledger() {
               onClick={handleBulkUpdate}
               disabled={
                 filteredTx.filter(t => selectedTxIds.has(t.id)).length === 0 ||
-                (!bulkFields.date && !bulkFields.payee && !bulkFields.category)
+                (!bulkFields.date && !bulkFields.payee && !bulkFields.category && !bulkFields.account)
               }
             >
               Apply Changes
             </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 border-blue-500/20 hover:bg-blue-500/10 text-blue-700 dark:text-blue-400"
+              onClick={handleBulkChangeSign}
+              disabled={filteredTx.filter(t => selectedTxIds.has(t.id)).length === 0}
+            >
+              Change Sign (+/-)
+            </Button>
+            {filteredTx.filter(t => selectedTxIds.has(t.id) && t.status === 'imported').length > 0 && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-8 border-emerald-500/20 hover:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+                onClick={() => handleApproveTxs(filteredTx.filter(t => selectedTxIds.has(t.id) && t.status === 'imported').map(t => t.id))}
+              >
+                Approve Selected ({filteredTx.filter(t => selectedTxIds.has(t.id) && t.status === 'imported').length})
+              </Button>
+            )}
           </div>
         </div>
       )}
@@ -1083,23 +1545,98 @@ export default function Ledger() {
 
       {/* Grid Container */}
       <div className="flex-1 rounded-lg border border-border overflow-hidden bg-card">
-        <div className="h-full overflow-auto custom-scrollbar" style={{ maxHeight: "calc(100vh - 380px)" }}>
+        <div className="overflow-auto custom-scrollbar max-h-[350px] md:max-h-[calc(100vh-380px)]">
           <table className="w-full text-sm relative">
             <thead className="sticky top-0 bg-muted/95 backdrop-blur-xs z-10">
               <tr className="border-b border-border text-xs font-semibold text-muted-foreground text-left">
-                <th className="px-4 py-3 text-center w-28">Actions</th>
-                <th className="px-4 py-3 text-left">Date</th>
-                <th className="px-4 py-3 text-left">Account</th>
-                <th className="px-4 py-3 text-left">Payee / Memo</th>
-                <th className="px-4 py-3 text-left">Category</th>
-                <th className="px-4 py-3 text-right">Amount</th>
+                <th className="px-4 py-3 w-28">
+                  <div className="flex items-center justify-center gap-2">
+                    <Checkbox
+                      checked={isAllSelected ? true : isSomeSelected ? "indeterminate" : false}
+                      onCheckedChange={toggleSelectAll}
+                      aria-label="Select all filtered transactions"
+                      className="border-muted-foreground/50 data-[state=checked]:border-primary"
+                    />
+                    <span>Actions</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStatusFilter(prev => prev === 'imported' ? 'all' : 'imported');
+                        setPage(0);
+                      }}
+                      className={cn(
+                        "p-1 rounded border transition-all cursor-pointer",
+                        statusFilter === 'imported'
+                          ? "bg-cyan-100 border-cyan-300 text-cyan-700 dark:bg-cyan-950/40 dark:border-cyan-800 dark:text-cyan-400"
+                          : "border-transparent text-muted-foreground/60 hover:text-foreground hover:bg-muted"
+                      )}
+                      title="Filter to show only imported transactions not yet approved"
+                    >
+                      <Check className="h-3 w-3" />
+                    </button>
+                  </div>
+                </th>
+                <th className="px-4 py-3 text-center w-12" title="Reconciliation Status">S</th>
+                <th className="px-4 py-3 text-left cursor-pointer hover:bg-muted/50 select-none group" onClick={() => handleSort('date')}>
+                  <div className="flex items-center gap-1">
+                    Date
+                    {sortCol === 'date' ? (
+                      sortDir === 'asc' ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />
+                    ) : (
+                      <ArrowUpDown className="h-3 w-3 opacity-0 group-hover:opacity-50" />
+                    )}
+                  </div>
+                </th>
+                <th className="px-4 py-3 text-left cursor-pointer hover:bg-muted/50 select-none group" onClick={() => handleSort('account')}>
+                  <div className="flex items-center gap-1">
+                    Account
+                    {sortCol === 'account' ? (
+                      sortDir === 'asc' ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />
+                    ) : (
+                      <ArrowUpDown className="h-3 w-3 opacity-0 group-hover:opacity-50" />
+                    )}
+                  </div>
+                </th>
+                <th className="px-4 py-3 text-left cursor-pointer hover:bg-muted/50 select-none group" onClick={() => handleSort('payee')}>
+                  <div className="flex items-center gap-1">
+                    Payee / Memo
+                    {sortCol === 'payee' ? (
+                      sortDir === 'asc' ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />
+                    ) : (
+                      <ArrowUpDown className="h-3 w-3 opacity-0 group-hover:opacity-50" />
+                    )}
+                  </div>
+                </th>
+                <th className="px-4 py-3 text-left cursor-pointer hover:bg-muted/50 select-none group" onClick={() => handleSort('category')}>
+                  <div className="flex items-center gap-1">
+                    Category
+                    {sortCol === 'category' ? (
+                      sortDir === 'asc' ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />
+                    ) : (
+                      <ArrowUpDown className="h-3 w-3 opacity-0 group-hover:opacity-50" />
+                    )}
+                  </div>
+                </th>
+                <th className="px-4 py-3 text-right cursor-pointer hover:bg-muted/50 select-none group" onClick={() => handleSort('amount')}>
+                  <div className="flex items-center justify-end gap-1">
+                    Amount
+                    {sortCol === 'amount' ? (
+                      sortDir === 'asc' ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />
+                    ) : (
+                      <ArrowUpDown className="h-3 w-3 opacity-0 group-hover:opacity-50" />
+                    )}
+                  </div>
+                </th>
+                {accountFilter !== 'all' && (
+                  <th className="px-4 py-3 text-right">Balance</th>
+                )}
                 <th className="px-4 py-3 text-right w-16">Delete</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border/50">
               {paginatedTx.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="text-center py-12 text-muted-foreground">No transactions found</td>
+                  <td colSpan={accountFilter !== 'all' ? 9 : 8} className="text-center py-12 text-muted-foreground">No transactions found</td>
                 </tr>
               )}
               {paginatedTx.map(t => {
@@ -1110,7 +1647,10 @@ export default function Ledger() {
                 const isExpense = t.amount < 0;
 
                 return (
-                  <tr key={t.id} className="hover:bg-muted/30 transition-colors group">
+                  <tr key={t.id} className={cn(
+                    "hover:bg-muted/30 transition-colors group",
+                    t.status === 'imported' && "bg-cyan-50/50 hover:bg-cyan-100/50 dark:bg-cyan-950/10 dark:hover:bg-cyan-900/20"
+                  )}>
                     <td className="px-4 py-3 text-center">
                       <div className="flex items-center justify-center gap-1">
                         <Checkbox 
@@ -1118,6 +1658,17 @@ export default function Ledger() {
                           onCheckedChange={() => toggleSelect(t.id)}
                           aria-label="Select row"
                         />
+                        {t.status === 'imported' && (
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-7 w-7 text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 dark:hover:bg-emerald-950/20"
+                            onClick={() => handleApproveTxs([t.id])}
+                            title="Approve"
+                          >
+                            <Check className="h-3.5 w-3.5" />
+                          </Button>
+                        )}
                         <Button variant="ghost" size="icon" className="h-7 w-7 opacity-0 group-hover:opacity-100 transition-opacity" onClick={() => {
                             if ((t as any).isSplitItem) {
                                const parent = transactions.find(x => x.id === (t as any).originalTransactionId);
@@ -1132,6 +1683,25 @@ export default function Ledger() {
                           <Copy className="h-3.5 w-3.5" />
                         </Button>
                       </div>
+                    </td>
+                    <td className="px-4 py-3 text-center whitespace-nowrap">
+                      {t.status === 'reconciled' ? (
+                        <span className="inline-flex items-center justify-center h-5 w-5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-400" title="Reconciled">
+                          <Check className="h-3 w-3" strokeWidth={3} />
+                        </span>
+                      ) : t.status === 'cleared' ? (
+                        <span className="inline-flex items-center justify-center h-5 w-5 rounded-full bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-400 font-semibold text-[10px]" title="Cleared">
+                          C
+                        </span>
+                      ) : t.status === 'imported' ? (
+                        <span className="inline-flex items-center justify-center h-5 w-5 rounded-full bg-cyan-100 text-cyan-800 dark:bg-cyan-950/40 dark:text-cyan-400 font-semibold text-[10px]" title="Imported (Not Approved)">
+                          I
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center justify-center h-5 w-5 rounded-full bg-amber-50 text-amber-700 dark:bg-amber-950/20 dark:text-amber-500 font-semibold text-[10px]" title="Pending">
+                          P
+                        </span>
+                      )}
                     </td>
                     <td className="px-4 py-3 whitespace-nowrap">{t.date}</td>
                     <td className="px-4 py-3">{acc?.name || 'Unknown'}</td>
@@ -1153,6 +1723,11 @@ export default function Ledger() {
                     <td className={cn("px-4 py-3 text-right font-mono font-semibold", isExpense ? "text-rose-600 dark:text-rose-400" : "text-emerald-600 dark:text-emerald-400")}>
                       {isExpense ? '' : '+'}{formatCurrency(t.amount, acc?.currency || 'CAD')}
                     </td>
+                    {accountFilter !== 'all' && (
+                      <td className="px-4 py-3 text-right font-mono text-muted-foreground whitespace-nowrap">
+                        {formatCurrency(runningBalances.get(t.id) || 0, acc?.currency || 'CAD')}
+                      </td>
+                    )}
                     <td className="px-4 py-3 text-right">
                       <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive opacity-0 group-hover:opacity-100 transition-opacity" onClick={() => remove(t)}>
                         <Trash2 className="h-3.5 w-3.5" />
@@ -1189,21 +1764,31 @@ export default function Ledger() {
           {/* Account Context Visual Highlight Block */}
           <div className="bg-purple-500/10 dark:bg-purple-500/20 border-2 border-purple-500/30 p-3.5 rounded-lg space-y-1.5 -mx-1 mt-1">
             <Label className="text-purple-700 dark:text-purple-400 font-bold text-xs uppercase tracking-wider">Account</Label>
-            <Select value={form.accountId} onValueChange={v => setForm(f => ({ ...f, accountId: v }))}>
-              <SelectTrigger className="font-semibold text-foreground bg-background border-purple-500/30">
-                <SelectValue placeholder="Select account" />
-              </SelectTrigger>
-              <SelectContent>
-                {bankingAccounts.map(a => <SelectItem key={a.id} value={a.id} className="font-semibold">{a.name} ({a.currency})</SelectItem>)}
-              </SelectContent>
-            </Select>
+            {bankingAccounts.length > 5 ? (
+              <SearchableSelect
+                options={dialogAccountOptions}
+                value={form.accountId}
+                onValueChange={v => setForm(f => ({ ...f, accountId: v }))}
+                placeholder="Select account"
+                className="font-semibold text-foreground bg-background border-purple-500/30"
+              />
+            ) : (
+              <Select value={form.accountId} onValueChange={v => setForm(f => ({ ...f, accountId: v }))}>
+                <SelectTrigger className="font-semibold text-foreground bg-background border-purple-500/30">
+                  <SelectValue placeholder="Select account" />
+                </SelectTrigger>
+                <SelectContent>
+                  {bankingAccounts.map(a => <SelectItem key={a.id} value={a.id} className="font-semibold">{a.name} ({a.currency})</SelectItem>)}
+                </SelectContent>
+              </Select>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-4 py-4">
             <div className="space-y-2 col-span-2">
               <Label>Payee</Label>
               <SearchableSelect
-                options={uniquePayees.map(p => ({ value: p, label: p }))}
+                options={payeeOptions}
                 value={form.payee}
                 onValueChange={v => setForm(f => ({ ...f, payee: v }))}
                 allowCustom
@@ -1230,14 +1815,7 @@ export default function Ledger() {
             <div className="space-y-2 col-span-2">
               <Label>Category</Label>
               <SearchableSelect
-                options={[
-                  { value: 'split', label: '➗ Split Transaction...' },
-                  { value: 'transfer', label: '🔄 Transfer to/from...' },
-                  ...sortedCategoriesForDropdown.map(c => ({
-                    value: c.id,
-                    label: c.group === c.name ? c.name : `${c.group}:${c.name}`
-                  }))
-                ]}
+                options={categoryOptions}
                 value={form.categoryId}
                 onValueChange={v => setForm(f => ({ ...f, categoryId: v }))}
                 placeholder="Select category..."
@@ -1270,10 +1848,7 @@ export default function Ledger() {
                   <div key={i} className="flex gap-2 items-start">
                     <div className="flex-1 space-y-1">
                       <SearchableSelect
-                        options={sortedCategoriesForDropdown.map(c => ({
-                          value: c.id,
-                          label: c.group === c.name ? c.name : `${c.group}:${c.name}`
-                        }))}
+                        options={plainCategoryOptions}
                         value={split.categoryId}
                         onValueChange={v => updateSplit(i, 'categoryId', v)}
                         placeholder="Select category..."
@@ -1304,16 +1879,316 @@ export default function Ledger() {
               <Input value={form.memo} onChange={e => setForm(f => ({ ...f, memo: e.target.value }))} placeholder="Optional notes" />
             </div>
           </div>
-          <DialogFooter className="flex items-center justify-between sm:justify-between w-full border-t pt-4">
+          <DialogFooter className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between w-full border-t pt-4">
             <div className="flex items-center gap-2">
               <Checkbox id="ledger-add-another" checked={addAnother} onCheckedChange={(checked) => setAddAnother(!!checked)} />
               <Label htmlFor="ledger-add-another" className="text-xs text-muted-foreground select-none cursor-pointer">Add another after saving</Label>
             </div>
-            <div className="flex gap-2">
-              <Button variant="outline" onClick={() => setDialog({ open: false })}>Cancel</Button>
-              <Button onClick={save}>Save Transaction</Button>
+            <div className="flex gap-2 justify-end w-full sm:w-auto">
+              <Button variant="outline" onClick={() => setDialog({ open: false })} className="flex-1 sm:flex-initial">Cancel</Button>
+              <Button onClick={save} className="flex-1 sm:flex-initial">Save Transaction</Button>
             </div>
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Rename Payee Dialog */}
+      <Dialog open={renamePayeeDialog.open} onOpenChange={o => setRenamePayeeDialog(d => ({ ...d, open: o }))}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Rename Payee</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4 py-2">
+            <div className="space-y-1.5">
+              <Label>Select Existing Payee</Label>
+              <SearchableSelect
+                options={uniquePayees.map(p => ({ value: p, label: p }))}
+                value={renamePayeeDialog.oldName || ''}
+                onValueChange={v => setRenamePayeeDialog(d => ({ ...d, oldName: v, newName: d.newName || v }))}
+                placeholder="Choose payee to rename..."
+                searchPlaceholder="Search payees..."
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label>New Payee Name</Label>
+              <Input
+                value={renamePayeeDialog.newName || ''}
+                onChange={e => setRenamePayeeDialog(d => ({ ...d, newName: e.target.value }))}
+                placeholder="e.g. Walmart"
+              />
+            </div>
+          </div>
+          <DialogFooter className="flex flex-col sm:flex-row gap-2">
+            <Button variant="outline" onClick={() => setRenamePayeeDialog({ open: false })} className="flex-1 sm:flex-initial">Cancel</Button>
+            <Button onClick={renamePayee} className="flex-1 sm:flex-initial" disabled={!renamePayeeDialog.oldName || !renamePayeeDialog.newName?.trim()}>Rename Payee</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Deduplication Dialog */}
+      <Dialog open={dedupOpen} onOpenChange={setDedupOpen}>
+        <DialogContent className="sm:max-w-2xl max-h-[85vh] flex flex-col p-6">
+          <DialogHeader>
+            <DialogTitle>Find & Resolve Duplicates</DialogTitle>
+          </DialogHeader>
+          <div className="flex-1 overflow-y-auto pr-1 my-4 space-y-4">
+            <p className="text-xs text-muted-foreground">
+              We found {dedupGroups.length} group(s) of potential duplicate transactions. 
+              Keep the checkbox <strong>checked</strong> for the transactions you want to <strong>delete</strong>.
+            </p>
+            {dedupGroups.map((group, gIdx) => (
+              <div key={gIdx} className="border border-border rounded-lg p-3 bg-muted/20 space-y-2">
+                <div className="flex justify-between items-center text-[10px] font-bold text-muted-foreground uppercase tracking-wider">
+                  <span>Group #{gIdx + 1}</span>
+                  <span className="font-mono text-xs text-foreground bg-muted px-1.5 py-0.5 rounded">
+                    {formatCurrency(group[0].amount, accMap.get(group[0].accountId)?.currency || 'CAD')}
+                  </span>
+                </div>
+                <div className="divide-y divide-border/50 text-xs">
+                  {group.map(t => {
+                    const acc = accMap.get(t.accountId);
+                    const cat = catMap.get(t.categoryId || '');
+                    const isChecked = selectedDupIds.has(t.id);
+                    return (
+                      <div key={t.id} className="py-2 flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-2.5 flex-1 min-w-0">
+                          <Checkbox
+                            checked={isChecked}
+                            onCheckedChange={(checked) => {
+                              setSelectedDupIds(prev => {
+                                const next = new Set(prev);
+                                if (checked) {
+                                  next.add(t.id);
+                                } else {
+                                  next.delete(t.id);
+                                }
+                                return next;
+                              });
+                            }}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2">
+                              <span className="font-semibold truncate">{t.payee}</span>
+                              {t.status === 'imported' && (
+                                <Badge variant="outline" className="text-[10px] font-normal text-cyan-600 bg-cyan-50 border-cyan-200 py-0 px-1">Imported</Badge>
+                              )}
+                            </div>
+                            <div className="text-[10px] text-muted-foreground flex flex-wrap gap-x-2 gap-y-0.5 mt-0.5">
+                              <span>{t.date}</span>
+                              <span>•</span>
+                              <span>{acc?.name}</span>
+                              <span>•</span>
+                              <span className="truncate">{cat ? cat.name : 'Uncategorized'}</span>
+                            </div>
+                          </div>
+                        </div>
+                        <span className="font-mono text-muted-foreground text-[10px] select-none">
+                          {isChecked ? (
+                            <span className="text-destructive font-semibold">Delete</span>
+                          ) : (
+                            <span className="text-emerald-600 font-semibold">Keep</span>
+                          )}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+          <DialogFooter className="flex flex-col sm:flex-row gap-2 mt-auto">
+            <Button variant="outline" onClick={() => setDedupOpen(false)} className="flex-1 sm:flex-initial">Cancel</Button>
+            <Button 
+              onClick={handleResolveDuplicates} 
+              variant="destructive"
+              className="flex-1 sm:flex-initial" 
+              disabled={selectedDupIds.size === 0}
+            >
+              Delete Selected Duplicates ({selectedDupIds.size})
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Reconciliation Dialog */}
+      <Dialog open={reconcileOpen} onOpenChange={(open) => {
+        if (!open) {
+          setReconcileStep('details');
+          setReconcileClearedIds(new Set());
+          setStatementEndingBalance('');
+        }
+        setReconcileOpen(open);
+      }}>
+        <DialogContent className="sm:max-w-2xl max-h-[90vh] flex flex-col p-6">
+          <DialogHeader>
+            <DialogTitle>Reconcile Account: {accMap.get(accountFilter)?.name || ''}</DialogTitle>
+          </DialogHeader>
+
+          {reconcileStep === 'details' ? (
+            <div className="space-y-4 py-4">
+              <p className="text-xs text-muted-foreground">
+                To reconcile your account, enter the statement ending date and the ending balance from your bank statement.
+              </p>
+              
+              <div className="grid grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <Label>Beginning Balance</Label>
+                  <Input
+                    type="text"
+                    disabled
+                    value={formatCurrency(reconciledBalance, accMap.get(accountFilter)?.currency || 'CAD')}
+                    className="font-mono bg-muted"
+                  />
+                  <p className="text-[10px] text-muted-foreground">Sum of previously reconciled transactions.</p>
+                </div>
+                
+                <div className="space-y-1.5">
+                  <Label>Statement Ending Date</Label>
+                  <Input
+                    type="date"
+                    value={statementDate}
+                    onChange={e => setStatementDate(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label>Statement Ending Balance</Label>
+                <Input
+                  type="number"
+                  step="0.01"
+                  placeholder="0.00"
+                  value={statementEndingBalance}
+                  onChange={e => setStatementEndingBalance(e.target.value)}
+                  className="font-mono"
+                />
+              </div>
+
+              <DialogFooter className="pt-4 border-t">
+                <Button variant="outline" onClick={() => setReconcileOpen(false)}>Cancel</Button>
+                <Button 
+                  onClick={startReconciliation}
+                  disabled={!statementEndingBalance || isNaN(parseFloat(statementEndingBalance))}
+                >
+                  Start Reconciliation
+                </Button>
+              </DialogFooter>
+            </div>
+          ) : (
+            <div className="flex-1 flex flex-col min-h-0">
+              {/* Reconciliation Info Panels */}
+              <div className="grid grid-cols-4 gap-2 bg-muted/40 p-3 rounded-lg border text-xs font-mono mb-4">
+                <div className="flex flex-col">
+                  <span className="text-[10px] text-muted-foreground uppercase">Statement Ending</span>
+                  <span className="font-semibold">{formatCurrency(parseFloat(statementEndingBalance) || 0, accMap.get(accountFilter)?.currency || 'CAD')}</span>
+                </div>
+                <div className="flex flex-col">
+                  <span className="text-[10px] text-muted-foreground uppercase">Cleared Balance</span>
+                  <span className="font-semibold">{formatCurrency(clearedBalance, accMap.get(accountFilter)?.currency || 'CAD')}</span>
+                </div>
+                <div className="flex flex-col">
+                  <span className="text-[10px] text-muted-foreground uppercase">Beginning Bal.</span>
+                  <span className="font-semibold text-muted-foreground">{formatCurrency(reconciledBalance, accMap.get(accountFilter)?.currency || 'CAD')}</span>
+                </div>
+                <div className="flex flex-col">
+                  <span className="text-[10px] text-muted-foreground uppercase">Difference</span>
+                  <span className={cn(
+                    "font-bold",
+                    Math.abs(diff) < 0.005 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"
+                  )}>
+                    {formatCurrency(diff, accMap.get(accountFilter)?.currency || 'CAD')}
+                  </span>
+                </div>
+              </div>
+
+              {/* Transactions List */}
+              <div className="flex-1 overflow-y-auto pr-1 space-y-2 mb-4 border rounded-lg p-2 max-h-[350px]">
+                <div className="flex justify-between items-center px-1 text-[10px] font-bold text-muted-foreground uppercase tracking-wider">
+                  <span>Match to Bank Statement</span>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setReconcileClearedIds(new Set(unreconciledTx.map(t => t.id)))}
+                      className="text-blue-600 hover:underline cursor-pointer"
+                    >
+                      Clear All
+                    </button>
+                    <span>|</span>
+                    <button
+                      type="button"
+                      onClick={() => setReconcileClearedIds(new Set())}
+                      className="text-blue-600 hover:underline cursor-pointer"
+                    >
+                      Clear None
+                    </button>
+                  </div>
+                </div>
+
+                <div className="divide-y divide-border/50 text-xs">
+                  {unreconciledTx.length === 0 ? (
+                    <div className="text-center py-8 text-muted-foreground">All transactions reconciled!</div>
+                  ) : (
+                    unreconciledTx.map(t => {
+                      const isChecked = reconcileClearedIds.has(t.id);
+                      const isExpense = t.amount < 0;
+                      return (
+                        <div key={t.id} className="py-2 flex items-center justify-between gap-3 hover:bg-muted/10 px-1 rounded transition-colors">
+                          <div className="flex items-center gap-2.5 flex-1 min-w-0">
+                            <Checkbox
+                              checked={isChecked}
+                              onCheckedChange={(checked) => {
+                                setReconcileClearedIds(prev => {
+                                  const next = new Set(prev);
+                                  if (checked) {
+                                    next.add(t.id);
+                                  } else {
+                                    next.delete(t.id);
+                                  }
+                                  return next;
+                                });
+                              }}
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="font-semibold truncate">{t.payee}</div>
+                              <div className="text-[10px] text-muted-foreground flex gap-2 mt-0.5">
+                                <span>{t.date}</span>
+                                <span>•</span>
+                                <span>{t.status === 'imported' ? 'Imported' : 'Cleared'}</span>
+                              </div>
+                            </div>
+                          </div>
+                          <span className={cn(
+                            "font-mono font-semibold text-right",
+                            isExpense ? "text-rose-600 dark:text-rose-400" : "text-emerald-600 dark:text-emerald-400"
+                          )}>
+                            {isExpense ? '' : '+'}{formatCurrency(t.amount, accMap.get(accountFilter)?.currency || 'CAD')}
+                          </span>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+
+              <DialogFooter className="flex flex-col sm:flex-row gap-2 mt-auto border-t pt-4">
+                <Button variant="outline" onClick={() => setReconcileStep('details')} className="flex-1 sm:flex-initial">
+                  Back
+                </Button>
+                <div className="flex gap-2 sm:ml-auto w-full sm:w-auto">
+                  <Button variant="outline" onClick={() => setReconcileOpen(false)} className="flex-1 sm:flex-initial">
+                    Cancel
+                  </Button>
+                  <Button 
+                    onClick={finishReconciliation}
+                    disabled={Math.abs(diff) >= 0.005}
+                    className="flex-1 sm:flex-initial"
+                  >
+                    Finish Reconciliation
+                  </Button>
+                </div>
+              </DialogFooter>
+            </div>
+          )}
         </DialogContent>
       </Dialog>
     </div>

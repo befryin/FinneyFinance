@@ -5,7 +5,7 @@ import { Link } from 'wouter';
 import { fetchQuotes } from '@/lib/marketData';
 import { db, type Portfolio, type Account } from '@/lib/db';
 import { formatCurrency } from '@/lib/csvUtils';
-import { Plus, Pencil, Trash2, ChevronDown, ChevronRight, Building2 } from 'lucide-react';
+import { Plus, Pencil, Trash2, ChevronDown, ChevronRight, Building2, Eye, EyeOff, Hash } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -15,6 +15,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
+import { useShowFullNumbers } from '@/hooks/useShowFullNumbers';
 import { cn, generateId } from '@/lib/utils';
 
 const ACCOUNT_TYPE_COLORS: Record<string, string> = {
@@ -40,6 +41,20 @@ const defaultAccountForm: AccountForm = {
 
 export default function Portfolios() {
   const { toast } = useToast();
+  const [showFullNumbers, setShowFullNumbers] = useShowFullNumbers();
+  const [isBlurred, setIsBlurred] = useState(() => {
+    const saved = localStorage.getItem('finney_hide_portfolios_values');
+    return saved !== 'false';
+  });
+
+  const toggleBlur = () => {
+    setIsBlurred(prev => {
+      const nextVal = !prev;
+      localStorage.setItem('finney_hide_portfolios_values', String(nextVal));
+      return nextVal;
+    });
+  };
+
   const queryClient = useQueryClient();
   const [expandedPortfolios, setExpandedPortfolios] = useState<Set<string>>(new Set());
   const [portfolioDialog, setPortfolioDialog] = useState<{ open: boolean; editing?: Portfolio }>({ open: false });
@@ -328,9 +343,31 @@ export default function Portfolios() {
 
   return (
     <div className="p-6 space-y-5">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold">Portfolios</h1>
+      <div className="flex items-center justify-between flex-wrap gap-3">
+        <div className="flex flex-col gap-0.5">
+          <div className="flex items-center gap-2">
+            <h1 className="text-2xl font-bold">Portfolios</h1>
+            <button
+              onClick={toggleBlur}
+              className="p-1 hover:bg-muted rounded transition-colors text-muted-foreground hover:text-foreground focus:outline-none cursor-pointer flex items-center justify-center border border-border bg-background shadow-xs shrink-0"
+              title={isBlurred ? "Show Info" : "Hide Info"}
+            >
+              {isBlurred ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+            </button>
+
+            <button
+              onClick={() => setShowFullNumbers(!showFullNumbers)}
+              className={cn(
+                "p-1 hover:bg-muted rounded transition-colors focus:outline-none cursor-pointer flex items-center justify-center border shadow-xs shrink-0",
+                showFullNumbers 
+                  ? "bg-accent text-accent-foreground border-accent" 
+                  : "text-muted-foreground hover:text-foreground border-border bg-background"
+              )}
+              title={showFullNumbers ? "Abbreviate number format" : "Unabbreviate number format"}
+            >
+              <Hash className="h-3.5 w-3.5" />
+            </button>
+          </div>
           <p className="text-muted-foreground text-sm">Manage portfolios and accounts</p>
         </div>
         <Button onClick={openNewPortfolio} size="sm" data-testid="button-new-portfolio">
@@ -388,7 +425,9 @@ export default function Portfolios() {
                   <div className="mb-4 bg-muted/20 border border-border/30 rounded-lg p-3 flex justify-between items-center">
                     <div>
                       <p className="text-[10px] text-muted-foreground uppercase font-bold tracking-wider">Total Value</p>
-                      <p className="text-xl font-black">{formatCurrency(totalValue, homeCurrency)}</p>
+                      <p className={cn("text-xl font-black transition-all duration-300", isBlurred && "filter blur-md select-none pointer-events-none")}>
+                        {formatCurrency(totalValue, homeCurrency)}
+                      </p>
                     </div>
                     <Badge variant="outline" className="text-xs font-semibold py-0.5">
                       {portAccounts.length} account{portAccounts.length !== 1 ? 's' : ''}
@@ -438,7 +477,9 @@ export default function Portfolios() {
                             
                             <div className="flex items-center justify-between text-[11px] border-t border-border/30 pt-1.5 font-mono text-muted-foreground">
                               <span>Total ({homeCurrency})</span>
-                              <span className="font-semibold text-foreground">{formatCurrency(v.totalHomeCurrency, homeCurrency)}</span>
+                              <span className={cn("font-semibold text-foreground transition-all duration-300", isBlurred && "filter blur-md select-none pointer-events-none")}>
+                                {formatCurrency(v.totalHomeCurrency, homeCurrency)}
+                              </span>
                             </div>
                           </div>
                         );

@@ -95,10 +95,11 @@ export default function ExpenseReports() {
   }, [allAccounts]);
 
   const { expenseGroups, expenseSubcatsMap, incomeGroups, incSubcatMap, transfers } = useMemo(() => {
-    let txs = transactions || [];
-    if (selectedAccountId !== 'all') {
-      txs = txs.filter(t => t.accountId === selectedAccountId);
-    }
+    const allTxs = transactions || [];
+    // Expenses are filtered by selectedAccountId; income uses all transactions
+    let txs = selectedAccountId !== 'all'
+      ? allTxs.filter(t => t.accountId === selectedAccountId)
+      : allTxs;
     const now = new Date();
     const currentYear = now.getFullYear();
     const currentMonth = now.getMonth();
@@ -150,7 +151,7 @@ export default function ExpenseReports() {
       return allAccounts.find(a => a.id === id)?.name || 'Unknown Account';
     };
 
-    // 1. Process ledger transactions
+    // 1. Process ledger transactions for EXPENSES (uses account-filtered txs)
     for (const t of txs) {
       if (t.transferAccountId) {
         totalTransfers += Math.abs(t.amount);
@@ -175,15 +176,6 @@ export default function ExpenseReports() {
               const sub = expSubcatsMap.get(group)!;
               sub.set(name, (sub.get(name) || 0) + Math.abs(s.amount));
             }
-          } else {
-            if (incomeAccountIds.includes(t.accountId)) {
-              const accName = getAccountName(t.accountId);
-              const name = cat?.name || 'Uncategorized';
-              incGroupMap.set(accName, (incGroupMap.get(accName) || 0) + s.amount);
-              if (!incSubcatMap.has(accName)) incSubcatMap.set(accName, new Map());
-              const sub = incSubcatMap.get(accName)!;
-              sub.set(name, (sub.get(name) || 0) + s.amount);
-            }
           }
         }
       } else {
@@ -202,24 +194,71 @@ export default function ExpenseReports() {
             const sub = expSubcatsMap.get(group)!;
             sub.set(name, (sub.get(name) || 0) + Math.abs(t.amount));
           }
-        } else {
-          if (incomeAccountIds.includes(t.accountId)) {
-            const accName = getAccountName(t.accountId);
-            const name = cat?.name || 'Uncategorized';
-            incGroupMap.set(accName, (incGroupMap.get(accName) || 0) + t.amount);
-            if (!incSubcatMap.has(accName)) incSubcatMap.set(accName, new Map());
-            const sub = incSubcatMap.get(accName)!;
-            sub.set(name, (sub.get(name) || 0) + t.amount);
-          }
         }
       }
     }
 
-    // 2. Process investment transactions for income
-    let invTxs = investmentTxs || [];
-    if (selectedAccountId !== 'all') {
-      invTxs = invTxs.filter(t => t.accountId === selectedAccountId);
+    // 2. Process ledger transactions for INCOME (uses ALL transactions, independent of account filter)
+    let incomeTxs = allTxs;
+    // Apply same time filter to income transactions
+    if (timeFilter === 'thisMonth') {
+      const start = new Date(currentYear, currentMonth, 1).toISOString();
+      incomeTxs = incomeTxs.filter(t => t.date >= start);
+    } else if (timeFilter === 'lastMonth') {
+      const start = new Date(currentYear, currentMonth - 1, 1).toISOString();
+      const end = new Date(currentYear, currentMonth, 0, 23, 59, 59, 999).toISOString();
+      incomeTxs = incomeTxs.filter(t => t.date >= start && t.date <= end);
+    } else if (timeFilter === 'thisYear' || timeFilter === 'ytd') {
+      const start = new Date(currentYear, 0, 1).toISOString();
+      incomeTxs = incomeTxs.filter(t => t.date >= start);
+    } else if (timeFilter === 'lastYear') {
+      const start = new Date(currentYear - 1, 0, 1).toISOString();
+      const end = new Date(currentYear - 1, 11, 31, 23, 59, 59, 999).toISOString();
+      incomeTxs = incomeTxs.filter(t => t.date >= start && t.date <= end);
+    } else if (timeFilter === 'custom') {
+      if (customStartDate) {
+        incomeTxs = incomeTxs.filter(t => t.date.substring(0, 10) >= customStartDate);
+      }
+      if (customEndDate) {
+        incomeTxs = incomeTxs.filter(t => t.date.substring(0, 10) <= customEndDate);
+      }
     }
+
+    for (const t of incomeTxs) {
+      if (t.transferAccountId) continue;
+
+      if (t.isSplit && splits) {
+        const txSplits = splits.filter(s => s.transactionId === t.id);
+        for (const s of txSplits) {
+          const cat = catMap.get(s.categoryId);
+          if (cat?.type === 'Transfer') continue;
+          if (cat?.excludeFromExpenses) continue;
+          if (s.amount > 0 && incomeAccountIds.includes(t.accountId)) {
+            const accName = getAccountName(t.accountId);
+            const name = cat?.name || 'Uncategorized';
+            incGroupMap.set(accName, (incGroupMap.get(accName) || 0) + s.amount);
+            if (!incSubcatMap.has(accName)) incSubcatMap.set(accName, new Map());
+            const sub = incSubcatMap.get(accName)!;
+            sub.set(name, (sub.get(name) || 0) + s.amount);
+          }
+        }
+      } else {
+        const cat = t.categoryId ? catMap.get(t.categoryId) : undefined;
+        if (cat?.type === 'Transfer') continue;
+        if (cat?.excludeFromExpenses) continue;
+        if (t.amount > 0 && incomeAccountIds.includes(t.accountId)) {
+          const accName = getAccountName(t.accountId);
+          const name = cat?.name || 'Uncategorized';
+          incGroupMap.set(accName, (incGroupMap.get(accName) || 0) + t.amount);
+          if (!incSubcatMap.has(accName)) incSubcatMap.set(accName, new Map());
+          const sub = incSubcatMap.get(accName)!;
+          sub.set(name, (sub.get(name) || 0) + t.amount);
+        }
+      }
+    }
+
+    // 3. Process investment transactions for income (independent of account filter)
+    let invTxs = investmentTxs || [];
     if (timeFilter === 'thisMonth') {
       const start = new Date(currentYear, currentMonth, 1).toISOString();
       invTxs = invTxs.filter(t => t.date >= start);
@@ -555,8 +594,8 @@ export default function ExpenseReports() {
         </Card>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <Card>
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <Card className="lg:col-span-7">
           <CardHeader className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pb-2 border-b">
             <CardTitle className="text-lg flex items-center gap-2 flex-wrap">
               <BarChart3 className="h-5 w-5 text-rose-500" />
@@ -754,7 +793,7 @@ export default function ExpenseReports() {
           </CardContent>
         </Card>
 
-        <Card>
+        <Card className="lg:col-span-5">
           <CardHeader className="flex flex-row items-center justify-between pb-2">
             <CardTitle className="text-lg flex items-center gap-2">
               <Target className="h-5 w-5 text-emerald-500" />

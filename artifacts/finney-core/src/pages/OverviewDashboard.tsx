@@ -508,27 +508,6 @@ const [period, setPeriod] = useState<string>('ytd');
             </div>
             <div className="flex flex-col items-end gap-1.5 w-full sm:w-auto">
               <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
-                {bankingAccounts.length + 1 > 5 ? (
-                  <SearchableSelect
-                    options={[{ value: 'all', label: 'All Accounts' }, ...bankingAccounts.map(a => ({ value: a.id, label: a.name }))]}
-                    value={selectedBankingAccountId}
-                    onValueChange={setSelectedBankingAccountId}
-                    placeholder="All Accounts"
-                    className="w-[130px] h-8 text-xs"
-                  />
-                ) : (
-                  <Select value={selectedBankingAccountId} onValueChange={setSelectedBankingAccountId}>
-                    <SelectTrigger className="w-[120px] h-8 text-xs">
-                      <SelectValue placeholder="All Accounts" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="all">All Accounts</SelectItem>
-                      {bankingAccounts.map(acc => (
-                        <SelectItem key={acc.id} value={acc.id}>{acc.name}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                )}
                 <Select value={period} onValueChange={setPeriod}>
                   <SelectTrigger className="w-[110px] h-8 text-xs">
                     <SelectValue placeholder="Period" />
@@ -616,7 +595,7 @@ const [period, setPeriod] = useState<string>('ytd');
 
         {/* Drill-down Details or Top Summary */}
         <Card className="lg:col-span-7 flex flex-col">
-          <CardHeader className="pb-2 flex flex-row items-center justify-between space-y-0">
+          <CardHeader className="pb-2 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 space-y-0">
             <div className="flex items-center gap-2">
               {drillDownDetails && (
                 <Button 
@@ -640,14 +619,37 @@ const [period, setPeriod] = useState<string>('ytd');
                 )}
               </div>
             </div>
-            {drillDownDetails && (
-              <div className="text-right">
-                <p className="text-[10px] text-muted-foreground uppercase font-bold tracking-wider">Total Expense</p>
-                <p className="text-2xl font-black text-rose-600 dark:text-rose-400 num tracking-tight drop-shadow-xs">
-                  {formatCurrency(drillDownDetails.total, homeCurrency)}
-                </p>
-              </div>
-            )}
+            <div className="flex items-center gap-2">
+              {bankingAccounts.length + 1 > 5 ? (
+                <SearchableSelect
+                  options={[{ value: 'all', label: 'All Accounts' }, ...bankingAccounts.map(a => ({ value: a.id, label: a.name }))]}
+                  value={selectedBankingAccountId}
+                  onValueChange={setSelectedBankingAccountId}
+                  placeholder="All Accounts"
+                  className="w-[140px] h-8 text-xs"
+                />
+              ) : (
+                <Select value={selectedBankingAccountId} onValueChange={setSelectedBankingAccountId}>
+                  <SelectTrigger className="w-[140px] h-8 text-xs">
+                    <SelectValue placeholder="All Accounts" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All Accounts</SelectItem>
+                    {bankingAccounts.map(acc => (
+                      <SelectItem key={acc.id} value={acc.id}>{acc.name}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
+              {drillDownDetails && (
+                <div className="text-right">
+                  <p className="text-[10px] text-muted-foreground uppercase font-bold tracking-wider">Total Expense</p>
+                  <p className="text-2xl font-black text-rose-600 dark:text-rose-400 num tracking-tight drop-shadow-xs">
+                    {formatCurrency(drillDownDetails.total, homeCurrency)}
+                  </p>
+                </div>
+              )}
+            </div>
           </CardHeader>
           <CardContent className="flex-1 overflow-auto">
             {drillDownDetails ? (

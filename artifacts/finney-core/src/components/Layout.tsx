@@ -1,113 +1,23 @@
 import { Link, useLocation } from 'wouter';
-import {
-  LayoutDashboard, Briefcase, TrendingUp, List, Upload, Download,
-  PieChart, BarChart3, Wallet, Settings, ChevronRight, ChevronLeft, Calculator,
-  Landmark, ReceiptText, Tags, LogOut, LayoutGrid, DollarSign, ClipboardList, Home,
-  Menu, X, FileUp, FileDown, Sliders
-} from 'lucide-react';
-import { useState, useEffect } from 'react';
+import { ChevronRight, ChevronLeft, LogOut, Menu, X } from 'lucide-react';
+import { useState } from 'react';
 import { cn } from '@/lib/utils';
 import { APP_NAME } from '@/config';
 import { useAuth } from '@/contexts/AuthContext';
+import { useAppSettings } from '../hooks/useFinanceData';
+import { DEFAULT_MENU_CONFIG, type MenuItem, type MenuSection } from '../lib/defaultMenu';
+import * as mdiIcons from '@mdi/js';
 
-const ImportExpensesIcon = (props: React.ComponentProps<'svg'>) => (
-  <svg
-    xmlns="http://www.w3.org/2000/svg"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="2"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-    {...props}
-  >
-    <path d="M12 1v22M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" opacity="0.6" />
-    <path d="M19 2v10m0 0l-4-4m4 4l4-4" strokeWidth="2.5" />
-  </svg>
-);
-
-const ExportExpensesIcon = (props: React.ComponentProps<'svg'>) => (
-  <svg
-    xmlns="http://www.w3.org/2000/svg"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="2"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-    {...props}
-  >
-    <path d="M12 1v22M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" opacity="0.6" />
-    <path d="M19 12V2m0 0l-4 4m4-4l4 4" strokeWidth="2.5" />
-  </svg>
-);
-
-const ImportInvestmentsIcon = (props: React.ComponentProps<'svg'>) => (
-  <svg
-    xmlns="http://www.w3.org/2000/svg"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="2"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-    {...props}
-  >
-    <path d="M3 3v18h10" opacity="0.6" />
-    <path d="M12 17v-8" opacity="0.6" />
-    <path d="M7 17v-4" opacity="0.6" />
-    <path d="M19 2v10m0 0l-4-4m4 4l4-4" strokeWidth="2.5" />
-  </svg>
-);
-
-const ExportInvestmentsIcon = (props: React.ComponentProps<'svg'>) => (
-  <svg
-    xmlns="http://www.w3.org/2000/svg"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="2"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-    {...props}
-  >
-    <path d="M3 3v18h10" opacity="0.6" />
-    <path d="M12 17v-8" opacity="0.6" />
-    <path d="M7 17v-4" opacity="0.6" />
-    <path d="M19 12V2m0 0l-4 4m4-4l4 4" strokeWidth="2.5" />
-  </svg>
-);
-
-const OVERVIEW_NAV_ITEMS = [
-  { path: '/', label: 'Home', icon: Home },
-];
-
-const INVESTMENT_NAV_ITEMS = [
-  { path: '/investments', label: 'Dashboard', icon: DollarSign },
-  { path: '/portfolios', label: 'Portfolios', icon: Briefcase },
-  { path: '/holdings', label: 'Holdings', icon: ClipboardList },
-  { path: '/transactions', label: 'Transactions', icon: List },
-  { path: '/tax-breakdown', label: 'Tax Breakdown', icon: PieChart },
-  { path: '/reports', label: 'Reports', icon: BarChart3 },
-  { path: '/contributions', label: 'Contributions', icon: Wallet },
-  { path: '/sell-calculator', label: 'Sell Calculator', icon: Calculator },
-  { path: '/target-allocation', label: 'Target Allocation', icon: Sliders },
-];
-
-const FINANCE_NAV_ITEMS = [
-  { path: '/banking', label: 'Bank Accounts', icon: Landmark },
-  { path: '/ledger', label: 'Ledger', icon: ReceiptText },
-  { path: '/categories', label: 'Categories', icon: Tags },
-  { path: '/expense-reports', label: 'Spending Reports', icon: PieChart },
-];
-
-const TOOLS_NAV_ITEMS = [
-  { path: '/import-expenses', label: 'Import Expenses', icon: ImportExpensesIcon },
-  { path: '/export-expenses', label: 'Export Expenses', icon: ExportExpensesIcon },
-  { path: '/import', label: 'Import Investments', icon: ImportInvestmentsIcon },
-  { path: '/export', label: 'Export Investments', icon: ExportInvestmentsIcon },
-  { path: '/settings', label: 'Settings', icon: Settings },
-];
+function MdiIcon({ name, className }: { name: string; className?: string }) {
+  const cleanName = name.replace(/^mdi-/, '').replace(/-([a-z])/g, (g) => g[1].toUpperCase());
+  const key = 'mdi' + cleanName.charAt(0).toUpperCase() + cleanName.slice(1);
+  const path = (mdiIcons as any)[key] || mdiIcons.mdiHelpCircle;
+  return (
+    <svg viewBox="0 0 24 24" className={cn("h-4 w-4 shrink-0 fill-current", className)}>
+      <path d={path} />
+    </svg>
+  );
+}
 
 export default function Layout({ children }: { children: React.ReactNode }) {
   const [location] = useLocation();
@@ -116,6 +26,9 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
   const { logout, user } = useAuth();
 
+  const appSettings = useAppSettings();
+  const menuConfig = appSettings.data?.menuConfig || DEFAULT_MENU_CONFIG;
+
   const toggleSection = (section: string) => {
     setCollapsedSections(prev => ({ ...prev, [section]: !prev[section] }));
   };
@@ -123,12 +36,14 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   const renderNavGroup = (
     title: string,
     sectionKey: string,
-    items: Array<{ path: string; label: string; icon: React.ComponentType<any> }>,
+    items: MenuItem[],
     isCollapsed: boolean,
     onItemClick?: () => void
   ) => {
+    if (!items || items.length === 0) return null;
+
     return (
-      <div>
+      <div key={sectionKey}>
         {!isCollapsed && (
           <button onClick={() => toggleSection(sectionKey)} className="w-full flex items-center justify-between px-3 mb-3 group">
             <span className="text-[11px] font-bold text-sidebar-foreground/40 uppercase tracking-widest whitespace-nowrap overflow-hidden group-hover:text-sidebar-foreground/70 transition-colors">{title}</span>
@@ -136,8 +51,11 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           </button>
         )}
         <div className={cn("space-y-1 transition-all overflow-hidden", collapsedSections[sectionKey] && !isCollapsed ? "h-0 opacity-0" : "h-auto opacity-100")}>
-          {items.map(({ path, label, icon: Icon }) => {
-            const active = path === '/' ? location === '/' : location.startsWith(path);
+          {items.map((item) => {
+            const isExternal = !!item.openInNewTab;
+            const linkHref = item.isCustom && !item.openInNewTab ? `/iframe/${item.id}` : item.path;
+            const active = linkHref === '/' ? location === '/' : location.startsWith(linkHref);
+
             let accentColor = "bg-blue-500";
             let activeIconColor = "text-blue-500";
             let hoverIconColor = "group-hover:text-blue-400";
@@ -155,12 +73,31 @@ export default function Layout({ children }: { children: React.ReactNode }) {
               hoverIconColor = "group-hover:text-amber-400";
             }
 
+            if (isExternal) {
+              return (
+                <a
+                  key={item.id}
+                  href={item.url || item.path}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={onItemClick}
+                  className={cn(
+                    'flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all duration-300 group relative overflow-hidden',
+                    'text-sidebar-foreground/60 hover:text-sidebar-foreground hover:bg-sidebar-accent/30'
+                  )}
+                >
+                  <MdiIcon name={item.icon} className={cn("transition-colors", hoverIconColor)} />
+                  {!isCollapsed && <span className="flex-1 relative z-10 whitespace-nowrap overflow-hidden">{item.label}</span>}
+                </a>
+              );
+            }
+
             return (
               <Link
-                key={path}
-                href={path}
+                key={item.id}
+                href={linkHref}
                 onClick={onItemClick}
-                data-testid={`nav-${label.toLowerCase().replace(/\s+/g, '-')}`}
+                data-testid={`nav-${item.label.toLowerCase().replace(/\s+/g, '-')}`}
                 className={cn(
                   'flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all duration-300 group relative overflow-hidden',
                   active
@@ -169,8 +106,8 @@ export default function Layout({ children }: { children: React.ReactNode }) {
                 )}
               >
                 {active && <div className={cn("absolute left-0 top-0 bottom-0 w-1 rounded-r-md", accentColor)} />}
-                <Icon className={cn("h-4 w-4 shrink-0 transition-colors", active ? activeIconColor : hoverIconColor)} />
-                {!isCollapsed && <span className="flex-1 relative z-10 whitespace-nowrap overflow-hidden">{label}</span>}
+                <MdiIcon name={item.icon} className={cn("transition-colors", active ? activeIconColor : hoverIconColor)} />
+                {!isCollapsed && <span className="flex-1 relative z-10 whitespace-nowrap overflow-hidden">{item.label}</span>}
               </Link>
             );
           })}
@@ -210,7 +147,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             className="fixed inset-0 bg-black/60 backdrop-blur-xs transition-opacity duration-300"
             onClick={() => setIsMobileOpen(false)}
           />
-          
+
           {/* Drawer Sidebar */}
           <aside className="relative flex flex-col w-64 max-w-[80vw] h-full bg-sidebar border-r border-sidebar-border shadow-2xl z-10 transition-transform duration-300">
             <div className="p-4 border-b border-sidebar-border/50 h-[72px] flex items-center justify-between">
@@ -228,13 +165,12 @@ export default function Layout({ children }: { children: React.ReactNode }) {
               </button>
             </div>
             <nav className="flex-1 px-3 py-6 space-y-6 overflow-y-auto hover-scrollbar overflow-x-hidden">
-              {renderNavGroup('Home', 'overview', OVERVIEW_NAV_ITEMS, false, () => setIsMobileOpen(false))}
-              {renderNavGroup('Investments', 'investments', INVESTMENT_NAV_ITEMS, false, () => setIsMobileOpen(false))}
-              {renderNavGroup('Everyday Finances', 'finances', FINANCE_NAV_ITEMS, false, () => setIsMobileOpen(false))}
-              {renderNavGroup('Tools', 'tools', TOOLS_NAV_ITEMS, false, () => setIsMobileOpen(false))}
+              {menuConfig.map((section: any) =>
+                renderNavGroup(section.title, section.id, section.items || [], false, () => setIsMobileOpen(false))
+              )}
             </nav>
             <div className="px-4 py-4 border-t border-sidebar-border/50 bg-sidebar-accent/10 flex flex-col gap-3">
-              <button 
+              <button
                 onClick={() => {
                   logout();
                   setIsMobileOpen(false);
@@ -276,13 +212,12 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           </div>
         </div>
         <nav className="flex-1 px-3 py-6 space-y-8 overflow-y-auto hover-scrollbar overflow-x-hidden">
-          {renderNavGroup('Home', 'overview', OVERVIEW_NAV_ITEMS, isSidebarCollapsed)}
-          {renderNavGroup('Investments', 'investments', INVESTMENT_NAV_ITEMS, isSidebarCollapsed)}
-          {renderNavGroup('Everyday Finances', 'finances', FINANCE_NAV_ITEMS, isSidebarCollapsed)}
-          {renderNavGroup('Tools', 'tools', TOOLS_NAV_ITEMS, isSidebarCollapsed)}
+          {menuConfig.map((section: any) =>
+            renderNavGroup(section.title, section.id, section.items || [], isSidebarCollapsed)
+          )}
         </nav>
         <div className="px-4 py-4 border-t border-sidebar-border/50 bg-sidebar-accent/10 flex flex-col gap-4">
-          <button 
+          <button
             onClick={() => logout()}
             className={cn("flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all duration-300 text-sidebar-foreground/60 hover:text-rose-500 hover:bg-rose-500/10", isSidebarCollapsed && "justify-center")}
             title="Log Out"

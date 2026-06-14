@@ -22,6 +22,7 @@ import SettingsPage from '@/pages/Settings';
 import SellCalculator from '@/pages/SellCalculator';
 import TargetAllocation from '@/pages/TargetAllocation';
 import NotFound from '@/pages/not-found';
+import IframeViewer from '@/pages/IframeViewer';
 
 // Expense Tracking Pages
 import BankingAccounts from '@/pages/BankingAccounts';
@@ -79,6 +80,7 @@ function AppRoutes() {
         <Route path="/import-expenses" component={ExpenseImport} />
         <Route path="/export-expenses" component={ExpenseExport} />
         <Route path="/admin" component={Admin} />
+        <Route path="/iframe/:itemId" component={IframeViewer} />
         <Route component={NotFound} />
       </Switch>
     </Layout>

@@ -3,7 +3,7 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 import { db } from '@/lib/db';
 import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useAssetCategories, useAppSettings } from '../hooks/useFinanceData';
 import { useAuth } from '../contexts/AuthContext';
-import { AlertTriangle, Download, Upload, Trash2, Globe, Link2, RefreshCw, Edit, Plus, X, Eye, EyeOff, ChevronDown } from 'lucide-react';
+import { AlertTriangle, Download, Upload, Trash2, Globe, Link2, RefreshCw, Edit, Plus, X, Eye, EyeOff, ChevronDown, ArrowUp, ArrowDown, ChevronUp } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -13,6 +13,8 @@ import { useToast } from '@/hooks/use-toast';
 import { Separator } from '@/components/ui/separator';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { DEFAULT_MENU_CONFIG, type MenuItem, type MenuSection } from '../lib/defaultMenu';
+import * as mdiIcons from '@mdi/js';
 import { RssFeedSettings } from '@/components/RssFeedSettings';
 import { UserAdminSettings } from '@/components/UserAdminSettings';
 import { TransactionTypesSettings } from '@/components/TransactionTypesSettings';
@@ -21,6 +23,7 @@ import { EditSecurityDialog } from '@/components/EditSecurityDialog';
 import { apiFetch } from '@/lib/api';
 import { Badge } from '@/components/ui/badge';
 import { SearchableSelect } from '@/components/SearchableSelect';
+import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
 
 // Asset Categories settings editor
@@ -633,6 +636,132 @@ export default function SettingsPage() {
     }
   }, [appSettings.data]);
 
+  // Sidebar Menu Customization states
+  const [localMenuLayout, setLocalMenuLayout] = useState<MenuSection[]>([]);
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const [newMenuItem, setNewMenuItem] = useState({ label: '', icon: 'web', url: '', openInNewTab: false, sectionId: '' });
+
+  useEffect(() => {
+    if (appSettings.data) {
+      setLocalMenuLayout(appSettings.data.menuConfig || DEFAULT_MENU_CONFIG);
+    }
+  }, [appSettings.data]);
+
+  const handleSaveMenuLayout = async (newLayout: MenuSection[]) => {
+    setLocalMenuLayout(newLayout);
+    const newSettings = { ...appSettingsState, menuConfig: newLayout };
+    setAppSettingsState(newSettings);
+    try {
+      await apiFetch(`/db/appSettings/default`, {
+        method: 'PATCH',
+        body: JSON.stringify(newSettings)
+      });
+      localStorage.setItem('finney_app_settings', JSON.stringify(newSettings));
+      queryClient.invalidateQueries({ queryKey: ['appSettings'] });
+      toast({ title: 'Menu layout saved' });
+    } catch (e: any) {
+      toast({ title: 'Error saving menu layout', description: e.message, variant: 'destructive' });
+    }
+  };
+
+  const handleMoveSection = (index: number, direction: 'up' | 'down') => {
+    const newLayout = [...localMenuLayout];
+    const targetIndex = direction === 'up' ? index - 1 : index + 1;
+    if (targetIndex < 0 || targetIndex >= newLayout.length) return;
+    
+    const temp = newLayout[index];
+    newLayout[index] = newLayout[targetIndex];
+    newLayout[targetIndex] = temp;
+    
+    handleSaveMenuLayout(newLayout);
+  };
+
+  const handleMoveItem = (sectionIndex: number, itemIndex: number, direction: 'up' | 'down') => {
+    const newLayout = JSON.parse(JSON.stringify(localMenuLayout));
+    const section = newLayout[sectionIndex];
+    const targetIndex = direction === 'up' ? itemIndex - 1 : itemIndex + 1;
+    if (targetIndex < 0 || targetIndex >= section.items.length) return;
+    
+    const temp = section.items[itemIndex];
+    section.items[itemIndex] = section.items[targetIndex];
+    section.items[targetIndex] = temp;
+    
+    handleSaveMenuLayout(newLayout);
+  };
+
+  const handleUpdateItem = (sectionIndex: number, itemIndex: number, updates: Partial<MenuItem>) => {
+    const newLayout = JSON.parse(JSON.stringify(localMenuLayout));
+    const item = newLayout[sectionIndex].items[itemIndex];
+    Object.assign(item, updates);
+    setLocalMenuLayout(newLayout);
+  };
+
+  const handleSaveLayout = () => {
+    handleSaveMenuLayout(localMenuLayout);
+  };
+
+  const handleDeleteItem = (sectionIndex: number, itemIndex: number) => {
+    const newLayout = JSON.parse(JSON.stringify(localMenuLayout));
+    newLayout[sectionIndex].items.splice(itemIndex, 1);
+    handleSaveMenuLayout(newLayout);
+  };
+
+  const handleRestoreDefaults = async () => {
+    setLocalMenuLayout(DEFAULT_MENU_CONFIG);
+    const newSettings = { ...appSettingsState, menuConfig: null };
+    setAppSettingsState(newSettings);
+    try {
+      await apiFetch(`/db/appSettings/default`, {
+        method: 'PATCH',
+        body: JSON.stringify(newSettings)
+      });
+      localStorage.setItem('finney_app_settings', JSON.stringify(newSettings));
+      queryClient.invalidateQueries({ queryKey: ['appSettings'] });
+      toast({ title: 'Menu layout restored to defaults' });
+    } catch (e: any) {
+      toast({ title: 'Error restoring menu defaults', description: e.message, variant: 'destructive' });
+    }
+  };
+
+  const handleAddMenuItem = () => {
+    if (!newMenuItem.label || !newMenuItem.url || !newMenuItem.sectionId) {
+      toast({ title: 'Error', description: 'Label, URL, and Section are required', variant: 'destructive' });
+      return;
+    }
+
+    const newLayout = JSON.parse(JSON.stringify(localMenuLayout));
+    const section = newLayout.find((s: any) => s.id === newMenuItem.sectionId);
+    if (!section) return;
+
+    const cleanIcon = newMenuItem.icon.trim().replace(/^mdi-/, '');
+    const newItemId = 'custom-' + crypto.randomUUID().substring(0, 8);
+
+    section.items.push({
+      id: newItemId,
+      label: newMenuItem.label,
+      path: newMenuItem.openInNewTab ? newMenuItem.url : `/iframe/${newItemId}`,
+      icon: cleanIcon || 'web',
+      isCustom: true,
+      url: newMenuItem.url,
+      openInNewTab: newMenuItem.openInNewTab
+    });
+
+    handleSaveMenuLayout(newLayout);
+    setAddMenuOpen(false);
+    setNewMenuItem({ label: '', icon: 'web', url: '', openInNewTab: false, sectionId: '' });
+  };
+
+  function MdiIcon({ name, className }: { name: string; className?: string }) {
+    const cleanName = name.replace(/^mdi-/, '').replace(/-([a-z])/g, (g) => g[1].toUpperCase());
+    const key = 'mdi' + cleanName.charAt(0).toUpperCase() + cleanName.slice(1);
+    const path = (mdiIcons as any)[key] || mdiIcons.mdiHelpCircle;
+    return (
+      <svg viewBox="0 0 24 24" className={cn("h-4 w-4 shrink-0 fill-current", className)}>
+        <path d={path} />
+      </svg>
+    );
+  }
+
   const targetName = useMemo(() => {
     if (clearScope.type === 'portfolio' && clearScope.id) {
       return portfolios.find(p => p.id === clearScope.id)?.name || '';
@@ -853,8 +982,9 @@ export default function SettingsPage() {
       </div>
 
       <Tabs defaultValue="general">
-        <TabsList className="grid grid-cols-6 max-w-[850px]">
+        <TabsList className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-7 max-w-[950px] h-auto">
           <TabsTrigger value="general">General</TabsTrigger>
+          <TabsTrigger value="menu">Sidebar Menu</TabsTrigger>
           <TabsTrigger value="holdings">Holdings & Assets</TabsTrigger>
           <TabsTrigger value="investments">Investments</TabsTrigger>
           <TabsTrigger value="securities">Manage Securities</TabsTrigger>
@@ -1127,6 +1257,234 @@ export default function SettingsPage() {
               <p>RRSP limit: 18% of prior year earned income, up to $31,560 (2024).</p>
               <p>RESP lifetime contribution limit: $50,000 per beneficiary. CESG: 20% on first $2,500/yr = $500/yr, lifetime max $7,200.</p>
               <p className="text-[10px] italic">This app is for tracking purposes only. Consult a tax professional for official advice.</p>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        {/* SIDEBAR MENU CONFIGURATION */}
+        <TabsContent value="menu" className="mt-4 space-y-5">
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between flex-wrap gap-4">
+              <div>
+                <CardTitle className="text-lg">Sidebar Navigation Menu Configuration</CardTitle>
+                <CardDescription className="text-xs">Edit item labels, configure MDI icons, reorder sections/items, and add custom iframe links.</CardDescription>
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleRestoreDefaults}
+                className="text-rose-500 hover:text-rose-600 hover:bg-rose-50/10 flex items-center gap-1.5"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span>Restore Defaults</span>
+              </Button>
+            </CardHeader>
+            <CardContent className="space-y-6">
+              {/* Add custom item modal */}
+              <Dialog open={addMenuOpen} onOpenChange={setAddMenuOpen}>
+                <DialogContent className="max-w-[420px]">
+                  <DialogHeader>
+                    <DialogTitle>Add Custom Menu Item</DialogTitle>
+                  </DialogHeader>
+                  <div className="space-y-4 py-2 text-xs">
+                    <div className="space-y-1.5">
+                      <Label>Item Name / Label</Label>
+                      <Input
+                        placeholder="e.g. My Website"
+                        value={newMenuItem.label}
+                        onChange={(e) => setNewMenuItem({ ...newMenuItem, label: e.target.value })}
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label>MDI Icon (e.g. mdi-web or web)</Label>
+                      <Input
+                        placeholder="e.g. web, account, bank"
+                        value={newMenuItem.icon}
+                        onChange={(e) => setNewMenuItem({ ...newMenuItem, icon: e.target.value })}
+                      />
+                      <p className="text-[10px] text-muted-foreground">Type any valid Material Design Icon name. You can prefix with mdi- or omit it.</p>
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label>Target URL</Label>
+                      <Input
+                        placeholder="e.g. https://react.dev"
+                        value={newMenuItem.url}
+                        onChange={(e) => setNewMenuItem({ ...newMenuItem, url: e.target.value })}
+                      />
+                      <p className="text-[10px] text-muted-foreground">Note: Websites that restrict framing (X-Frame-Options) might fail to render inside the iframe. Use the "Open in New Tab" toggle below to open directly in a new tab.</p>
+                    </div>
+                    <div className="flex items-center justify-between border-t pt-3 mt-3">
+                      <div className="flex flex-col gap-0.5">
+                        <Label htmlFor="openInNewTabToggle" className="cursor-pointer font-semibold">Open in New Tab</Label>
+                        <span className="text-[10px] text-muted-foreground">Load directly in a new browser window instead of iframe.</span>
+                      </div>
+                      <Switch
+                        id="openInNewTabToggle"
+                        checked={newMenuItem.openInNewTab}
+                        onCheckedChange={(val) => setNewMenuItem({ ...newMenuItem, openInNewTab: val })}
+                      />
+                    </div>
+                  </div>
+                  <DialogFooter className="pt-3">
+                    <Button variant="outline" size="sm" onClick={() => setAddMenuOpen(false)}>Cancel</Button>
+                    <Button size="sm" onClick={handleAddMenuItem}>Add Menu Item</Button>
+                  </DialogFooter>
+                </DialogContent>
+              </Dialog>
+
+              <div className="space-y-6">
+                {localMenuLayout.map((section, sIdx) => (
+                  <div key={section.id} className="border border-border rounded-xl p-4 bg-card/30 space-y-4">
+                    <div className="flex items-center justify-between border-b pb-2">
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold text-xs text-foreground uppercase tracking-widest">{section.title}</span>
+                        <span className="text-[10px] text-muted-foreground font-mono bg-muted/60 px-1.5 py-0.5 rounded">ID: {section.id}</span>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="h-7 w-7"
+                          disabled={sIdx === 0}
+                          title="Move Section Up"
+                          onClick={() => handleMoveSection(sIdx, 'up')}
+                        >
+                          <ArrowUp className="h-3.5 w-3.5" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="h-7 w-7"
+                          disabled={sIdx === localMenuLayout.length - 1}
+                          title="Move Section Down"
+                          onClick={() => handleMoveSection(sIdx, 'down')}
+                        >
+                          <ArrowDown className="h-3.5 w-3.5" />
+                        </Button>
+                      </div>
+                    </div>
+
+                    <div className="space-y-2.5">
+                      {section.items && section.items.map((item, iIdx) => (
+                        <div key={item.id} className="flex items-center gap-3 p-3 rounded-lg border border-border/50 bg-background/50 text-xs">
+                          {/* Icon Preview */}
+                          <div className="w-8 h-8 rounded-md bg-muted/80 flex items-center justify-center text-muted-foreground shrink-0 border">
+                            <MdiIcon name={item.icon} className="h-4 w-4 fill-current" />
+                          </div>
+
+                          <div className="grid grid-cols-1 md:grid-cols-4 gap-3 flex-1 min-w-0">
+                            <div className="space-y-1">
+                              <Label className="text-[10px] text-muted-foreground">Item Name</Label>
+                              <Input
+                                value={item.label}
+                                className="h-8 text-xs"
+                                onChange={(e) => handleUpdateItem(sIdx, iIdx, { label: e.target.value })}
+                                onBlur={() => handleSaveLayout()}
+                              />
+                            </div>
+
+                            <div className="space-y-1">
+                              <Label className="text-[10px] text-muted-foreground">MDI Icon</Label>
+                              <Input
+                                value={item.icon}
+                                placeholder="e.g. home, cog"
+                                className="h-8 text-xs font-mono"
+                                onChange={(e) => handleUpdateItem(sIdx, iIdx, { icon: e.target.value })}
+                                onBlur={() => handleSaveLayout()}
+                              />
+                            </div>
+
+                            <div className="space-y-1 md:col-span-2">
+                              <Label className="text-[10px] text-muted-foreground">Path / Configured URL</Label>
+                              <Input
+                                value={item.isCustom ? item.url : item.path}
+                                disabled={!item.isCustom}
+                                className="h-8 text-xs font-mono"
+                                onChange={(e) => handleUpdateItem(sIdx, iIdx, item.isCustom ? { url: e.target.value } : {})}
+                                onBlur={() => handleSaveLayout()}
+                              />
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0 border-l pl-2">
+                            {item.isCustom && (
+                              <div className="flex items-center gap-1.5 mr-2">
+                                <Switch
+                                  checked={!!item.openInNewTab}
+                                  onCheckedChange={(val) => {
+                                    handleUpdateItem(sIdx, iIdx, {
+                                      openInNewTab: val,
+                                      path: val ? (item.url || '') : `/iframe/${item.id}`
+                                    });
+                                    // Save instantly for switches
+                                    const newLayout = JSON.parse(JSON.stringify(localMenuLayout));
+                                    newLayout[sIdx].items[iIdx].openInNewTab = val;
+                                    newLayout[sIdx].items[iIdx].path = val ? (item.url || '') : `/iframe/${item.id}`;
+                                    handleSaveMenuLayout(newLayout);
+                                  }}
+                                  id={`tab-${item.id}`}
+                                />
+                                <Label htmlFor={`tab-${item.id}`} className="text-[10px] whitespace-nowrap cursor-pointer">New Tab</Label>
+                              </div>
+                            )}
+
+                            <div className="flex flex-col gap-0.5">
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                className="h-6 w-6"
+                                disabled={iIdx === 0}
+                                title="Move Item Up"
+                                onClick={() => handleMoveItem(sIdx, iIdx, 'up')}
+                              >
+                                <ChevronUp className="h-3 w-3" />
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                className="h-6 w-6"
+                                disabled={iIdx === section.items.length - 1}
+                                title="Move Item Down"
+                                onClick={() => handleMoveItem(sIdx, iIdx, 'down')}
+                              >
+                                <ChevronDown className="h-3 w-3" />
+                              </Button>
+                            </div>
+
+                            {item.isCustom && (
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                className="h-7 w-7 text-rose-500 hover:text-rose-600 hover:bg-rose-50/10"
+                                title="Delete Custom Item"
+                                onClick={() => handleDeleteItem(sIdx, iIdx)}
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </Button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="border-t border-dashed border-border/80 pt-3 flex items-center justify-between">
+                      <span className="text-[11px] font-medium text-muted-foreground">Add custom links or pages to this section:</span>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          setNewMenuItem({ ...newMenuItem, sectionId: section.id });
+                          setAddMenuOpen(true);
+                        }}
+                        className="h-8 text-xs flex items-center gap-1.5"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        <span>Add Custom Link</span>
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
             </CardContent>
           </Card>
         </TabsContent>

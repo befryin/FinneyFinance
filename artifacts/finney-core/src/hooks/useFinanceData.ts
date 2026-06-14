@@ -31,6 +31,13 @@ export function useAppSettings() {
           console.error("Failed to parse rssFeeds:", e);
         }
       }
+      if (data && typeof data.menuConfig === 'string') {
+        try {
+          data.menuConfig = JSON.parse(data.menuConfig);
+        } catch (e) {
+          console.error("Failed to parse menuConfig:", e);
+        }
+      }
       return data;
     }),
     enabled: !!user,

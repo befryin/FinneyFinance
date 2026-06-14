@@ -177,6 +177,7 @@ export const appSettings = sqliteTable("app_settings", {
   fmpApiKey: text("fmp_api_key"),
   rssFeeds: text("rss_feeds"), // JSON array of RSS feeds { url, publisher }
   defaultExpenseAccountId: text("default_expense_account_id"),
+  menuConfig: text("menu_config"),
 });
 
 export const transactionTypes = sqliteTable("transaction_types", {

@@ -331,7 +331,17 @@ export default function Ledger() {
       } else if (categoryFilter === 'transfer') {
         res = res.filter(t => !!t.transferAccountId);
       } else {
-        res = res.filter(t => t.categoryId === categoryFilter);
+        const selectedCat = categories.find(c => c.id === categoryFilter);
+        if (selectedCat && selectedCat.group === selectedCat.name) {
+          res = res.filter(t => {
+            if (t.categoryId === categoryFilter) return true;
+            if (!t.categoryId) return false;
+            const cat = catMap.get(t.categoryId);
+            return cat && cat.group === selectedCat.group;
+          });
+        } else {
+          res = res.filter(t => t.categoryId === categoryFilter);
+        }
       }
     }
     if (payeeFilter !== 'all') {
@@ -1147,12 +1157,12 @@ export default function Ledger() {
                   <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
                 </Button>
               </PopoverTrigger>
-              <PopoverContent className="w-[200px] p-0" align="start">
-                <Command>
+              <PopoverContent className="w-[200px] p-0 resize overflow-hidden min-h-[200px] h-[350px] max-h-[80vh] flex flex-col" align="start">
+                <Command className="flex-1 flex flex-col h-full overflow-hidden">
                   <CommandInput placeholder="Search categories..." />
-                  <CommandList>
+                  <CommandList className="max-h-none flex-1">
                     <CommandEmpty>No category found.</CommandEmpty>
-                    <CommandGroup className="max-h-[300px] overflow-y-auto">
+                    <CommandGroup className="overflow-y-auto">
                       <CommandItem
                         value="all"
                         onSelect={() => {
@@ -1270,12 +1280,12 @@ export default function Ledger() {
                 <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
               </Button>
             </PopoverTrigger>
-            <PopoverContent className="w-[200px] p-0" align="start">
-              <Command>
+            <PopoverContent className="w-[200px] p-0 resize overflow-hidden min-h-[200px] h-[350px] max-h-[80vh] flex flex-col" align="start">
+              <Command className="flex-1 flex flex-col h-full overflow-hidden">
                 <CommandInput placeholder="Search payees..." />
-                <CommandList>
+                <CommandList className="max-h-none flex-1">
                   <CommandEmpty>No payee found.</CommandEmpty>
-                  <CommandGroup className="max-h-[300px] overflow-y-auto">
+                  <CommandGroup className="overflow-y-auto">
                     <CommandItem
                       value="all"
                       onSelect={() => {

@@ -110,8 +110,8 @@ export function SearchableSelect({
           <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent className="min-w-[var(--radix-popover-trigger-width)] max-w-[500px] w-[var(--radix-popover-trigger-width)] resize-x overflow-hidden p-0" align="start">
-        <Command shouldFilter={true}>
+      <PopoverContent className="min-w-[var(--radix-popover-trigger-width)] max-w-[500px] w-[var(--radix-popover-trigger-width)] resize overflow-hidden min-h-[200px] h-[350px] max-h-[80vh] p-0 flex flex-col" align="start">
+        <Command className="flex-1 flex flex-col h-full overflow-hidden" shouldFilter={true}>
           <CommandInput
             placeholder={searchPlaceholder}
             value={searchQuery}
@@ -126,7 +126,7 @@ export function SearchableSelect({
               }
             }}
           />
-          <CommandList>
+          <CommandList className="max-h-none flex-1">
             <CommandEmpty className="py-2 text-center text-sm">
               {allowCustom && searchQuery ? null : "No item found."}
             </CommandEmpty>

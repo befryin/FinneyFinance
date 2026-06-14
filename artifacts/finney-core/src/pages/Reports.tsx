@@ -764,10 +764,10 @@ export default function Reports() {
                   <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
                 </Button>
               </PopoverTrigger>
-              <PopoverContent className="w-64 p-0" align="start">
-                <Command>
+              <PopoverContent className="w-64 p-0 resize overflow-hidden min-h-[200px] h-[350px] max-h-[80vh] flex flex-col" align="start">
+                <Command className="flex-1 flex flex-col h-full overflow-hidden">
                   <CommandInput placeholder="Search accounts..." />
-                  <CommandList>
+                  <CommandList className="max-h-none flex-1">
                     <CommandEmpty>No account found.</CommandEmpty>
                     <CommandGroup>
                       <CommandItem
@@ -837,10 +837,10 @@ export default function Reports() {
                   <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
                 </Button>
               </PopoverTrigger>
-              <PopoverContent className="w-64 p-0" align="start">
-                <Command>
+              <PopoverContent className="w-64 p-0 resize overflow-hidden min-h-[200px] h-[350px] max-h-[80vh] flex flex-col" align="start">
+                <Command className="flex-1 flex flex-col h-full overflow-hidden">
                   <CommandInput placeholder="Search securities..." />
-                  <CommandList>
+                  <CommandList className="max-h-none flex-1">
                     <CommandEmpty>No security found.</CommandEmpty>
                     <CommandGroup>
                       <CommandItem

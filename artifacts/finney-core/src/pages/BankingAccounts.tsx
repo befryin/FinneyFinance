@@ -1,5 +1,6 @@
-import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports } from '../hooks/useFinanceData';
+import { useAccounts, useAccountPermissions } from '../hooks/useFinanceData';
 import { useFormDraft } from '../hooks/useFormDraft';
+import { useAuth } from '../contexts/AuthContext';
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { db, type Account } from '@/lib/db';
@@ -31,6 +32,16 @@ export default function BankingAccounts() {
   const queryClient = useQueryClient();
   const [accountDialog, setAccountDialog] = useState<{ open: boolean; editing?: Account }>({ open: false });
   const [accountForm, setAccountForm, clearDraft] = useFormDraft<AccountForm & { id?: string }>('finney_banking_draft', defaultAccountForm);
+
+  const { user } = useAuth();
+  const accountPermissionsQuery = useAccountPermissions();
+  const accountPermissions = accountPermissionsQuery.data || [];
+
+  const hasEditAccessForAccount = (accountId: string) => {
+    if (user?.role === 'admin') return true;
+    const perm = accountPermissions.find(p => p.accountId === accountId);
+    return perm?.permissionLevel === 'edit';
+  };
 
   const allAccounts = useAccounts().data || [];
   const accounts = allAccounts.filter(a => FINANCE_ACCOUNT_TYPES.includes(a.type as any));
@@ -89,9 +100,11 @@ export default function BankingAccounts() {
           <h1 className="text-xl sm:text-2xl font-bold">Everyday Banking</h1>
           <p className="text-muted-foreground text-sm">Manage your checking, savings, and credit cards</p>
         </div>
-        <Button onClick={openNewAccount} size="sm" className="w-full sm:w-auto">
-          <Plus className="h-4 w-4 mr-1" /> Add Account
-        </Button>
+        {user?.role === 'admin' && (
+          <Button onClick={openNewAccount} size="sm" className="w-full sm:w-auto">
+            <Plus className="h-4 w-4 mr-1" /> Add Account
+          </Button>
+        )}
       </div>
 
       <div className="grid grid-cols-1 gap-4">
@@ -129,12 +142,16 @@ export default function BankingAccounts() {
                     {acct.institution && <p className="text-xs text-muted-foreground">{acct.institution}</p>}
                   </div>
                   <div className="flex gap-1">
-                    <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => openEditAccount(acct)}>
-                      <Pencil className="h-3.5 w-3.5" />
-                    </Button>
-                    <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive" onClick={() => deleteAccount(acct.id)}>
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </Button>
+                    {hasEditAccessForAccount(acct.id) && (
+                      <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => openEditAccount(acct)}>
+                        <Pencil className="h-3.5 w-3.5" />
+                      </Button>
+                    )}
+                    {hasEditAccessForAccount(acct.id) && (
+                      <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive" onClick={() => deleteAccount(acct.id)}>
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    )}
                   </div>
                 </div>
                 <div className="mt-4 pt-4 border-t flex justify-between items-end">

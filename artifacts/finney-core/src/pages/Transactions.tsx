@@ -1,4 +1,4 @@
-import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useTransactionTypes, useAssetCategories } from '../hooks/useFinanceData';
+import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useTransactionTypes, useAssetCategories, useAccountPermissions } from '../hooks/useFinanceData';
 import { fetchQuotes, searchSymbols } from '../lib/marketData';
 import { useFormDraft } from '../hooks/useFormDraft';
 import { useQueryClient } from '@tanstack/react-query';
@@ -8,6 +8,7 @@ import { formatCurrency } from '@/lib/csvUtils';
 import { apiFetch } from '@/lib/api';
 import { calculateRunningBalances, getChronologicalOrder, sortTransactionsChronologically } from '@workspace/finance-logic';
 import { Link } from 'wouter';
+import { useAuth } from '../contexts/AuthContext';
 import { Plus, Pencil, Trash2, Search, Filter, ArrowUpDown, ChevronDown, ChevronUp, RefreshCw, Copy, Undo2, Check } from "lucide-react";
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -102,6 +103,16 @@ export default function Transactions() {
   const allTxQuery = useTransactions('all');
   const txTypesQuery = useTransactionTypes();
   const assetCategoriesQuery = useAssetCategories();
+  const accountPermissionsQuery = useAccountPermissions();
+
+  const { user } = useAuth();
+  const accountPermissions = accountPermissionsQuery.data || [];
+
+  const hasEditAccessForAccount = (accountId: string) => {
+    if (user?.role === 'admin') return true;
+    const perm = accountPermissions.find(p => p.accountId === accountId);
+    return perm?.permissionLevel === 'edit';
+  };
 
   const accounts = accountsQuery.data || [];
   const investmentAccounts = accounts.filter(a => !['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit', 'Expenses'].includes(a.type as string));
@@ -113,8 +124,10 @@ export default function Transactions() {
   const dynamicTxTypes = txTypes.map(t => t.name).sort();
 
   const investmentAccountOptions = useMemo(() => {
-    return investmentAccounts.map(a => ({ value: a.id, label: a.name }));
-  }, [investmentAccounts]);
+    return investmentAccounts
+      .filter(a => hasEditAccessForAccount(a.id))
+      .map(a => ({ value: a.id, label: a.name }));
+  }, [investmentAccounts, accountPermissions, user]);
 
   const bulkInvestmentAccountOptions = useMemo(() => {
     return [
@@ -124,8 +137,10 @@ export default function Transactions() {
   }, [investmentAccountOptions]);
 
   const dialogInvestmentAccountOptions = useMemo(() => {
-    return investmentAccounts.map(a => ({ value: a.id, label: `${a.name} (${a.currency})` }));
-  }, [investmentAccounts]);
+    return investmentAccounts
+      .filter(a => hasEditAccessForAccount(a.id))
+      .map(a => ({ value: a.id, label: `${a.name} (${a.currency})` }));
+  }, [investmentAccounts, accountPermissions, user]);
 
   const isLoading = accountsQuery.isLoading || securitiesQuery.isLoading || allTxQuery.isLoading || txTypesQuery.isLoading || assetCategoriesQuery.isLoading;
 
@@ -339,10 +354,11 @@ export default function Transactions() {
   }
 
   function toggleSelectAll() {
-    if (selectedIds.size === paged.length && paged.length > 0) {
+    const editablePaged = paged.filter(t => hasEditAccessForAccount(t.accountId));
+    if (selectedIds.size === editablePaged.length && editablePaged.length > 0) {
       setSelectedIds(new Set());
     } else {
-      setSelectedIds(new Set(paged.map(t => t.id)));
+      setSelectedIds(new Set(editablePaged.map(t => t.id)));
     }
   }
 
@@ -810,12 +826,16 @@ export default function Transactions() {
               Undo Last ({lastMutation.type})
             </Button>
           )}
-          <Button size="sm" variant="outline" asChild>
-            <Link href="/import">Import Transactions</Link>
-          </Button>
-          <Button size="sm" onClick={openNew} data-testid="button-add-transaction">
-            <Plus className="h-4 w-4 mr-1" /> Add Transaction
-          </Button>
+          {(!isFilteredBySingleAccount || (selectedAccount && hasEditAccessForAccount(selectedAccount.id))) && (
+            <Button size="sm" variant="outline" asChild>
+              <Link href="/import">Import Transactions</Link>
+            </Button>
+          )}
+          {(!isFilteredBySingleAccount || (selectedAccount && hasEditAccessForAccount(selectedAccount.id))) && (
+            <Button size="sm" onClick={openNew} data-testid="button-add-transaction">
+              <Plus className="h-4 w-4 mr-1" /> Add Transaction
+            </Button>
+          )}
         </div>
       </div>
 
@@ -988,7 +1008,15 @@ export default function Transactions() {
               <tr className="border-b border-border group">
                 <th className="text-center px-3 py-2.5 w-16">Actions</th>
                 <th className="px-3 py-2.5 w-10">
-                  <Checkbox checked={selectedIds.size === paged.length && paged.length > 0} onCheckedChange={toggleSelectAll} />
+                  <Checkbox 
+                    checked={
+                      (() => {
+                        const editablePaged = paged.filter(t => hasEditAccessForAccount(t.accountId));
+                        return selectedIds.size === editablePaged.length && editablePaged.length > 0;
+                      })()
+                    } 
+                    onCheckedChange={toggleSelectAll} 
+                  />
                 </th>
                 <th className="text-left px-3 py-2.5 text-xs font-medium text-muted-foreground cursor-pointer hover:text-foreground select-none" onClick={() => toggleSort('date')}>
                   <div className="flex items-center gap-1">Date {sortCol === 'date' ? (sortDir === 'asc' ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />) : <ArrowUpDown className="h-3 w-3 opacity-0 group-hover:opacity-50" />}</div>
@@ -1061,28 +1089,36 @@ export default function Transactions() {
                     t.status === 'imported' && "bg-cyan-50/50 hover:bg-cyan-100/50 dark:bg-cyan-950/10 dark:hover:bg-cyan-900/20"
                   )}>
                     <td className="px-2 py-2 text-center">
-                      <div className="flex items-center justify-center gap-0.5">
-                        {t.status === 'imported' && (
-                          <Button 
-                            variant="ghost" 
-                            size="icon" 
-                            className="h-7 w-7 text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 dark:hover:bg-emerald-950/20" 
-                            onClick={() => handleApproveInvestmentTxs([t.id])} 
-                            title="Approve Transaction"
-                          >
-                            <Check className="h-3.5 w-3.5" />
+                      {hasEditAccessForAccount(t.accountId) ? (
+                        <div className="flex items-center justify-center gap-0.5">
+                          {t.status === 'imported' && (
+                            <Button 
+                              variant="ghost" 
+                              size="icon" 
+                              className="h-7 w-7 text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 dark:hover:bg-emerald-950/20" 
+                              onClick={() => handleApproveInvestmentTxs([t.id])} 
+                              title="Approve Transaction"
+                            >
+                              <Check className="h-3.5 w-3.5" />
+                            </Button>
+                          )}
+                          <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => openEdit(t)} data-testid={`button-edit-tx-${t.id}`} title="Edit Transaction">
+                            <Pencil className="h-3.5 w-3.5" />
                           </Button>
-                        )}
-                        <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => openEdit(t)} data-testid={`button-edit-tx-${t.id}`} title="Edit Transaction">
-                          <Pencil className="h-3.5 w-3.5" />
-                        </Button>
-                        <Button variant="ghost" size="icon" className="h-7 w-7 text-blue-500 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/20" onClick={() => duplicateTx(t)} title="Duplicate Transaction">
-                          <Copy className="h-3.5 w-3.5" />
-                        </Button>
-                      </div>
+                          <Button variant="ghost" size="icon" className="h-7 w-7 text-blue-500 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/20" onClick={() => duplicateTx(t)} title="Duplicate Transaction">
+                            <Copy className="h-3.5 w-3.5" />
+                          </Button>
+                        </div>
+                      ) : (
+                        <span className="text-xs text-muted-foreground">View Only</span>
+                      )}
                     </td>
                     <td className="px-3 py-2">
-                      <Checkbox checked={selectedIds.has(t.id)} onCheckedChange={() => toggleSelect(t.id)} />
+                      {hasEditAccessForAccount(t.accountId) ? (
+                        <Checkbox checked={selectedIds.has(t.id)} onCheckedChange={() => toggleSelect(t.id)} />
+                      ) : (
+                        <div className="w-4 h-4" />
+                      )}
                     </td>
                     <td className="px-3 py-2 text-xs font-mono">{t.date.split('T')[0]}</td>
                     <td className="px-3 py-2 text-xs">{acct?.name || '—'}</td>
@@ -1140,9 +1176,13 @@ export default function Transactions() {
                     )}
                     <td className="px-3 py-2 text-xs text-muted-foreground">{t.distributionClassification || '—'}</td>
                     <td className="px-3 py-2 text-center">
-                      <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive hover:bg-destructive/10" onClick={() => deleteTx(t.id)} data-testid={`button-delete-tx-${t.id}`} title="Delete Transaction">
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
+                      {hasEditAccessForAccount(t.accountId) ? (
+                        <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive hover:bg-destructive/10" onClick={() => deleteTx(t.id)} data-testid={`button-delete-tx-${t.id}`} title="Delete Transaction">
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                      ) : (
+                        <span className="text-muted-foreground">—</span>
+                      )}
                     </td>
                   </tr>
                 );

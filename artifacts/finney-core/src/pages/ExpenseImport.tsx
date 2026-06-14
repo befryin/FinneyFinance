@@ -10,7 +10,8 @@ import { Badge } from '@/components/ui/badge';
 import { Progress } from '@/components/ui/progress';
 import { Checkbox } from '@/components/ui/checkbox';
 import { useToast } from '@/hooks/use-toast';
-import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports } from '../hooks/useFinanceData';
+import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useAccountPermissions } from '../hooks/useFinanceData';
+import { useAuth } from '../contexts/AuthContext';
 import { useQueryClient } from '@tanstack/react-query';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -92,6 +93,16 @@ export default function ExpenseImport() {
   const [sortConfig, setSortConfig] = useState<{ key: string; direction: 'asc' | 'desc' } | null>(null);
   const [createdCategories, setCreatedCategories] = useState<ExpenseCategory[]>([]);
 
+  const accountPermissionsQuery = useAccountPermissions();
+  const accountPermissions = accountPermissionsQuery.data || [];
+  const { user } = useAuth();
+
+  const hasEditAccessForAccount = (accountId: string) => {
+    if (user?.role === 'admin') return true;
+    const perm = accountPermissions.find(p => p.accountId === accountId);
+    return perm?.permissionLevel === 'edit';
+  };
+
   const accounts = useAccounts().data || [];
   const categories = useCategories().data || [];
   const rules = useRules().data || [];
@@ -118,8 +129,10 @@ export default function ExpenseImport() {
   }, [categories, createdCategories]);
 
   const bankingAccounts = useMemo(() => {
-    return (accounts || []).filter(a => ['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit', 'Expenses'].includes(a.type as string));
-  }, [accounts]);
+    return (accounts || [])
+      .filter(a => ['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit', 'Expenses'].includes(a.type as string))
+      .filter(a => hasEditAccessForAccount(a.id));
+  }, [accounts, accountPermissions, user]);
 
   const bankingAccountOptions = useMemo(() => {
     return bankingAccounts.map(a => ({ value: a.id, label: a.name }));

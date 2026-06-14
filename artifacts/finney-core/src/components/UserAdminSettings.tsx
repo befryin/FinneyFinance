@@ -10,6 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Trash2, UserPlus, KeyRound, ShieldAlert, Edit } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
+import { Checkbox } from "@/components/ui/checkbox";
 
 export function UserAdminSettings() {
   const { user } = useAuth();
@@ -31,6 +32,33 @@ export function UserAdminSettings() {
 
   const [rightsDialogOpen, setRightsDialogOpen] = useState(false);
   const [selectedUserId, setSelectedUserId] = useState<string>("");
+
+  const [selectedPortfolios, setSelectedPortfolios] = useState<Set<string>>(new Set());
+  const [selectedAccounts, setSelectedAccounts] = useState<Set<string>>(new Set());
+
+  useEffect(() => {
+    setSelectedPortfolios(new Set());
+    setSelectedAccounts(new Set());
+  }, [selectedUserId, rightsDialogOpen]);
+
+  const toggleSelectPortfolio = (pId: string) => {
+    setSelectedPortfolios(prev => {
+      const next = new Set(prev);
+      next.has(pId) ? next.delete(pId) : next.add(pId);
+      return next;
+    });
+  };
+
+  const toggleSelectAccount = (aId: string) => {
+    setSelectedAccounts(prev => {
+      const next = new Set(prev);
+      next.has(aId) ? next.delete(aId) : next.add(aId);
+      return next;
+    });
+  };
+
+  const investmentAccounts = accounts.filter(a => ['RRSP', 'TFSA', 'RESP', 'Non-Registered', 'LIRA', 'FHSA'].includes(a.type as string));
+  const bankingAccounts = accounts.filter(a => ['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit', 'Expenses'].includes(a.type as string));
 
   const loadData = async () => {
     if (user?.role !== 'admin') return;
@@ -149,6 +177,54 @@ export function UserAdminSettings() {
     }
   };
 
+  const handleBulkApplyPerms = async (level: string) => {
+    try {
+      if (selectedPortfolios.size > 0) {
+        for (const pId of Array.from(selectedPortfolios)) {
+          if (level === 'remove') {
+            await apiFetch(`/admin/permissions/portfolios`, {
+              method: 'DELETE',
+              body: JSON.stringify({ userId: selectedUserId, portfolioId: pId })
+            });
+          } else {
+            await apiFetch(`/admin/permissions/portfolios`, {
+              method: 'POST',
+              body: JSON.stringify({ userId: selectedUserId, portfolioId: pId, permissionLevel: level })
+            });
+          }
+        }
+      }
+      if (selectedAccounts.size > 0) {
+        for (const aId of Array.from(selectedAccounts)) {
+          if (level === 'remove') {
+            await apiFetch(`/admin/permissions`, {
+              method: 'DELETE',
+              body: JSON.stringify({ userId: selectedUserId, accountId: aId })
+            });
+          } else {
+            await apiFetch(`/admin/permissions`, {
+              method: 'POST',
+              body: JSON.stringify({ userId: selectedUserId, accountId: aId, permissionLevel: level })
+            });
+          }
+        }
+      }
+      
+      // Refresh permissions
+      const ap = await apiFetch("/admin/permissions");
+      const pp = await apiFetch("/admin/permissions/portfolios");
+      setAccountPerms(ap);
+      setPortfolioPerms(pp);
+      
+      // Clear selections
+      setSelectedPortfolios(new Set());
+      setSelectedAccounts(new Set());
+      toast({ title: 'Permissions updated successfully' });
+    } catch (e: any) {
+      toast({ title: 'Error updating permissions', description: e.message, variant: 'destructive' });
+    }
+  };
+
   return (
     <Card>
       <CardHeader className="pb-2 flex flex-row items-center justify-between">
@@ -258,12 +334,41 @@ export function UserAdminSettings() {
             <p className="text-sm text-muted-foreground">Standard users only see data they have 'View' or 'Edit' access to. Admins automatically have access to everything.</p>
             
             <div className="space-y-4">
-              <h3 className="font-semibold border-b pb-1">Portfolios</h3>
+              <h3 className="font-semibold border-b pb-1 text-sm text-foreground flex items-center justify-between">
+                <span>Portfolios</span>
+                {portfolios.length > 0 && (
+                  <Button
+                    variant="link"
+                    className="h-auto p-0 text-xs text-blue-500 font-normal"
+                    onClick={() => {
+                      const allIds = portfolios.map(p => p.id);
+                      setSelectedPortfolios(prev => {
+                        const allSelected = allIds.every(id => prev.has(id));
+                        if (allSelected) {
+                          const next = new Set(prev);
+                          allIds.forEach(id => next.delete(id));
+                          return next;
+                        } else {
+                          return new Set([...Array.from(prev), ...allIds]);
+                        }
+                      });
+                    }}
+                  >
+                    Select All
+                  </Button>
+                )}
+              </h3>
               {portfolios.map(p => {
                 const currentPerm = portfolioPerms.find(x => x.userId === selectedUserId && x.portfolioId === p.id);
                 return (
                   <div key={p.id} className="flex items-center justify-between">
-                    <span className="text-sm font-medium">{p.name}</span>
+                    <div className="flex items-center gap-2">
+                      <Checkbox 
+                        checked={selectedPortfolios.has(p.id)} 
+                        onCheckedChange={() => toggleSelectPortfolio(p.id)}
+                      />
+                      <span className="text-sm font-medium">{p.name}</span>
+                    </div>
                     <Select value={currentPerm?.permissionLevel || "none"} onValueChange={(v) => handleTogglePortfolioPerm(p.id, v === 'none' ? null : v)}>
                       <SelectTrigger className="w-[120px] h-8 text-xs"><SelectValue/></SelectTrigger>
                       <SelectContent>
@@ -279,12 +384,41 @@ export function UserAdminSettings() {
             </div>
 
             <div className="space-y-4">
-              <h3 className="font-semibold border-b pb-1">Accounts</h3>
-              {accounts.map(a => {
+              <h3 className="font-semibold border-b pb-1 text-sm text-foreground flex items-center justify-between">
+                <span>Investment Accounts</span>
+                {investmentAccounts.length > 0 && (
+                  <Button
+                    variant="link"
+                    className="h-auto p-0 text-xs text-blue-500 font-normal"
+                    onClick={() => {
+                      const allIds = investmentAccounts.map(a => a.id);
+                      setSelectedAccounts(prev => {
+                        const allSelected = allIds.every(id => prev.has(id));
+                        if (allSelected) {
+                          const next = new Set(prev);
+                          allIds.forEach(id => next.delete(id));
+                          return next;
+                        } else {
+                          return new Set([...Array.from(prev), ...allIds]);
+                        }
+                      });
+                    }}
+                  >
+                    Select All
+                  </Button>
+                )}
+              </h3>
+              {investmentAccounts.map(a => {
                 const currentPerm = accountPerms.find(x => x.userId === selectedUserId && x.accountId === a.id);
                 return (
-                  <div key={a.id} className="flex items-center justify-between pl-4">
-                    <span className="text-sm">{a.name} <span className="text-xs text-muted-foreground">({a.type})</span></span>
+                  <div key={a.id} className="flex items-center justify-between pl-2">
+                    <div className="flex items-center gap-2">
+                      <Checkbox 
+                        checked={selectedAccounts.has(a.id)} 
+                        onCheckedChange={() => toggleSelectAccount(a.id)}
+                      />
+                      <span className="text-sm">{a.name} <span className="text-xs text-muted-foreground">({a.type})</span></span>
+                    </div>
                     <Select value={currentPerm?.permissionLevel || "none"} onValueChange={(v) => handleToggleAccountPerm(a.id, v === 'none' ? null : v)}>
                       <SelectTrigger className="w-[120px] h-8 text-xs"><SelectValue/></SelectTrigger>
                       <SelectContent>
@@ -296,9 +430,80 @@ export function UserAdminSettings() {
                   </div>
                 )
               })}
-              {accounts.length === 0 && <p className="text-xs text-muted-foreground">No accounts found.</p>}
+              {investmentAccounts.length === 0 && <p className="text-xs text-muted-foreground pl-2">No investment accounts found.</p>}
             </div>
 
+            <div className="space-y-4">
+              <h3 className="font-semibold border-b pb-1 text-sm text-foreground flex items-center justify-between">
+                <span>Banking Accounts</span>
+                {bankingAccounts.length > 0 && (
+                  <Button
+                    variant="link"
+                    className="h-auto p-0 text-xs text-blue-500 font-normal"
+                    onClick={() => {
+                      const allIds = bankingAccounts.map(a => a.id);
+                      setSelectedAccounts(prev => {
+                        const allSelected = allIds.every(id => prev.has(id));
+                        if (allSelected) {
+                          const next = new Set(prev);
+                          allIds.forEach(id => next.delete(id));
+                          return next;
+                        } else {
+                          return new Set([...Array.from(prev), ...allIds]);
+                        }
+                      });
+                    }}
+                  >
+                    Select All
+                  </Button>
+                )}
+              </h3>
+              {bankingAccounts.map(a => {
+                const currentPerm = accountPerms.find(x => x.userId === selectedUserId && x.accountId === a.id);
+                return (
+                  <div key={a.id} className="flex items-center justify-between pl-2">
+                    <div className="flex items-center gap-2">
+                      <Checkbox 
+                        checked={selectedAccounts.has(a.id)} 
+                        onCheckedChange={() => toggleSelectAccount(a.id)}
+                      />
+                      <span className="text-sm">{a.name} <span className="text-xs text-muted-foreground">({a.type})</span></span>
+                    </div>
+                    <Select value={currentPerm?.permissionLevel || "none"} onValueChange={(v) => handleToggleAccountPerm(a.id, v === 'none' ? null : v)}>
+                      <SelectTrigger className="w-[120px] h-8 text-xs"><SelectValue/></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="none">No Access</SelectItem>
+                        <SelectItem value="view">View Only</SelectItem>
+                        <SelectItem value="edit">Can Edit</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )
+              })}
+              {bankingAccounts.length === 0 && <p className="text-xs text-muted-foreground pl-2">No banking accounts found.</p>}
+            </div>
+
+            {(selectedPortfolios.size > 0 || selectedAccounts.size > 0) && (
+              <div className="bg-muted border rounded-lg p-3 flex items-center justify-between gap-3 sticky bottom-0 z-50 shadow-md">
+                <span className="text-xs font-semibold">
+                  {selectedPortfolios.size > 0 && `${selectedPortfolios.size} Portfolios `}
+                  {selectedPortfolios.size > 0 && selectedAccounts.size > 0 && 'and '}
+                  {selectedAccounts.size > 0 && `${selectedAccounts.size} Accounts `}
+                  selected
+                </span>
+                <Select onValueChange={handleBulkApplyPerms} value="placeholder">
+                  <SelectTrigger className="w-[140px] h-8 text-xs bg-background">
+                    <SelectValue placeholder="Set access..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="placeholder" disabled>Set access...</SelectItem>
+                    <SelectItem value="remove">No Access</SelectItem>
+                    <SelectItem value="view">View Only</SelectItem>
+                    <SelectItem value="edit">Can Edit</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
           </div>
         </DialogContent>
       </Dialog>

@@ -12,7 +12,8 @@ import { Input } from '@/components/ui/input';
 import { Progress } from '@/components/ui/progress';
 import { Checkbox } from '@/components/ui/checkbox';
 import { useToast } from '@/hooks/use-toast';
-import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useAssetCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useTransactionTypes } from '../hooks/useFinanceData';
+import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useAssetCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useTransactionTypes, useAccountPermissions } from '../hooks/useFinanceData';
+import { useAuth } from '../contexts/AuthContext';
 import { useQueryClient } from '@tanstack/react-query';
 import { cn } from '@/lib/utils';
 import { searchSymbols, inferAssetAllocations, type SearchResult } from '@/lib/marketData';
@@ -125,12 +126,23 @@ export default function ImportPage() {
   const [resolveData, setResolveData] = useState<Partial<ParsedRow>>({});
   const [nameConflicts, setNameConflicts] = useState<Record<string, { dbName: string, csvName: string, update: boolean }>>({});
 
+  const accountPermissionsQuery = useAccountPermissions();
+  const accountPermissions = accountPermissionsQuery.data || [];
+  const { user } = useAuth();
+
+  const hasEditAccessForAccount = (accountId: string) => {
+    if (user?.role === 'admin') return true;
+    const perm = accountPermissions.find(p => p.accountId === accountId);
+    return perm?.permissionLevel === 'edit';
+  };
+
   const accountsData = useAccounts().data || [];
   const accounts = [...accountsData]; 
 
   const eligibleAccounts = useMemo(() => {
-    return (accounts || []).filter(a => importMode === 'investment' ? !['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit', 'Expenses'].includes(a.type as string) : ['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit', 'Expenses'].includes(a.type as string));
-  }, [accounts, importMode]);
+    const list = (accounts || []).filter(a => importMode === 'investment' ? !['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit', 'Expenses'].includes(a.type as string) : ['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit', 'Expenses'].includes(a.type as string));
+    return list.filter(a => hasEditAccessForAccount(a.id));
+  }, [accounts, importMode, accountPermissions, user]);
 
   const eligibleAccountOptions = useMemo(() => {
     return eligibleAccounts.map(a => ({ value: a.id, label: `${a.name} (${a.type})` }));
@@ -1482,6 +1494,7 @@ export default function ImportPage() {
                         <SelectContent>
                           {(accounts || [])
                             .filter(a => !['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit', 'Expenses'].includes(a.type as string))
+                            .filter(a => hasEditAccessForAccount(a.id))
                             .map(a => <SelectItem key={a.id} value={a.id}>{a.name} ({a.type})</SelectItem>)}
                         </SelectContent>
                       </Select>

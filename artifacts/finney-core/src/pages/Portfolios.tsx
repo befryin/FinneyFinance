@@ -1,7 +1,8 @@
-import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useAppSettings } from '../hooks/useFinanceData';
+import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useAppSettings, useAccountPermissions, usePortfolioPermissions } from '../hooks/useFinanceData';
 import { useState, useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, useLocation } from 'wouter';
+import { useAuth } from '../contexts/AuthContext';
 import { fetchQuotes } from '@/lib/marketData';
 import { db, type Portfolio, type Account } from '@/lib/db';
 import { formatCurrency } from '@/lib/csvUtils';
@@ -41,6 +42,7 @@ const defaultAccountForm: AccountForm = {
 
 export default function Portfolios() {
   const { toast } = useToast();
+  const { user } = useAuth();
   const [_, setLocation] = useLocation();
   const [showFullNumbers, setShowFullNumbers] = useShowFullNumbers();
   const [isBlurred, setIsBlurred] = useState(() => {
@@ -127,6 +129,23 @@ export default function Portfolios() {
 
   const portfolios = usePortfolios().data || [];
   const accounts = useAccounts().data || [];
+  const accountPermissions = useAccountPermissions().data || [];
+  const portfolioPermissions = usePortfolioPermissions().data || [];
+  const holdings = useHoldings().data || [];
+  const prices = usePrices().data || [];
+  const securities = useSecurities().data || [];
+
+  const hasEditAccessForAccount = (accountId: string) => {
+    if (user?.role === 'admin') return true;
+    const perm = accountPermissions.find(p => p.accountId === accountId);
+    return perm?.permissionLevel === 'edit';
+  };
+
+  const hasEditAccessForPortfolio = (portfolioId: string) => {
+    if (user?.role === 'admin') return true;
+    const perm = portfolioPermissions.find(p => p.portfolioId === portfolioId);
+    return perm?.permissionLevel === 'edit';
+  };
 
   const accountHasData = async (accountId: string): Promise<boolean> => {
     try {
@@ -161,9 +180,23 @@ export default function Portfolios() {
     }
     return false;
   };
-  const holdings = useHoldings().data || [];
-  const prices = usePrices().data || [];
-  const securities = useSecurities().data || [];
+
+  const [dataPresence, setDataPresence] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    if (!accounts || accounts.length === 0) return;
+    const checkAll = async () => {
+      const presence: Record<string, boolean> = {};
+      for (const acc of accounts) {
+        presence[`account-${acc.id}`] = await accountHasData(acc.id);
+      }
+      for (const port of portfolios) {
+        presence[`portfolio-${port.id}`] = await portfolioHasData(port.id);
+      }
+      setDataPresence(presence);
+    };
+    checkAll();
+  }, [accounts, portfolios, holdings]);
 
   const priceMap = new Map((prices || []).map(p => [p.symbol, p]));
   const secMap = new Map((securities || []).map(s => [s.id, s]));
@@ -455,9 +488,11 @@ export default function Portfolios() {
           </div>
           <p className="text-muted-foreground text-sm">Manage portfolios and accounts</p>
         </div>
-        <Button onClick={openNewPortfolio} size="sm" data-testid="button-new-portfolio">
-          <Plus className="h-4 w-4 mr-1" /> New Portfolio
-        </Button>
+        {user?.role === 'admin' && (
+          <Button onClick={openNewPortfolio} size="sm" data-testid="button-new-portfolio">
+            <Plus className="h-4 w-4 mr-1" /> New Portfolio
+          </Button>
+        )}
       </div>
 
       {(selectedPortfolios.size > 0 || selectedAccounts.size > 0) && (
@@ -489,19 +524,25 @@ export default function Portfolios() {
               <CardHeader className="pb-3 border-b border-border/40">
                 <div className="flex items-start justify-between gap-4">
                   <div className="flex items-center gap-3">
-                    <Checkbox checked={selectedPortfolios.has(portfolio.id)} onCheckedChange={() => toggleSelectPortfolio(portfolio.id)} />
+                    {hasEditAccessForPortfolio(portfolio.id) && (
+                      <Checkbox checked={selectedPortfolios.has(portfolio.id)} onCheckedChange={() => toggleSelectPortfolio(portfolio.id)} />
+                    )}
                     <div>
                       <CardTitle className="text-base font-bold truncate max-w-[150px]">{portfolio.name}</CardTitle>
                       {portfolio.description && <p className="text-xs text-muted-foreground line-clamp-1">{portfolio.description}</p>}
                     </div>
                   </div>
                   <div className="flex gap-0.5">
-                    <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => openEditPortfolio(portfolio)} data-testid={`button-edit-portfolio-${portfolio.id}`}>
-                      <Pencil className="h-3.5 w-3.5" />
-                    </Button>
-                    <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive hover:text-destructive" onClick={() => deletePortfolio(portfolio.id)} data-testid={`button-delete-portfolio-${portfolio.id}`}>
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </Button>
+                    {hasEditAccessForPortfolio(portfolio.id) && (
+                      <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => openEditPortfolio(portfolio)} data-testid={`button-edit-portfolio-${portfolio.id}`}>
+                        <Pencil className="h-3.5 w-3.5" />
+                      </Button>
+                    )}
+                    {hasEditAccessForPortfolio(portfolio.id) && !dataPresence[`portfolio-${portfolio.id}`] && (
+                      <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive hover:text-destructive" onClick={() => deletePortfolio(portfolio.id)} data-testid={`button-delete-portfolio-${portfolio.id}`}>
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    )}
                   </div>
                 </div>
               </CardHeader>
@@ -533,15 +574,19 @@ export default function Portfolios() {
                             className="p-2.5 rounded-md bg-muted/40 border border-border/50 hover:bg-muted/60 transition-colors flex flex-col gap-2">
                             <div className="flex items-start justify-between">
                               <div className="flex items-center gap-2 max-w-[70%]">
-                                <Checkbox checked={selectedAccounts.has(acct.id)} onCheckedChange={() => toggleSelectAccount(acct.id)} />
+                                {hasEditAccessForAccount(acct.id) && (
+                                  <Checkbox checked={selectedAccounts.has(acct.id)} onCheckedChange={() => toggleSelectAccount(acct.id)} />
+                                )}
                                 <div className="truncate">
                                   <div className="flex items-center gap-1.5 flex-wrap">
                                     <p className="text-xs font-semibold hover:text-primary transition-colors truncate">
                                       <Link href={isBanking ? `/ledger?account=${acct.id}` : `/transactions?account=${acct.id}`}>{acct.name}</Link>
                                     </p>
-                                    <Link href={isBanking ? `/import-expenses?account=${acct.id}` : `/import?account=${acct.id}`} className="text-[10px] text-blue-500 hover:text-blue-600 dark:text-blue-400 dark:hover:text-blue-300 font-semibold underline">
-                                      Import
-                                    </Link>
+                                    {hasEditAccessForAccount(acct.id) && (
+                                      <Link href={isBanking ? `/import-expenses?account=${acct.id}` : `/import?account=${acct.id}`} className="text-[10px] text-blue-500 hover:text-blue-600 dark:text-blue-400 dark:hover:text-blue-300 font-semibold underline">
+                                        Import
+                                      </Link>
+                                    )}
                                   </div>
                                   <p className="text-[10px] text-muted-foreground truncate">
                                     {acct.institution ? `${acct.institution} · ` : ''}
@@ -551,12 +596,16 @@ export default function Portfolios() {
                                 </div>
                               </div>
                               <div className="flex gap-0.5">
-                                <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => openEditAccount(acct)} data-testid={`button-edit-account-${acct.id}`}>
-                                  <Pencil className="h-3 w-3" />
-                                </Button>
-                                <Button variant="ghost" size="icon" className="h-6 w-6 text-destructive hover:bg-destructive/10" onClick={() => deleteAccount(acct.id)} data-testid={`button-delete-account-${acct.id}`}>
-                                  <Trash2 className="h-3 w-3" />
-                                </Button>
+                                {hasEditAccessForAccount(acct.id) && (
+                                  <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => openEditAccount(acct)} data-testid={`button-edit-account-${acct.id}`}>
+                                    <Pencil className="h-3 w-3" />
+                                  </Button>
+                                )}
+                                {hasEditAccessForAccount(acct.id) && !dataPresence[`account-${acct.id}`] && (
+                                  <Button variant="ghost" size="icon" className="h-6 w-6 text-destructive hover:bg-destructive/10" onClick={() => deleteAccount(acct.id)} data-testid={`button-delete-account-${acct.id}`}>
+                                    <Trash2 className="h-3 w-3" />
+                                  </Button>
+                                )}
                               </div>
                             </div>
                             
@@ -573,9 +622,11 @@ export default function Portfolios() {
                   </div>
                 </div>
                 
-                <Button variant="outline" size="sm" className="w-full mt-3 h-8 text-xs border-dashed border-2 hover:border-solid" onClick={() => openNewAccount(portfolio.id)} data-testid={`button-add-account-${portfolio.id}`}>
-                  <Plus className="h-3.5 w-3.5 mr-1" /> Add Account
-                </Button>
+                {hasEditAccessForPortfolio(portfolio.id) && (
+                  <Button variant="outline" size="sm" className="w-full mt-3 h-8 text-xs border-dashed border-2 hover:border-solid" onClick={() => openNewAccount(portfolio.id)} data-testid={`button-add-account-${portfolio.id}`}>
+                    <Plus className="h-3.5 w-3.5 mr-1" /> Add Account
+                  </Button>
+                )}
               </CardContent>
             </Card>
           );

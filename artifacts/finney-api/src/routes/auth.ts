@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import crypto from "crypto";
+import { requireAuth } from "../middlewares/auth";
 
 const router = Router();
 const JWT_SECRET = process.env.JWT_SECRET || "fallback_super_secret_dev_key";
@@ -100,6 +101,30 @@ router.get("/me", async (req, res) => {
   } catch (err) {
     res.status(401).json({ error: "Invalid token" });
   }
+});
+
+router.post("/change-password", requireAuth, async (req: any, res) => {
+  const { currentPassword, newPassword } = req.body;
+  if (!currentPassword || !newPassword) {
+    res.status(400).json({ error: "Current and new password required" });
+    return;
+  }
+
+  const [user] = await db.select().from(users).where(eq(users.id, req.user.id));
+  if (!user) {
+    res.status(404).json({ error: "User not found" });
+    return;
+  }
+
+  const isValid = await bcrypt.compare(currentPassword, user.passwordHash);
+  if (!isValid) {
+    res.status(400).json({ error: "Invalid current password" });
+    return;
+  }
+
+  const hash = await bcrypt.hash(newPassword, 10);
+  await db.update(users).set({ passwordHash: hash }).where(eq(users.id, req.user.id));
+  res.json({ success: true });
 });
 
 export default router;

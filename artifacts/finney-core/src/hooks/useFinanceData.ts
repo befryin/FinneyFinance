@@ -191,3 +191,23 @@ export function useCdsTaxBreakdowns() {
     staleTime: STALE.static,
   });
 }
+
+export function useAccountPermissions() {
+  const { user } = useAuth();
+  return useQuery({
+    queryKey: ["accountPermissions"],
+    queryFn: () => apiFetch("/db/accountPermissions") as Promise<{id: string, userId: string, accountId: string, permissionLevel: 'view' | 'edit'}[]>,
+    enabled: !!user,
+    staleTime: STALE.static,
+  });
+}
+
+export function usePortfolioPermissions() {
+  const { user } = useAuth();
+  return useQuery({
+    queryKey: ["portfolioPermissions"],
+    queryFn: () => apiFetch("/db/portfolioPermissions") as Promise<{id: string, userId: string, portfolioId: string, permissionLevel: 'view' | 'edit'}[]>,
+    enabled: !!user,
+    staleTime: STALE.static,
+  });
+}

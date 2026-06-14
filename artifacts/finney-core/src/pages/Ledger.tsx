@@ -1,5 +1,6 @@
-import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports } from '../hooks/useFinanceData';
+import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useAccountPermissions } from '../hooks/useFinanceData';
 import { useFormDraft } from '../hooks/useFormDraft';
+import { useAuth } from '../contexts/AuthContext';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState, useMemo, useEffect, useCallback } from 'react';
 import { db, type LedgerTransaction, type LedgerSplit } from '@/lib/db';
@@ -97,6 +98,16 @@ export default function Ledger() {
   const [statementDate, setStatementDate] = useState(new Date().toISOString().split('T')[0]);
   const [statementEndingBalance, setStatementEndingBalance] = useState('');
   const [reconcileClearedIds, setReconcileClearedIds] = useState<Set<string>>(new Set());
+
+  const accountPermissionsQuery = useAccountPermissions();
+  const accountPermissions = accountPermissionsQuery.data || [];
+  const { user } = useAuth();
+
+  const hasEditAccessForAccount = (accountId: string) => {
+    if (user?.role === 'admin') return true;
+    const perm = accountPermissions.find(p => p.accountId === accountId);
+    return perm?.permissionLevel === 'edit';
+  };
 
   const accounts = useAccounts().data || [];
   const categories = useCategories().data || [];
@@ -284,8 +295,9 @@ export default function Ledger() {
   const bulkAccountOptions = useMemo(() => {
     return accounts
       .filter(a => ['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit', 'Expenses'].includes(a.type as string))
+      .filter(a => hasEditAccessForAccount(a.id))
       .map(a => ({ value: a.id, label: `${a.name} (${a.type})` }));
-  }, [accounts]);
+  }, [accounts, accountPermissions, user]);
 
   const filterAccountOptions = useMemo(() => {
     return [
@@ -295,8 +307,10 @@ export default function Ledger() {
   }, [bankingAccounts]);
 
   const dialogAccountOptions = useMemo(() => {
-    return bankingAccounts.map(a => ({ value: a.id, label: `${a.name} (${a.currency})` }));
-  }, [bankingAccounts]);
+    return bankingAccounts
+      .filter(a => hasEditAccessForAccount(a.id))
+      .map(a => ({ value: a.id, label: `${a.name} (${a.currency})` }));
+  }, [bankingAccounts, accountPermissions, user]);
 
 
   const filteredTx = useMemo(() => {
@@ -578,19 +592,19 @@ export default function Ledger() {
   }, []);
 
   const toggleSelectAll = useCallback(() => {
-    const allFilteredIds = filteredTx.map(t => t.id);
-    const isAllSelected = allFilteredIds.length > 0 && allFilteredIds.every(id => selectedTxIds.has(id));
+    const editableFilteredIds = filteredTx.filter(t => hasEditAccessForAccount(t.accountId)).map(t => t.id);
+    const isAllSelected = editableFilteredIds.length > 0 && editableFilteredIds.every(id => selectedTxIds.has(id));
     
     setSelectedTxIds(prev => {
       const next = new Set(prev);
       if (isAllSelected) {
-        allFilteredIds.forEach(id => next.delete(id));
+        editableFilteredIds.forEach(id => next.delete(id));
       } else {
-        allFilteredIds.forEach(id => next.add(id));
+        editableFilteredIds.forEach(id => next.add(id));
       }
       return next;
     });
-  }, [filteredTx, selectedTxIds]);
+  }, [filteredTx, selectedTxIds, accountPermissions, user]);
 
   const handleBulkUpdate = async () => {
     const idsToEdit = filteredTx.filter(t => selectedTxIds.has(t.id)).map(t => t.id);
@@ -956,8 +970,16 @@ export default function Ledger() {
     }
   }
 
-  const isAllSelected = filteredTx.length > 0 && filteredTx.every(t => selectedTxIds.has(t.id));
-  const isSomeSelected = !isAllSelected && filteredTx.some(t => selectedTxIds.has(t.id));
+  const isAllSelected = useMemo(() => {
+    const editable = filteredTx.filter(t => hasEditAccessForAccount(t.accountId));
+    return editable.length > 0 && editable.every(t => selectedTxIds.has(t.id));
+  }, [filteredTx, selectedTxIds, accountPermissions, user]);
+
+  const isSomeSelected = useMemo(() => {
+    const editable = filteredTx.filter(t => hasEditAccessForAccount(t.accountId));
+    const isAll = editable.length > 0 && editable.every(t => selectedTxIds.has(t.id));
+    return !isAll && editable.some(t => selectedTxIds.has(t.id));
+  }, [filteredTx, selectedTxIds, accountPermissions, user]);
 
   return (
     <div className="p-4 sm:p-6 space-y-4 sm:space-y-5 flex-1 min-h-0 flex flex-col">
@@ -990,20 +1012,24 @@ export default function Ledger() {
           )}
 
           {/* Primary Action */}
-          <Button onClick={openNew} size="sm" className="bg-primary hover:bg-primary/95 text-primary-foreground font-semibold flex items-center gap-1">
-            <Plus className="h-4 w-4" /> Add Transaction
-          </Button>
+          {(accountFilter === 'all' || hasEditAccessForAccount(accountFilter)) && (
+            <Button onClick={openNew} size="sm" className="bg-primary hover:bg-primary/95 text-primary-foreground font-semibold flex items-center gap-1">
+              <Plus className="h-4 w-4" /> Add Transaction
+            </Button>
+          )}
 
-          <Button size="sm" variant="outline" asChild>
-            <Link href="/import">Import Transactions</Link>
-          </Button>
+          {(accountFilter === 'all' || hasEditAccessForAccount(accountFilter)) && (
+            <Button size="sm" variant="outline" asChild>
+              <Link href="/import">Import Transactions</Link>
+            </Button>
+          )}
 
           <Button
             size="sm"
             variant="outline"
             onClick={() => setReconcileOpen(true)}
-            disabled={accountFilter === 'all'}
-            title={accountFilter === 'all' ? "Select a single account to reconcile" : "Reconcile account"}
+            disabled={accountFilter === 'all' || !hasEditAccessForAccount(accountFilter)}
+            title={accountFilter === 'all' ? "Select a single account to reconcile" : !hasEditAccessForAccount(accountFilter) ? "You do not have permission to reconcile this account" : "Reconcile account"}
           >
             Reconcile
           </Button>
@@ -1026,18 +1052,22 @@ export default function Ledger() {
               >
                 <Download className="h-4 w-4 text-muted-foreground" /> Export Expenses CSV
               </DropdownMenuItem>
-              <DropdownMenuItem
-                onClick={() => setRenamePayeeDialog({ open: true })}
-                className="flex items-center gap-2 cursor-pointer text-sm"
-              >
-                <Pencil className="h-4 w-4 text-muted-foreground" /> Rename Payee
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                onClick={handleOpenDeduplicate}
-                className="flex items-center gap-2 cursor-pointer text-sm"
-              >
-                <ArrowRightLeft className="h-4 w-4 text-muted-foreground" /> De-duplicate
-              </DropdownMenuItem>
+              {(accountFilter === 'all' || hasEditAccessForAccount(accountFilter)) && (
+                <DropdownMenuItem
+                  onClick={() => setRenamePayeeDialog({ open: true })}
+                  className="flex items-center gap-2 cursor-pointer text-sm"
+                >
+                  <Pencil className="h-4 w-4 text-muted-foreground" /> Rename Payee
+                </DropdownMenuItem>
+              )}
+              {(accountFilter === 'all' || hasEditAccessForAccount(accountFilter)) && (
+                <DropdownMenuItem
+                  onClick={handleOpenDeduplicate}
+                  className="flex items-center gap-2 cursor-pointer text-sm"
+                >
+                  <ArrowRightLeft className="h-4 w-4 text-muted-foreground" /> De-duplicate
+                </DropdownMenuItem>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
@@ -1652,37 +1682,41 @@ export default function Ledger() {
                     t.status === 'imported' && "bg-cyan-50/50 hover:bg-cyan-100/50 dark:bg-cyan-950/10 dark:hover:bg-cyan-900/20"
                   )}>
                     <td className="px-4 py-3 text-center">
-                      <div className="flex items-center justify-center gap-1">
-                        <Checkbox 
-                          checked={selectedTxIds.has(t.id)} 
-                          onCheckedChange={() => toggleSelect(t.id)}
-                          aria-label="Select row"
-                        />
-                        {t.status === 'imported' && (
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="h-7 w-7 text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 dark:hover:bg-emerald-950/20"
-                            onClick={() => handleApproveTxs([t.id])}
-                            title="Approve"
-                          >
-                            <Check className="h-3.5 w-3.5" />
+                      {hasEditAccessForAccount(t.accountId) ? (
+                        <div className="flex items-center justify-center gap-1">
+                          <Checkbox 
+                            checked={selectedTxIds.has(t.id)} 
+                            onCheckedChange={() => toggleSelect(t.id)}
+                            aria-label="Select row"
+                          />
+                          {t.status === 'imported' && (
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="h-7 w-7 text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 dark:hover:bg-emerald-950/20"
+                              onClick={() => handleApproveTxs([t.id])}
+                              title="Approve"
+                            >
+                              <Check className="h-3.5 w-3.5" />
+                            </Button>
+                          )}
+                          <Button variant="ghost" size="icon" className="h-7 w-7 opacity-0 group-hover:opacity-100 transition-opacity" onClick={() => {
+                              if ((t as any).isSplitItem) {
+                                 const parent = transactions.find(x => x.id === (t as any).originalTransactionId);
+                                 if (parent) openEdit(parent);
+                              } else {
+                                 openEdit(t);
+                              }
+                            }} title="Edit">
+                            <Pencil className="h-3.5 w-3.5" />
                           </Button>
-                        )}
-                        <Button variant="ghost" size="icon" className="h-7 w-7 opacity-0 group-hover:opacity-100 transition-opacity" onClick={() => {
-                            if ((t as any).isSplitItem) {
-                               const parent = transactions.find(x => x.id === (t as any).originalTransactionId);
-                               if (parent) openEdit(parent);
-                            } else {
-                               openEdit(t);
-                            }
-                          }} title="Edit">
-                          <Pencil className="h-3.5 w-3.5" />
-                        </Button>
-                        <Button variant="ghost" size="icon" className="h-7 w-7 text-blue-500 hover:text-blue-600 opacity-0 group-hover:opacity-100 transition-opacity" onClick={() => duplicateTx(t)} title="Duplicate">
-                          <Copy className="h-3.5 w-3.5" />
-                        </Button>
-                      </div>
+                          <Button variant="ghost" size="icon" className="h-7 w-7 text-blue-500 hover:text-blue-600 opacity-0 group-hover:opacity-100 transition-opacity" onClick={() => duplicateTx(t)} title="Duplicate">
+                            <Copy className="h-3.5 w-3.5" />
+                          </Button>
+                        </div>
+                      ) : (
+                        <span className="text-xs text-muted-foreground">View Only</span>
+                      )}
                     </td>
                     <td className="px-4 py-3 text-center whitespace-nowrap">
                       {t.status === 'reconciled' ? (
@@ -1729,9 +1763,13 @@ export default function Ledger() {
                       </td>
                     )}
                     <td className="px-4 py-3 text-right">
-                      <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive opacity-0 group-hover:opacity-100 transition-opacity" onClick={() => remove(t)}>
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
+                      {hasEditAccessForAccount(t.accountId) ? (
+                        <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive opacity-0 group-hover:opacity-100 transition-opacity" onClick={() => remove(t)}>
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                      ) : (
+                        <span className="text-muted-foreground">—</span>
+                      )}
                     </td>
                   </tr>
                 );

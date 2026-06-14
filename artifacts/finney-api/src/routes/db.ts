@@ -1,7 +1,7 @@
 import { Router } from "express";
 import * as schema from "@workspace/db";
 import { db } from "@workspace/db";
-import { eq, inArray, and, getTableColumns } from "drizzle-orm";
+import { eq, inArray, and, or, getTableColumns } from "drizzle-orm";
 import { requireAuth, AuthRequest } from "../middlewares/auth";
 import crypto from "crypto";
 
@@ -105,8 +105,28 @@ router.get("/:table", async (req: AuthRequest, res) => {
       filters.push(inArray(table.accountId, allowedIds));
     }
     
-    // Auto-apply RLS for tables with portfolioId (or the portfolios table itself)
-    if (req.user?.role !== 'admin' && table.portfolioId) {
+    // Auto-apply RLS for accounts table
+    if (req.user?.role !== 'admin' && tableParam === 'accounts') {
+      const allowedPortIds = await getAllowedPortfolioIds(req.user!.id);
+      const allowedAcctIds = await getAllowedAccountIds(req.user!.id);
+      
+      const portfolioFilter = allowedPortIds.length > 0 ? inArray(table.portfolioId, allowedPortIds) : null;
+      const accountFilter = allowedAcctIds.length > 0 ? inArray(table.id, allowedAcctIds) : null;
+      
+      if (portfolioFilter && accountFilter) {
+        filters.push(or(portfolioFilter, accountFilter));
+      } else if (portfolioFilter) {
+        filters.push(portfolioFilter);
+      } else if (accountFilter) {
+        filters.push(accountFilter);
+      } else {
+        res.json([]);
+        return;
+      }
+    }
+    
+    // Auto-apply RLS for tables with portfolioId (excluding accounts table) or the portfolios table itself
+    if (req.user?.role !== 'admin' && table.portfolioId && tableParam !== 'accounts') {
       const allowedIds = await getAllowedPortfolioIds(req.user!.id);
       if (allowedIds.length === 0) {
         res.json([]);
@@ -176,12 +196,23 @@ router.get("/:table", async (req: AuthRequest, res) => {
 // Helper to check edit access
 async function checkEditAccess(req: any, table: any, bodyOrId: any) {
   if (req.user?.role === 'admin') return true;
-  if (!table.accountId && !table.portfolioId && req.params?.table !== 'portfolios') return true; // Global tables allow edit by anyone for now
+
+  const tableName = req.params?.table;
+  // Block non-admins from modifying global config / auth tables
+  if (['accountPermissions', 'portfolioPermissions', 'users', 'appSettings'].includes(tableName)) {
+    return false;
+  }
+  
+  if (!table.accountId && !table.portfolioId && tableName !== 'portfolios') return true; // Global tables allow edit by anyone for now
   
   // Check account access
   let accountIdToCheck = bodyOrId.accountId;
   // Check portfolio access
   let portfolioIdToCheck = bodyOrId.portfolioId;
+  
+  if (tableName === 'accounts' && bodyOrId.id) {
+    accountIdToCheck = bodyOrId.id;
+  }
   
   if (!accountIdToCheck && !portfolioIdToCheck && bodyOrId.id) {
     // We are deleting or patching, need to find the record first
@@ -190,9 +221,10 @@ async function checkEditAccess(req: any, table: any, bodyOrId: any) {
     if (record) {
       accountIdToCheck = record.accountId;
       portfolioIdToCheck = record.portfolioId;
-      if (req.params?.table === 'portfolios') portfolioIdToCheck = record.id;
+      if (tableName === 'portfolios') portfolioIdToCheck = record.id;
+      if (tableName === 'accounts') accountIdToCheck = record.id;
     }
-  } else if (req.params?.table === 'portfolios' && bodyOrId.id) {
+  } else if (tableName === 'portfolios' && bodyOrId.id) {
      portfolioIdToCheck = bodyOrId.id;
   }
   
@@ -225,7 +257,7 @@ router.post("/:table", async (req: AuthRequest, res) => {
     const tableParam = req.params.table as string;
     const table = getTable(tableParam);
     if (!(await checkEditAccess(req, table, req.body))) {
-      res.status(403).json({ error: "Forbidden" });
+      res.status(403).json({ error: "You do not have edit permission for this account or portfolio" });
       return;
     }
     const serializedBody = serializeStringColumns(table, req.body);
@@ -250,7 +282,7 @@ router.post("/:table/bulk", async (req: AuthRequest, res) => {
     const table = getTable(tableParam);
     if (Array.isArray(req.body) && req.body.length > 0) {
       if (!(await checkEditAccess(req, table, req.body[0]))) {
-        res.status(403).json({ error: "Forbidden" });
+        res.status(403).json({ error: "You do not have edit permission for this account or portfolio" });
         return;
       }
       const normalizedPayload = normalizeBulkPayload(table, req.body);
@@ -274,7 +306,7 @@ router.put("/:table/bulk", async (req: AuthRequest, res) => {
     const table = getTable(tableParam);
     if (Array.isArray(req.body) && req.body.length > 0) {
       if (!(await checkEditAccess(req, table, req.body[0]))) {
-        res.status(403).json({ error: "Forbidden" });
+        res.status(403).json({ error: "You do not have edit permission for this account or portfolio" });
         return;
       }
       const ids = req.body.map(item => item.id).filter(Boolean);
@@ -303,7 +335,7 @@ router.patch("/:table/:id", async (req: AuthRequest, res) => {
     const tableParam = req.params.table as string;
     const table = getTable(tableParam);
     if (!(await checkEditAccess(req, table, { id: req.params.id }))) {
-      res.status(403).json({ error: "Forbidden" });
+      res.status(403).json({ error: "You do not have edit permission for this account or portfolio" });
       return;
     }
 
@@ -334,7 +366,7 @@ router.delete("/:table/:id", async (req: AuthRequest, res) => {
     const tableParam = req.params.table as string;
     const table = getTable(tableParam);
     if (!(await checkEditAccess(req, table, { id: req.params.id }))) {
-      res.status(403).json({ error: "Forbidden" });
+      res.status(403).json({ error: "You do not have edit permission for this account or portfolio" });
       return;
     }
 
@@ -371,7 +403,7 @@ router.delete("/:table", async (req: AuthRequest, res) => {
         !req.query.portfolioId_in &&
         !(tableParam === 'ledgerSplits' && (req.query.transactionId || req.query.transactionId_in))
     ) {
-      res.status(403).json({ error: "Forbidden" });
+      res.status(403).json({ error: "You do not have permission to modify this table globally" });
       return;
     }
     
@@ -386,7 +418,7 @@ router.delete("/:table", async (req: AuthRequest, res) => {
         const accountIds = Array.from(new Set(txs.map(t => t.accountId)));
         for (const accountId of accountIds) {
           if (!(await checkEditAccess(req, table, { accountId }))) {
-            res.status(403).json({ error: "Forbidden" });
+            res.status(403).json({ error: "You do not have edit permission for this account or portfolio" });
             return;
           }
         }
@@ -402,7 +434,7 @@ router.delete("/:table", async (req: AuthRequest, res) => {
       if (txs.length > 0) {
         const accountId = txs[0].accountId;
         if (!(await checkEditAccess(req, table, { accountId }))) {
-          res.status(403).json({ error: "Forbidden" });
+          res.status(403).json({ error: "You do not have edit permission for this account or portfolio" });
           return;
         }
       }
@@ -411,14 +443,14 @@ router.delete("/:table", async (req: AuthRequest, res) => {
     // Check access if accountId is passed
     if (req.query.accountId) {
         if (!(await checkEditAccess(req, table, { accountId: req.query.accountId }))) {
-          res.status(403).json({ error: "Forbidden" });
+          res.status(403).json({ error: "You do not have edit permission for this account or portfolio" });
           return;
         }
     }
     // Check access if portfolioId is passed
     if (req.query.portfolioId) {
         if (!(await checkEditAccess(req, table, { portfolioId: req.query.portfolioId }))) {
-          res.status(403).json({ error: "Forbidden" });
+          res.status(403).json({ error: "You do not have edit permission for this account or portfolio" });
           return;
         }
     }
@@ -427,7 +459,7 @@ router.delete("/:table", async (req: AuthRequest, res) => {
         const accountIds = (req.query.accountId_in as string).split(',');
         for (const accountId of accountIds) {
             if (!(await checkEditAccess(req, table, { accountId }))) {
-              res.status(403).json({ error: "Forbidden" });
+              res.status(403).json({ error: "You do not have edit permission for this account or portfolio" });
               return;
             }
         }
@@ -437,7 +469,7 @@ router.delete("/:table", async (req: AuthRequest, res) => {
         const portfolioIds = (req.query.portfolioId_in as string).split(',');
         for (const portfolioId of portfolioIds) {
             if (!(await checkEditAccess(req, table, { portfolioId }))) {
-              res.status(403).json({ error: "Forbidden" });
+              res.status(403).json({ error: "You do not have edit permission for this account or portfolio" });
               return;
             }
         }

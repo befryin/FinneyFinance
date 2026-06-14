@@ -2,6 +2,7 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { db } from '@/lib/db';
 import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useAssetCategories, useAppSettings } from '../hooks/useFinanceData';
+import { useAuth } from '../contexts/AuthContext';
 import { AlertTriangle, Download, Upload, Trash2, Globe, Link2, RefreshCw, Edit, Plus, X, Eye, EyeOff, ChevronDown } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -506,8 +507,103 @@ function HoldingsBreakdownSettings() {
   );
 }
 
-export default function SettingsPage() {
+function ChangePasswordForm() {
   const { toast } = useToast();
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [isSaving, setIsSaving] = useState(false);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentPassword || !newPassword || !confirmPassword) {
+      toast({ title: 'All fields are required', variant: 'destructive' });
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      toast({ title: 'New passwords do not match', variant: 'destructive' });
+      return;
+    }
+    setIsSaving(true);
+    try {
+      await apiFetch('/auth/change-password', {
+        method: 'POST',
+        body: JSON.stringify({ currentPassword, newPassword })
+      });
+      toast({ title: 'Password updated successfully' });
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+    } catch (err: any) {
+      toast({ title: 'Error updating password', description: err.message || 'Action failed', variant: 'destructive' });
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  return (
+    <form onSubmit={handleSubmit} className="space-y-4">
+      <div className="space-y-1.5">
+        <Label htmlFor="current-password">Current Password</Label>
+        <Input 
+          id="current-password" 
+          type="password" 
+          value={currentPassword} 
+          onChange={e => setCurrentPassword(e.target.value)} 
+          required 
+        />
+      </div>
+      <div className="space-y-1.5">
+        <Label htmlFor="new-password">New Password</Label>
+        <Input 
+          id="new-password" 
+          type="password" 
+          value={newPassword} 
+          onChange={e => setNewPassword(e.target.value)} 
+          required 
+        />
+      </div>
+      <div className="space-y-1.5">
+        <Label htmlFor="confirm-password">Confirm New Password</Label>
+        <Input 
+          id="confirm-password" 
+          type="password" 
+          value={confirmPassword} 
+          onChange={e => setConfirmPassword(e.target.value)} 
+          required 
+        />
+      </div>
+      <Button type="submit" disabled={isSaving} className="w-full">
+        {isSaving ? 'Updating...' : 'Update Password'}
+      </Button>
+    </form>
+  );
+}
+
+export default function SettingsPage() {
+  const { user } = useAuth();
+  const { toast } = useToast();
+  
+  if (user?.role !== 'admin') {
+    return (
+      <div className="p-6 space-y-6 max-w-md mx-auto">
+        <div>
+          <h1 className="text-2xl font-bold">Settings</h1>
+          <p className="text-muted-foreground text-sm">Manage your profile and password</p>
+        </div>
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Change Password</CardTitle>
+            <CardDescription className="text-xs">Update your password below</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <ChangePasswordForm />
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
+
   const queryClient = useQueryClient();
   const [clearDialog, setClearDialog] = useState(false);
   const [clearScope, setClearScope] = useState<{type: '' | 'all' | 'portfolio' | 'account', id?: string}>({type: ''});

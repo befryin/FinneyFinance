@@ -25,7 +25,8 @@ const INCOME_TYPES = ['Dividend', 'Interest', 'Capital Gain Distribution', 'Retu
 export default function Reports() {
   const [activeTab, setActiveTab] = useState('allocation');
   const [portfolioFilter, setPortfolioFilter] = useState('all');
-  const [accountFilter, setAccountFilter] = useState('all');
+  const [accountFilter, setAccountFilter] = useState<string[]>([]);
+  const [accountsOpen, setAccountsOpen] = useState(false);
   const [securityFilter, setSecurityFilter] = useState('all');
   const [securitiesOpen, setSecuritiesOpen] = useState(false);
   const [incomeType, setIncomeType] = useState('all');
@@ -45,7 +46,7 @@ export default function Reports() {
     const secId = params.get('security');
     if (secId) setSecurityFilter(secId);
     const accId = params.get('account');
-    if (accId) setAccountFilter(accId);
+    if (accId) setAccountFilter(accId.split(',').filter(Boolean));
     const portId = params.get('portfolio');
     if (portId) setPortfolioFilter(portId);
   }, []);
@@ -127,23 +128,26 @@ export default function Reports() {
   });
 
   // Validate active account filter under selected portfolio
-  const activeAccountFilter = useMemo(() => {
-    if (accountFilter === 'all') return 'all';
-    const isValid = filteredAccounts.some(a => a.id === accountFilter);
-    return isValid ? accountFilter : 'all';
+  const validAccountFilter = useMemo(() => {
+    if (accountFilter.length === 0) return [];
+    return accountFilter.filter(id => filteredAccounts.some(a => a.id === id));
   }, [accountFilter, filteredAccounts]);
 
   // Automatically reset state if it becomes invalid on portfolio change
   useEffect(() => {
-    if (accountFilter !== 'all' && activeAccountFilter === 'all') {
-      setAccountFilter('all');
+    if (accountFilter.length > 0 && validAccountFilter.length === 0) {
+      setAccountFilter([]);
+    } else if (accountFilter.length !== validAccountFilter.length) {
+      setAccountFilter(validAccountFilter);
     }
-  }, [accountFilter, activeAccountFilter]);
+  }, [accountFilter, validAccountFilter]);
 
   const filteredAccountIds = useMemo(() => {
-    const list = filteredAccounts.filter(a => activeAccountFilter === 'all' || a.id === activeAccountFilter);
-    return new Set(list.map(a => a.id));
-  }, [filteredAccounts, activeAccountFilter]);
+    if (validAccountFilter.length === 0) {
+      return new Set(filteredAccounts.map(a => a.id));
+    }
+    return new Set(validAccountFilter);
+  }, [filteredAccounts, validAccountFilter]);
 
   const filteredHoldings = (holdings || []).filter(h => filteredAccountIds.has(h.accountId));
 
@@ -247,7 +251,7 @@ export default function Reports() {
   const assetData = Array.from(allocationByAsset.entries()).map(([name, value]) => ({ name, value }));
 
   const acctTypeData = (['RRSP', 'TFSA', 'RESP', 'Non-Registered', 'LIRA', 'FHSA'] as const).map(type => {
-    const accts = filteredAccounts.filter(a => a.type === type && (activeAccountFilter === 'all' || a.id === activeAccountFilter));
+    const accts = filteredAccounts.filter(a => a.type === type && filteredAccountIds.has(a.id));
     const value = accts.reduce((sum, a) => {
       const hs = holdingDetails.filter(h => h.accountId === a.id);
       const holdingsSum = hs.reduce((s, h) => s + h.baseMarket, 0);
@@ -666,8 +670,31 @@ export default function Reports() {
 
   // Enrich open lots with current price
   const enrichedLots = filteredOpenLots.map(lot => {
+    const sec = securities.find(s => s.symbol === lot.symbol);
     const price = priceMap.get(lot.symbol);
-    const currentPrice = price?.price ?? lot.costPerShare;
+    let currentPrice = price?.price ?? lot.costPerShare;
+
+    // Convert currentPrice from the security's price currency to homeCurrency
+    // lot.totalCost is already in homeCurrency (transactions were pre-converted)
+    if (price && sec) {
+      const priceCcy = price.currency || sec.currency;
+      if (priceCcy !== homeCurrency) {
+        const rate = usdCadRate || 1;
+        if (homeCurrency === 'CAD' && priceCcy === 'USD') {
+          currentPrice *= rate;
+        } else if (homeCurrency === 'USD' && priceCcy === 'CAD') {
+          currentPrice /= rate;
+        }
+      }
+    } else if (sec && sec.currency !== homeCurrency) {
+      const rate = usdCadRate || 1;
+      if (homeCurrency === 'CAD' && sec.currency === 'USD') {
+        currentPrice *= rate;
+      } else if (homeCurrency === 'USD' && sec.currency === 'CAD') {
+        currentPrice /= rate;
+      }
+    }
+
     const marketValue = lot.sharesRemaining * currentPrice;
     const unrealizedGain = marketValue - lot.totalCost;
     const unrealizedPct = lot.totalCost > 0 ? (unrealizedGain / lot.totalCost) * 100 : 0;
@@ -719,15 +746,75 @@ export default function Reports() {
 
           <div className="flex flex-col gap-1">
             <span className="text-[10px] uppercase font-bold text-muted-foreground tracking-wider">Account</span>
-            <Select value={accountFilter} onValueChange={setAccountFilter}>
-              <SelectTrigger className="w-44 h-9">
-                <SelectValue placeholder="All Accounts" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All Accounts</SelectItem>
-                {filteredAccounts.map(a => <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>)}
-              </SelectContent>
-            </Select>
+            <Popover open={accountsOpen} onOpenChange={setAccountsOpen}>
+              <PopoverTrigger asChild>
+                <Button
+                  variant="outline"
+                  role="combobox"
+                  aria-expanded={accountsOpen}
+                  className="w-48 h-9 justify-between text-left font-normal text-sm"
+                >
+                  <span className="truncate">
+                    {accountFilter.length === 0
+                      ? 'All Accounts'
+                      : accountFilter.length === 1
+                        ? (filteredAccounts.find(a => a.id === accountFilter[0])?.name || 'Account')
+                        : `${accountFilter.length} accounts`}
+                  </span>
+                  <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent className="w-64 p-0" align="start">
+                <Command>
+                  <CommandInput placeholder="Search accounts..." />
+                  <CommandList>
+                    <CommandEmpty>No account found.</CommandEmpty>
+                    <CommandGroup>
+                      <CommandItem
+                        value="__all__"
+                        onSelect={() => {
+                          setAccountFilter([]);
+                          setAccountsOpen(false);
+                        }}
+                      >
+                        <Check
+                          className={cn(
+                            "mr-2 h-4 w-4",
+                            accountFilter.length === 0 ? "opacity-100" : "opacity-0"
+                          )}
+                        />
+                        All Accounts
+                      </CommandItem>
+                      {filteredAccounts.map(a => (
+                        <CommandItem
+                          key={a.id}
+                          value={`${a.name} ${a.type}`}
+                          onSelect={() => {
+                            setAccountFilter(prev => {
+                              if (prev.includes(a.id)) {
+                                return prev.filter(id => id !== a.id);
+                              }
+                              return [...prev, a.id];
+                            });
+                          }}
+                        >
+                          <Check
+                            className={cn(
+                              "mr-2 h-4 w-4",
+                              accountFilter.includes(a.id) ? "opacity-100" : "opacity-0"
+                            )}
+                          />
+                          <span className="truncate">
+                            <span className="font-medium">{a.name}</span>
+                            <span className="text-muted-foreground ml-1 text-xs">({a.type})</span>
+                          </span>
+                        </CommandItem>
+                      ))}
+                    </CommandGroup>
+                  </CommandList>
+                </Command>
+              </PopoverContent>
+            </Popover>
           </div>
 
           <div className="flex flex-col gap-1">

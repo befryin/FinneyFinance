@@ -667,6 +667,39 @@ export default function Ledger() {
     }
   };
 
+  const handleBulkDelete = async () => {
+    const idsToDelete = filteredTx.filter(t => selectedTxIds.has(t.id)).map(t => t.id);
+    if (idsToDelete.length === 0) return;
+
+    if (!confirm(`Are you sure you want to delete ${idsToDelete.length} transactions?`)) return;
+
+    try {
+      const splitTxIds = transactions.filter(t => idsToDelete.includes(t.id) && t.isSplit).map(t => t.id);
+      
+      if (splitTxIds.length > 0) {
+        for (let i = 0; i < splitTxIds.length; i += 200) {
+          const chunk = splitTxIds.slice(i, i + 200);
+          await db.ledgerSplits.where('transactionId').anyOf(chunk).delete();
+        }
+      }
+
+      for (let i = 0; i < idsToDelete.length; i += 200) {
+        const chunk = idsToDelete.slice(i, i + 200);
+        await db.ledgerTransactions.where('id').anyOf(chunk).delete();
+      }
+
+      toast({ title: `Successfully deleted ${idsToDelete.length} transactions` });
+      await queryClient.invalidateQueries({ queryKey: ['ledgerTransactions'] });
+      await queryClient.invalidateQueries({ queryKey: ['ledgerSplits'] });
+      await queryClient.invalidateQueries({ queryKey: ['accounts'] });
+      
+      setSelectedTxIds(new Set());
+    } catch (err: any) {
+      console.error("Bulk delete failed:", err);
+      toast({ title: 'Failed to bulk delete transactions', description: err.message, variant: 'destructive' });
+    }
+  };
+
   const handleApproveTxs = async (ids: string[]) => {
     try {
       const updated = transactions
@@ -1519,6 +1552,15 @@ export default function Ledger() {
               disabled={filteredTx.filter(t => selectedTxIds.has(t.id)).length === 0}
             >
               Change Sign (+/-)
+            </Button>
+            <Button
+              variant="destructive"
+              size="sm"
+              className="h-8"
+              onClick={handleBulkDelete}
+              disabled={filteredTx.filter(t => selectedTxIds.has(t.id)).length === 0}
+            >
+              Delete Selected ({filteredTx.filter(t => selectedTxIds.has(t.id)).length})
             </Button>
             {filteredTx.filter(t => selectedTxIds.has(t.id) && t.status === 'imported').length > 0 && (
               <Button

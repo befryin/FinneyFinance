@@ -43,6 +43,36 @@ function CustomizedAxisTick(props: any) {
   );
 }
 
+const CustomTooltip = ({ active, payload, label }: any) => {
+  if (active && payload && payload.length) {
+    const spending = payload[0]?.payload?.amount || 0;
+    const income = payload[0]?.payload?.income || 0;
+    const gap = income - spending;
+    const isPositive = gap >= 0;
+
+    return (
+      <div className="bg-background border border-border p-3 rounded-lg shadow-md space-y-1.5 text-xs">
+        <p className="font-semibold text-foreground border-b pb-1 mb-1">{label.replace('\n', ' ')}</p>
+        <div className="flex justify-between gap-8">
+          <span className="text-muted-foreground">Spending:</span>
+          <span className="font-mono font-medium text-rose-600 dark:text-rose-400">{formatCurrency(spending)}</span>
+        </div>
+        <div className="flex justify-between gap-8">
+          <span className="text-muted-foreground">Income:</span>
+          <span className="font-mono font-medium text-emerald-600 dark:text-emerald-400">{formatCurrency(income)}</span>
+        </div>
+        <div className="flex justify-between gap-8 border-t border-border/50 pt-1.5 mt-1.5 font-semibold">
+          <span className="text-muted-foreground">Gap:</span>
+          <span className={cn("font-mono", isPositive ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400")}>
+            {isPositive ? '+' : ''}{formatCurrency(gap)}
+          </span>
+        </div>
+      </div>
+    );
+  }
+  return null;
+};
+
 export default function ExpenseReports() {
   const [timeFilter, setTimeFilter] = useState<'thisMonth' | 'lastMonth' | 'thisYear' | 'lastYear' | 'ytd' | 'all' | 'custom'>('ytd');
   const [customStartDate, setCustomStartDate] = useState<string>('');
@@ -355,8 +385,11 @@ export default function ExpenseReports() {
 
   const spendingTrendsData = useMemo(() => {
     let txs = transactions || [];
+    let invTxs = investmentTxs || [];
+
     if (trendsSelectedAccountId !== 'all') {
       txs = txs.filter(t => t.accountId === trendsSelectedAccountId);
+      invTxs = invTxs.filter(t => t.accountId === trendsSelectedAccountId);
     }
     
     const isMatched = (tCategoryId: string | null | undefined) => {
@@ -372,8 +405,6 @@ export default function ExpenseReports() {
       }
       return true;
     };
-
-    txs = txs.filter(t => !t.transferAccountId);
 
     const now = new Date();
     const currentYear = now.getFullYear();
@@ -416,7 +447,7 @@ export default function ExpenseReports() {
       groupByFormat = diffDays <= 60 ? 'day' : 'month';
     }
 
-    const trendMap = new Map<string, number>();
+    const trendMap = new Map<string, { spending: number; income: number }>();
 
     if (groupByFormat === 'day') {
       const start = startDate ? new Date(startDate) : new Date(currentYear, currentMonth, 1);
@@ -429,7 +460,7 @@ export default function ExpenseReports() {
         const mm = String(curr.getMonth() + 1).padStart(2, '0');
         const dd = String(curr.getDate()).padStart(2, '0');
         const dayStr = `${yyyy}-${mm}-${dd}`;
-        trendMap.set(dayStr, 0);
+        trendMap.set(dayStr, { spending: 0, income: 0 });
         curr.setDate(curr.getDate() + 1);
         iterations++;
       }
@@ -444,22 +475,28 @@ export default function ExpenseReports() {
         const yyyy = curr.getFullYear();
         const mm = String(curr.getMonth() + 1).padStart(2, '0');
         const monthStr = `${yyyy}-${mm}`;
-        trendMap.set(monthStr, 0);
+        trendMap.set(monthStr, { spending: 0, income: 0 });
         curr.setMonth(curr.getMonth() + 1);
         iterations++;
       }
     }
 
     for (const t of txs) {
+      if (t.transferAccountId) continue;
       const dateStr = t.date.split('T')[0];
       const key = groupByFormat === 'day' ? dateStr : dateStr.substring(0, 7);
       if (trendMap.has(key) || groupByFormat === 'month') {
         if (groupByFormat === 'month') {
           if (startDate && dateStr < startDate.toISOString().split('T')[0]) continue;
           if (endDate && dateStr > endDate.toISOString().split('T')[0]) continue;
+          if (!trendMap.has(key)) {
+            trendMap.set(key, { spending: 0, income: 0 });
+          }
         }
 
         let txExpenseAmount = 0;
+        let txIncomeAmount = 0;
+
         if (t.isSplit && splits) {
           const txSplits = splits.filter(s => s.transactionId === t.id);
           for (const s of txSplits) {
@@ -468,6 +505,8 @@ export default function ExpenseReports() {
             if (cat?.excludeFromExpenses) continue;
             if (s.amount < 0 && isMatched(s.categoryId)) {
               txExpenseAmount += Math.abs(s.amount);
+            } else if (s.amount > 0 && incomeAccountIds.includes(t.accountId)) {
+              txIncomeAmount += s.amount;
             }
           }
         } else {
@@ -476,17 +515,46 @@ export default function ExpenseReports() {
           if (cat?.excludeFromExpenses) continue;
           if (t.amount < 0 && isMatched(t.categoryId)) {
             txExpenseAmount += Math.abs(t.amount);
+          } else if (t.amount > 0 && incomeAccountIds.includes(t.accountId)) {
+            txIncomeAmount += t.amount;
           }
         }
 
-        if (txExpenseAmount > 0) {
-          trendMap.set(key, (trendMap.get(key) || 0) + txExpenseAmount);
+        if (txExpenseAmount > 0 || txIncomeAmount > 0) {
+          const current = trendMap.get(key) || { spending: 0, income: 0 };
+          trendMap.set(key, {
+            spending: current.spending + txExpenseAmount,
+            income: current.income + txIncomeAmount
+          });
+        }
+      }
+    }
+
+    const validInvTypes = ['Dividend', 'Interest', 'Distribution', 'Other Income', 'Foreign Income', 'Capital Gain Distribution'];
+    for (const t of invTxs) {
+      const dateStr = t.date.split('T')[0];
+      const key = groupByFormat === 'day' ? dateStr : dateStr.substring(0, 7);
+      if (trendMap.has(key) || groupByFormat === 'month') {
+        if (groupByFormat === 'month') {
+          if (startDate && dateStr < startDate.toISOString().split('T')[0]) continue;
+          if (endDate && dateStr > endDate.toISOString().split('T')[0]) continue;
+          if (!trendMap.has(key)) {
+            trendMap.set(key, { spending: 0, income: 0 });
+          }
+        }
+
+        if (incomeAccountIds.includes(t.accountId) && validInvTypes.includes(t.type)) {
+          const current = trendMap.get(key) || { spending: 0, income: 0 };
+          trendMap.set(key, {
+            spending: current.spending,
+            income: current.income + t.amount
+          });
         }
       }
     }
 
     return Array.from(trendMap.entries())
-      .map(([date, amount]) => {
+      .map(([date, data]) => {
         let label = date;
         if (groupByFormat === 'day') {
           try {
@@ -509,12 +577,13 @@ export default function ExpenseReports() {
         }
         return {
           date: label,
-          amount,
+          amount: data.spending,
+          income: data.income,
           rawDate: date
         };
       })
       .sort((a, b) => a.rawDate.localeCompare(b.rawDate));
-  }, [transactions, splits, categories, trendsTimeFilter, trendsCustomStartDate, trendsCustomEndDate, trendsCategoryFilter, catMap, pastYearsList, trendsSelectedAccountId]);
+  }, [transactions, splits, categories, investmentTxs, incomeAccountIds, trendsTimeFilter, trendsCustomStartDate, trendsCustomEndDate, trendsCategoryFilter, catMap, pastYearsList, trendsSelectedAccountId]);
 
   const activeExpenses = useMemo(() => {
     if (activeExpenseGroup === null) {
@@ -1089,9 +1158,13 @@ export default function ExpenseReports() {
               <ResponsiveContainer width="100%" height="100%">
                 <AreaChart data={spendingTrendsData} margin={{ top: 10, right: 10, left: -20, bottom: 20 }}>
                   <defs>
-                    <linearGradient id="colorAmount" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.2}/>
-                      <stop offset="95%" stopColor="#3b82f6" stopOpacity={0}/>
+                    <linearGradient id="colorSpending" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#ef4444" stopOpacity={0.15}/>
+                      <stop offset="95%" stopColor="#ef4444" stopOpacity={0}/>
+                    </linearGradient>
+                    <linearGradient id="colorIncome" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#10b981" stopOpacity={0.15}/>
+                      <stop offset="95%" stopColor="#10b981" stopOpacity={0}/>
                     </linearGradient>
                   </defs>
                   <CartesianGrid strokeDasharray="3 3" opacity={0.15} />
@@ -1104,8 +1177,10 @@ export default function ExpenseReports() {
                     height={45}
                   />
                   <YAxis tickLine={false} axisLine={false} fontSize={11} tickFormatter={(v) => `$${v}`} />
-                  <RechartsTooltip formatter={(v: number) => [formatCurrency(v), 'Spending']} contentStyle={{ borderRadius: 8 }} />
-                  <Area type="monotone" dataKey="amount" stroke="#3b82f6" strokeWidth={2} fillOpacity={1} fill="url(#colorAmount)" />
+                  <RechartsTooltip content={<CustomTooltip />} />
+                  <Legend verticalAlign="top" height={36} iconType="circle" />
+                  <Area type="monotone" dataKey="amount" name="Spending" stroke="#ef4444" strokeWidth={2} fillOpacity={1} fill="url(#colorSpending)" />
+                  <Area type="monotone" dataKey="income" name="Income" stroke="#10b981" strokeWidth={2} fillOpacity={1} fill="url(#colorIncome)" />
                 </AreaChart>
               </ResponsiveContainer>
             </div>

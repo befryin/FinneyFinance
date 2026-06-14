@@ -1553,15 +1553,17 @@ export default function Ledger() {
             >
               Change Sign (+/-)
             </Button>
-            <Button
-              variant="destructive"
-              size="sm"
-              className="h-8"
-              onClick={handleBulkDelete}
-              disabled={filteredTx.filter(t => selectedTxIds.has(t.id)).length === 0}
-            >
-              Delete Selected ({filteredTx.filter(t => selectedTxIds.has(t.id)).length})
-            </Button>
+            {user?.role === 'admin' && (
+              <Button
+                variant="destructive"
+                size="sm"
+                className="h-8"
+                onClick={handleBulkDelete}
+                disabled={filteredTx.filter(t => selectedTxIds.has(t.id)).length === 0}
+              >
+                Delete Selected ({filteredTx.filter(t => selectedTxIds.has(t.id)).length})
+              </Button>
+            )}
             {filteredTx.filter(t => selectedTxIds.has(t.id) && t.status === 'imported').length > 0 && (
               <Button
                 variant="outline"

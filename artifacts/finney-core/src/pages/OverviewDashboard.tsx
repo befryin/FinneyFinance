@@ -652,11 +652,20 @@ const [period, setPeriod] = useState<string>('ytd');
     );
   }
 
+  const formatCompactCurrency = (amount: number, currency: string) => {
+    return new Intl.NumberFormat('en-CA', {
+      style: 'currency',
+      currency: currency || 'CAD',
+      notation: 'compact',
+      maximumFractionDigits: 0,
+    }).format(amount);
+  };
+
   const renderChange = (dollar: number, percent: number) => {
     if (Math.abs(dollar) < 0.01) {
       return (
         <span className={cn("text-muted-foreground font-medium", isOverviewBlurred && "filter blur-sm select-none pointer-events-none")}>
-          {formatCurrency(0, homeCurrency)} (0.00%)
+          {formatCompactCurrency(0, homeCurrency)} (0%)
         </span>
       );
     }
@@ -665,7 +674,7 @@ const [period, setPeriod] = useState<string>('ytd');
     const sign = isPositive ? "+" : "";
     return (
       <span className={cn(colorClass, isOverviewBlurred && "filter blur-sm select-none pointer-events-none")}>
-        {sign}{formatCurrency(dollar, homeCurrency)} ({sign}{percent.toFixed(2)}%)
+        {sign}{formatCompactCurrency(dollar, homeCurrency)} ({sign}{percent.toFixed(0)}%)
       </span>
     );
   };
@@ -1034,10 +1043,10 @@ const [period, setPeriod] = useState<string>('ytd');
                           </div>
                         </td>
                         <td className={cn("py-3 px-3 text-right font-semibold num tabular-nums", isOverviewBlurred && "filter blur-sm select-none pointer-events-none")}>
-                          {formatCurrency(pg.bookValue, homeCurrency)}
+                          {formatCompactCurrency(pg.bookValue, homeCurrency)}
                         </td>
                         <td className={cn("py-3 px-3 text-right font-bold num tabular-nums", isOverviewBlurred && "filter blur-sm select-none pointer-events-none")}>
-                          {formatCurrency(pg.marketValue, homeCurrency)}
+                          {formatCompactCurrency(pg.marketValue, homeCurrency)}
                         </td>
                         <td className="py-3 px-3 text-right tabular-nums text-[13px]">
                           {renderChange(pg.today.dollar, pg.today.percent)}
@@ -1070,10 +1079,10 @@ const [period, setPeriod] = useState<string>('ytd');
                             </div>
                           </td>
                           <td className={cn("py-2.5 px-3 text-right text-[13px] num tabular-nums text-muted-foreground", isOverviewBlurred && "filter blur-sm select-none pointer-events-none")}>
-                            {formatCurrency(row.bookValue, homeCurrency)}
+                            {formatCompactCurrency(row.bookValue, homeCurrency)}
                           </td>
                           <td className={cn("py-2.5 px-3 text-right text-[13px] font-medium num tabular-nums", isOverviewBlurred && "filter blur-sm select-none pointer-events-none")}>
-                            {formatCurrency(row.marketValue, homeCurrency)}
+                            {formatCompactCurrency(row.marketValue, homeCurrency)}
                           </td>
                           <td className="py-2.5 px-3 text-right tabular-nums text-[12px]">
                             {renderChange(row.today.dollar, row.today.percent)}
@@ -1108,10 +1117,10 @@ const [period, setPeriod] = useState<string>('ytd');
                   <tr className="border-t-2 border-border/80 bg-gradient-to-r from-indigo-500/5 to-violet-500/5 dark:from-indigo-500/10 dark:to-violet-500/10">
                     <td className="py-3 pl-4 pr-2 font-bold text-foreground">Grand Total</td>
                     <td className={cn("py-3 px-3 text-right font-bold num tabular-nums", isOverviewBlurred && "filter blur-sm select-none pointer-events-none")}>
-                      {formatCurrency(investmentOverviewData.totals.bookValue, homeCurrency)}
+                      {formatCompactCurrency(investmentOverviewData.totals.bookValue, homeCurrency)}
                     </td>
                     <td className={cn("py-3 px-3 text-right font-extrabold num tabular-nums", isOverviewBlurred && "filter blur-sm select-none pointer-events-none")}>
-                      {formatCurrency(investmentOverviewData.totals.marketValue, homeCurrency)}
+                      {formatCompactCurrency(investmentOverviewData.totals.marketValue, homeCurrency)}
                     </td>
                     <td className="py-3 px-3 text-right font-bold tabular-nums text-[13px]">
                       {renderChange(investmentOverviewData.totals.today.dollar, investmentOverviewData.totals.today.percent)}

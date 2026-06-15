@@ -3,6 +3,8 @@ import { SearchableSelect } from '@/components/SearchableSelect';
 import { useState, useMemo, useEffect, Fragment } from 'react';
 import { useLocation } from 'wouter';
 import { useRefreshTimer } from '../hooks/useRefreshTimer';
+import { useToast } from '@/hooks/use-toast';
+import { useQueryClient } from '@tanstack/react-query';
 import { db } from '@/lib/db';
 import { formatCurrency, formatPercent } from '@/lib/csvUtils';
 import { startOfYear, endOfYear, startOfMonth, endOfMonth, subMonths, subYears, isWithinInterval, parseISO } from 'date-fns';
@@ -14,7 +16,7 @@ import { PieChart, Pie, Cell, Tooltip as RechartsTooltip, ResponsiveContainer, L
 import { TrendingUp, TrendingDown, ArrowRightLeft, DollarSign, Briefcase, Activity, RefreshCw, Eye, EyeOff, ArrowLeft, Tags, Hash, ChevronDown, ChevronRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
-import { fetchQuotes, fetchHistoricalPrices } from '@/lib/marketData';
+import { fetchQuotes, fetchHistoricalPrices, refreshAllPrices } from '@/lib/marketData';
 import { APP_NAME } from '@/config';
 import { MarketOverview } from '@/components/MarketOverview';
 import { MarketNews } from '@/components/MarketNews';
@@ -27,14 +29,44 @@ const CHART_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#ef4444', '#0
 
 export default function OverviewDashboard() {
   const { timeAgo, updateRefreshTime } = useRefreshTimer();
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
   const [showFullNumbers, setShowFullNumbers] = useShowFullNumbers();
-const [period, setPeriod] = useState<string>('ytd');
+  const [period, setPeriod] = useState<string>('ytd');
   const [customStart, setCustomStart] = useState('');
   const [customEnd, setCustomEnd] = useState('');
   const [refreshTrigger, setRefreshTrigger] = useState(0);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [isRefreshingPrices, setIsRefreshingPrices] = useState(false);
   
   const [usdCadRate, setUsdCadRate] = useState<number | null>(null);
+
+  const handleRefreshPrices = async () => {
+    setIsRefreshingPrices(true);
+    updateRefreshTime();
+    try {
+      const allHoldings = holdings || [];
+      const allSecs = securities || [];
+      await refreshAllPrices(allHoldings, allSecs, true);
+      
+      // Also refresh FX rate
+      const qs = await fetchQuotes(['USDCAD=X'], true);
+      const q = qs.find(x => x.symbol === 'USDCAD=X');
+      if (q) setUsdCadRate(q.price);
+      
+      await queryClient.invalidateQueries({ queryKey: ["prices"] });
+      toast({ title: "Prices refreshed successfully!" });
+    } catch (e: any) {
+      console.error("Failed to refresh prices:", e);
+      toast({
+        title: "Refresh failed",
+        description: e.message || "An error occurred while refreshing prices.",
+        variant: "destructive"
+      });
+    } finally {
+      setIsRefreshingPrices(false);
+    }
+  };
 
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [groupingMode, setGroupingMode] = useState<'category' | 'subcategory'>('category');
@@ -714,6 +746,14 @@ const [period, setPeriod] = useState<string>('ytd');
                 >
                   <Hash className="h-4 w-4" />
                 </button>
+                <button
+                  onClick={handleRefreshPrices}
+                  disabled={isRefreshingPrices}
+                  className="p-1 hover:bg-white/20 rounded transition-colors text-white/80 hover:text-white focus:outline-none cursor-pointer flex items-center justify-center disabled:opacity-50"
+                  title={isRefreshingPrices ? "Refreshing..." : "Refresh Prices"}
+                >
+                  <RefreshCw className={cn("h-4 w-4", isRefreshingPrices && "animate-spin")} />
+                </button>
               </div>
             </div>
             <p className={cn(
@@ -722,7 +762,10 @@ const [period, setPeriod] = useState<string>('ytd');
             )}>
               {formatCurrency(totalNetWorth, homeCurrency)}
             </p>
-            <p className="text-xs text-white/70 mt-2 font-medium">Investments + Bank Balances · {homeCurrency}{usdCadRate ? ` · 1 USD = ${usdCadRate.toFixed(4)} CAD` : ''}</p>
+            <p className="text-xs text-white/70 mt-2 font-medium flex items-center justify-between">
+              <span>Investments + Bank Balances · {homeCurrency}{usdCadRate ? ` · 1 USD = ${usdCadRate.toFixed(4)} CAD` : ''}</span>
+              {timeAgo && <span className="opacity-80 text-[10px]">Refreshed {timeAgo}</span>}
+            </p>
           </CardContent>
         </Card>
         <Card className="glass-card hover:scale-[1.02] hover:-translate-y-1 transition-all duration-300 bg-gradient-to-br from-emerald-500/10 to-emerald-600/5 dark:from-emerald-500/20 dark:to-emerald-900/10 border-emerald-200/50 dark:border-emerald-800/50">
@@ -1145,7 +1188,7 @@ const [period, setPeriod] = useState<string>('ytd');
         </CardContent>
       </Card>
     </div>
-    <div className="xl:col-span-1">
+    <div className="xl:col-span-1 self-start xl:sticky xl:top-6">
       <MarketNews 
         refreshTrigger={refreshTrigger} 
         onRefresh={() => {

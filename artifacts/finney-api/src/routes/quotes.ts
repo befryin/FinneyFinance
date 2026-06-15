@@ -88,12 +88,13 @@ router.get("/quotes", async (req, res) => {
     const yUrl = set?.yahooFinanceUrl || "https://query2.finance.yahoo.com/v8/finance/chart/";
     const sUrl = set?.stooqUrl || "https://stooq.com/q/l/";
 
+    const forceRefresh = req.query["refresh"] === "true";
     const now = new Date();
     const cacheValidTime = new Date(now.getTime() - 60 * 60 * 1000).toISOString(); // 1 hour
 
     // 1. Check cache
     const cachedPrices = await db.select().from(priceCache).where(inArray(priceCache.symbol, symbols));
-    const freshCache = cachedPrices.filter(c => c.fetchedAt >= cacheValidTime);
+    const freshCache = forceRefresh ? [] : cachedPrices.filter(c => c.fetchedAt >= cacheValidTime);
     const freshSymbols = freshCache.map(c => c.symbol);
 
     const symbolsToFetch = symbols.filter(s => !freshSymbols.includes(s));

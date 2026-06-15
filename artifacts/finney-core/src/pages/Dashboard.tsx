@@ -14,6 +14,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import { useQueryClient } from '@tanstack/react-query';
 import { refreshAllPrices, fetchQuotes, fetchHistoricalPrices } from '@/lib/marketData';
 import { cn } from '@/lib/utils';
+import { useToast } from '@/hooks/use-toast';
 import { BenchmarkChart } from '@/components/BenchmarkChart';
 import {
   DropdownMenu,
@@ -31,6 +32,7 @@ const CHART_COLORS = ['#10b981', '#3b82f6', '#f59e0b', '#8b5cf6', '#ef4444', '#0
 
 export default function Dashboard() {
   const { timeAgo, updateRefreshTime } = useRefreshTimer();
+  const { toast } = useToast();
   const [showFullNumbers, setShowFullNumbers] = useShowFullNumbers();
   const [refreshing, setRefreshing] = useState(false);
   const [selectedPortfolioIds, setSelectedPortfolioIds] = useState<string[]>([]);
@@ -361,15 +363,26 @@ export default function Dashboard() {
   }, [accounts, contributions, allTransactions, currentYear]);
 
   async function handleRefreshPrices() {
+    updateRefreshTime();
     setRefreshing(true);
     try {
       const allHoldings = await db.holdings.toArray();
       const allSecs = await db.securities.toArray();
-      await refreshAllPrices(allHoldings, allSecs);
+      await refreshAllPrices(allHoldings, allSecs, true);
       // Also refresh FX rate
-      const qs = await fetchQuotes(['USDCAD=X']);
+      const qs = await fetchQuotes(['USDCAD=X'], true);
       const q = qs.find(x => x.symbol === 'USDCAD=X');
       if (q) setUsdCadRate(q.price);
+      
+      await queryClient.invalidateQueries({ queryKey: ["prices"] });
+      toast({ title: "Prices refreshed successfully!" });
+    } catch (e: any) {
+      console.error("Failed to refresh prices:", e);
+      toast({
+        title: "Refresh failed",
+        description: e.message || "An error occurred while refreshing prices.",
+        variant: "destructive"
+      });
     } finally {
       setRefreshing(false);
     }

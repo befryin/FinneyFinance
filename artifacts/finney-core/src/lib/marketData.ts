@@ -20,10 +20,11 @@ export async function searchSymbols(query: string): Promise<SearchResult[]> {
   }
 }
 
-export async function fetchQuotes(symbols: string[]): Promise<Quote[]> {
+export async function fetchQuotes(symbols: string[], forceRefresh?: boolean): Promise<Quote[]> {
   if (symbols.length === 0) return [];
   try {
-    const res = await fetch(apiUrl(`quotes?symbols=${encodeURIComponent(symbols.join(','))}`));
+    const url = apiUrl(`quotes?symbols=${encodeURIComponent(symbols.join(','))}${forceRefresh ? '&refresh=true' : ''}`);
+    const res = await fetch(url);
     if (!res.ok) throw new Error(`Quote fetch failed: ${res.status}`);
     const data = await res.json() as { quotes: Quote[] };
     return data.quotes;
@@ -69,7 +70,6 @@ export async function fetchPrice(symbol: string): Promise<PriceCache | null> {
       fetchedAt: new Date().toISOString(),
     };
 
-    await db.priceCache.put(cacheEntry);
     return cacheEntry;
   } catch (error) {
     console.error(`Failed to fetch price for ${symbol}`, error);
@@ -77,7 +77,7 @@ export async function fetchPrice(symbol: string): Promise<PriceCache | null> {
   }
 }
 
-export async function refreshAllPrices(holdings: Holding[], securities: Security[]) {
+export async function refreshAllPrices(holdings: Holding[], securities: Security[], forceRefresh?: boolean) {
   const securityMap = new Map(securities.map(s => [s.id, s]));
   const tickersToFetch = new Set<string>();
 
@@ -94,22 +94,13 @@ export async function refreshAllPrices(holdings: Holding[], securities: Security
   const symbols = Array.from(tickersToFetch);
   if (symbols.length === 0) return [];
 
-  const quotes = await fetchQuotes(symbols);
+  const quotes = await fetchQuotes(symbols, forceRefresh);
   const qMap = new Map(quotes.map(q => [q.symbol, q]));
 
   await Promise.allSettled(
     symbols.map(async (symbol) => {
       const q = qMap.get(symbol);
       if (!q) return;
-      const cacheEntry: PriceCache = {
-        symbol,
-        price: q.price,
-        currency: (q.currency as 'CAD' | 'USD') || (symbol.endsWith('.TO') ? 'CAD' : 'USD'),
-        change: q.change,
-        changePct: q.changePct * 100,
-        fetchedAt: new Date().toISOString(),
-      };
-      await db.priceCache.put(cacheEntry);
       
       const sec = securities.find(s => s.symbol === symbol);
       if (sec && q.exchange && (!sec.exchange || sec.exchange === 'Unknown')) {

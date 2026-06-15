@@ -932,52 +932,16 @@ export default function Holdings() {
     updateRefreshTime();
     setRefreshing(true);
     try {
-      const quotes = await refreshAllPrices(holdings, Array.from(securityMap.values()));
-      if (quotes && quotes.length > 0) {
-        const currentPrices = queryClient.getQueryData<any[]>(["prices"]) || [];
-        const updatedPrices = [...currentPrices];
-        
-        for (const q of quotes) {
-          const idx = updatedPrices.findIndex(p => p.symbol === q.symbol);
-          const cacheEntry = {
-            symbol: q.symbol,
-            price: q.price,
-            currency: q.currency || 'USD',
-            change: q.change,
-            changePct: q.changePct * 100,
-            fetchedAt: new Date().toISOString()
-          };
-          if (idx >= 0) {
-            updatedPrices[idx] = cacheEntry;
-          } else {
-            updatedPrices.push(cacheEntry);
-          }
-        }
-        
-        // Optimistically update UI
-        queryClient.setQueryData(["prices"], updatedPrices);
-        
-        // Also persist to backend so it survives reload
-        try {
-          await fetch('/api/db/priceCache/bulk', {
-            method: 'PUT',
-            headers: { 
-              'Content-Type': 'application/json',
-              'Authorization': `Bearer ${localStorage.getItem('finney_token')}`
-            },
-            body: JSON.stringify(updatedPrices.map(p => ({
-              id: p.symbol,
-              symbol: p.symbol,
-              date: new Date().toISOString().substring(0, 10),
-              price: p.price,
-              currency: p.currency,
-              fetchedAt: p.fetchedAt
-            })))
-          });
-        } catch (e) {
-          console.error("Failed to persist prices to backend", e);
-        }
-      }
+      await refreshAllPrices(holdings, Array.from(securityMap.values()), true);
+      await queryClient.invalidateQueries({ queryKey: ["prices"] });
+      toast({ title: "Prices refreshed successfully!" });
+    } catch (e: any) {
+      console.error("Failed to refresh prices:", e);
+      toast({
+        title: "Refresh failed",
+        description: e.message || "An error occurred while refreshing prices.",
+        variant: "destructive"
+      });
     } finally {
       setRefreshing(false);
     }

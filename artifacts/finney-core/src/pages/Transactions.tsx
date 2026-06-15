@@ -9,7 +9,7 @@ import { apiFetch } from '@/lib/api';
 import { calculateRunningBalances, getChronologicalOrder, sortTransactionsChronologically } from '@workspace/finance-logic';
 import { Link } from 'wouter';
 import { useAuth } from '../contexts/AuthContext';
-import { Plus, Pencil, Trash2, Search, Filter, ArrowUpDown, ChevronDown, ChevronUp, RefreshCw, Copy, Undo2, Check } from "lucide-react";
+import { Plus, Pencil, Trash2, Search, Filter, ArrowUpDown, ChevronDown, ChevronUp, RefreshCw, Copy, Undo2, Check, Clock } from "lucide-react";
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
@@ -52,6 +52,18 @@ const blankForm = (): TxForm => ({
   approved: true, importBatch: undefined,
   transferAccountId: '', transferTransactionId: '',
 });
+
+function isFutureDate(dateStr: string): boolean {
+  if (!dateStr) return false;
+  const today = new Date();
+  const year = today.getFullYear();
+  const month = String(today.getMonth() + 1).padStart(2, '0');
+  const day = String(today.getDate()).padStart(2, '0');
+  const todayStr = `${year}-${month}-${day}`;
+  
+  const d = dateStr.split('T')[0];
+  return d > todayStr;
+}
 
 export default function Transactions() {
   const { toast } = useToast();
@@ -1119,12 +1131,15 @@ export default function Transactions() {
                   return net;
                 })();
 
+                const isFuture = isFutureDate(t.date);
+
                 return (
                   <tr key={t.id} data-testid={`row-tx-${t.id}`} className={cn(
                     "border-b border-border last:border-0 hover:bg-muted/30 transition-colors",
-                    t.status === 'imported' && "bg-cyan-50/50 hover:bg-cyan-100/50 dark:bg-cyan-950/10 dark:hover:bg-cyan-900/20"
+                    t.status === 'imported' && "bg-cyan-50/50 hover:bg-cyan-100/50 dark:bg-cyan-950/10 dark:hover:bg-cyan-900/20",
+                    isFuture && "bg-amber-500/5 hover:bg-amber-500/10 dark:bg-amber-500/10 dark:hover:bg-amber-500/15"
                   )}>
-                    <td className="px-2 py-2 text-center">
+                    <td className={cn("px-2 py-2 text-center", isFuture && "border-l-2 border-l-amber-500")}>
                       {hasEditAccessForAccount(t.accountId) ? (
                         <div className="flex items-center justify-center gap-0.5">
                           {t.status === 'imported' && (
@@ -1160,7 +1175,17 @@ export default function Transactions() {
                         <div className="w-4 h-4" />
                       )}
                     </td>
-                    <td className="px-3 py-2 text-xs font-mono">{t.date.split('T')[0]}</td>
+                    <td className="px-3 py-2 text-xs font-mono">
+                      <div className="flex items-center gap-1.5">
+                        {isFuture && (
+                          <Badge variant="outline" className="bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20 px-1 py-0 text-[9px] font-semibold flex items-center gap-0.5">
+                            <Clock className="h-2.5 w-2.5" />
+                            Future
+                          </Badge>
+                        )}
+                        <span className={cn(isFuture && "text-amber-600 dark:text-amber-400 font-semibold")}>{t.date.split('T')[0]}</span>
+                      </div>
+                    </td>
                     <td className="px-3 py-2 text-xs">{acct?.name || '—'}</td>
                     <td className="px-3 py-2 text-xs">
                       {sec ? <span className="font-mono font-semibold bg-muted px-1.5 py-0.5 rounded">{(sec as any).symbol || sec.symbol}</span> : <span className="text-muted-foreground">—</span>}

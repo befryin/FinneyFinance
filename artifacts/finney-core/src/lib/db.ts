@@ -175,6 +175,24 @@ export interface LedgerSplit {
   memo?: string | null;
 }
 
+export interface LedgerRecurringTransaction {
+  id: string;
+  accountId: string;
+  payee: string;
+  amount: number;
+  categoryId?: string | null;
+  isSplit: boolean;
+  memo?: string | null;
+  tags?: string[] | null;
+  transferAccountId?: string | null;
+  frequency: 'daily' | 'weekly' | 'biweekly' | 'monthly' | 'annually';
+  startDate: string;
+  nextDueDate: string;
+  isActive: boolean;
+  createdAt: string;
+  splits?: string | null; // JSON string of SplitForm: { categoryId: string, amount: number, memo?: string }[]
+}
+
 export interface AutoCategoryRule {
   id: string;
   matchField: 'payee' | 'memo';

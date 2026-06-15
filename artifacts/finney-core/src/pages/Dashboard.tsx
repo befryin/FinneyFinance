@@ -6,7 +6,7 @@ import { db } from '@/lib/db';
 import { formatCurrency, formatPercent } from '@/lib/csvUtils';
 import { calculateDollarGainLoss, buildXirrFlows, buildXirrFlowsForPeriod, xirr } from '@workspace/finance-logic';
 import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer, Legend } from 'recharts';
-import { TrendingUp, TrendingDown, RefreshCw, Calendar, ArrowRightLeft, Eye, EyeOff, Hash, AlertTriangle, ChevronDown } from 'lucide-react';
+import { TrendingUp, TrendingDown, RefreshCw, Calendar, ArrowRightLeft, Eye, EyeOff, Hash, AlertTriangle, ChevronDown, Clock } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -30,6 +30,18 @@ import { Switch } from '@/components/ui/switch';
 import { useShowFullNumbers } from '@/hooks/useShowFullNumbers';
 
 const CHART_COLORS = ['#10b981', '#3b82f6', '#f59e0b', '#8b5cf6', '#ef4444', '#06b6d4', '#ec4899'];
+
+function isFutureDate(dateStr: string): boolean {
+  if (!dateStr) return false;
+  const today = new Date();
+  const year = today.getFullYear();
+  const month = String(today.getMonth() + 1).padStart(2, '0');
+  const day = String(today.getDate()).padStart(2, '0');
+  const todayStr = `${year}-${month}-${day}`;
+  
+  const d = dateStr.split('T')[0];
+  return d > todayStr;
+}
 
 export default function Dashboard() {
   const { timeAgo, updateRefreshTime } = useRefreshTimer();
@@ -979,18 +991,25 @@ export default function Dashboard() {
                 const sec = t.securityId ? securityMap.get(t.securityId) : null;
                 const acct = accountMap.get(t.accountId);
                 const colorClass = typeColors[t.type] || typeColors.default;
+                const isFuture = isFutureDate(t.date);
                 return (
-                  <div key={t.id} className="flex items-center justify-between py-2 border-b border-border last:border-0">
+                  <div key={t.id} className={cn(
+                    "flex items-center justify-between py-2 border-b border-border last:border-0 transition-colors",
+                    isFuture && "bg-amber-500/5 border-l-2 border-l-amber-500 pl-2"
+                  )}>
                     <div className="flex items-center gap-2 min-w-0">
                       <Badge className={cn('text-xs px-1.5 py-0 font-medium border-0 flex-shrink-0', colorClass)}>
                         {t.type}
                       </Badge>
                       <div className="min-w-0">
                         <p className="text-xs font-medium truncate">{sec?.symbol || acct?.name || 'Cash'}</p>
-                        <p className="text-xs text-muted-foreground">{t.date.split('T')[0]}</p>
+                        <p className="text-[10px] text-muted-foreground flex items-center gap-1">
+                          {isFuture && <Clock className="h-3 w-3 text-amber-500" />}
+                          <span className={cn(isFuture && "text-amber-600 dark:text-amber-400 font-semibold")}>{t.date.split('T')[0]}</span>
+                        </p>
                       </div>
                     </div>
-                    <p className="text-xs num font-medium flex-shrink-0 ml-2">
+                    <p className={cn("text-xs num font-medium flex-shrink-0 ml-2", isFuture && "text-amber-600 dark:text-amber-400")}>
                       {formatCurrency(t.amount, t.currency as "CAD" | "USD")}
                     </p>
                   </div>

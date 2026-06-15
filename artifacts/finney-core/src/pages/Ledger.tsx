@@ -1,11 +1,11 @@
-import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useAccountPermissions, useAppSettings } from '../hooks/useFinanceData';
+import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useAccountPermissions, useAppSettings, useLedgerRecurringTransactions } from '../hooks/useFinanceData';
 import { useFormDraft } from '../hooks/useFormDraft';
 import { useAuth } from '../contexts/AuthContext';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState, useMemo, useEffect, useCallback } from 'react';
-import { db, type LedgerTransaction, type LedgerSplit } from '@/lib/db';
+import { db, type LedgerTransaction, type LedgerSplit, type LedgerRecurringTransaction } from '@/lib/db';
 import { formatCurrency } from '@/lib/csvUtils';
-import { Plus, Pencil, Trash2, ReceiptText, ArrowRightLeft, Search, Filter, ChevronDown, ChevronUp, ArrowUpDown, SlidersHorizontal, X, Check, ChevronsUpDown, Copy, Undo2, Download, Tags } from 'lucide-react';
+import { Plus, Pencil, Trash2, ReceiptText, ArrowRightLeft, Search, Filter, ChevronDown, ChevronUp, ArrowUpDown, SlidersHorizontal, X, Check, ChevronsUpDown, Copy, Undo2, Download, Tags, Clock } from 'lucide-react';
 import { Link } from 'wouter';
 import { exportCSV } from '@/lib/exportUtils';
 import { Button } from '@/components/ui/button';
@@ -43,6 +43,71 @@ const defaultTxForm: TransactionForm = {
   accountId: '', date: new Date().toISOString().split('T')[0], payee: '', amount: 0,
   categoryId: '', transferAccountId: '', memo: '', status: 'cleared', splits: []
 };
+
+type RecurringTransactionForm = {
+  accountId: string;
+  payee: string;
+  amount: number;
+  categoryId: string;
+  transferAccountId: string;
+  memo: string;
+  frequency: 'daily' | 'weekly' | 'biweekly' | 'monthly' | 'annually';
+  startDate: string;
+  nextDueDate: string;
+  isActive: boolean;
+  splits: SplitForm[];
+};
+
+const defaultRecurringForm: RecurringTransactionForm = {
+  accountId: '', payee: '', amount: 0, categoryId: '', transferAccountId: '', memo: '',
+  frequency: 'monthly', startDate: new Date().toISOString().split('T')[0],
+  nextDueDate: new Date().toISOString().split('T')[0], isActive: true, splits: []
+};
+
+function fuzzyMatch(term: string, fields: (string | null | undefined)[]): boolean {
+  const cleanTerm = term.trim().toLowerCase();
+  if (!cleanTerm) return true;
+  
+  const words = cleanTerm.split(/\s+/).filter(Boolean);
+  
+  return words.every(word => {
+    return fields.some(field => {
+      if (!field) return false;
+      const f = field.toLowerCase();
+      if (f.includes(word)) return true;
+      
+      let wordIdx = 0;
+      for (let fIdx = 0; fIdx < f.length; fIdx++) {
+        if (f[fIdx] === word[wordIdx]) {
+          wordIdx++;
+          if (wordIdx === word.length) return true;
+        }
+      }
+      return false;
+    });
+  });
+}
+
+function getAccountBgColor(accountId: string): string {
+  let hash = 0;
+  for (let i = 0; i < accountId.length; i++) {
+    hash = accountId.charCodeAt(i) + ((hash << 5) - hash);
+  }
+  const hue = Math.abs(hash % 360);
+  return `hsla(${hue}, 65%, 50%, 0.05)`;
+}
+
+function isFutureDate(dateStr: string): boolean {
+  if (!dateStr) return false;
+  const today = new Date();
+  const year = today.getFullYear();
+  const month = String(today.getMonth() + 1).padStart(2, '0');
+  const day = String(today.getDate()).padStart(2, '0');
+  const todayStr = `${year}-${month}-${day}`;
+  
+  const d = dateStr.split('T')[0];
+  return d > todayStr;
+}
 
 export default function Ledger() {
   const { toast } = useToast();
@@ -117,6 +182,11 @@ export default function Ledger() {
   const categories = useCategories().data || [];
   const transactions = useLedgerTransactions().data || [];
   const splits = useLedgerSplits().data || [];
+  const recurringTxs = useLedgerRecurringTransactions().data || [];
+
+  const [viewMode, setViewMode] = useState<'transactions' | 'recurring'>('transactions');
+  const [recurringDialog, setRecurringDialog] = useState<{ open: boolean; editing?: LedgerRecurringTransaction }>({ open: false });
+  const [recurringForm, setRecurringForm] = useState<RecurringTransactionForm>(defaultRecurringForm);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -129,6 +199,18 @@ export default function Ledger() {
       setFilterInitialized(true);
     }
   }, [defaultExpenseAccountId, filterInitialized]);
+
+  const todayStr = useMemo(() => {
+    const today = new Date();
+    const year = today.getFullYear();
+    const month = String(today.getMonth() + 1).padStart(2, '0');
+    const day = String(today.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  }, []);
+
+  const dueRecurringCount = useMemo(() => {
+    return recurringTxs.filter(r => r.isActive && r.nextDueDate <= todayStr).length;
+  }, [recurringTxs, todayStr]);
 
   const [page, setPage] = useState(0);
   const PAGE_SIZE = 100;
@@ -356,8 +438,54 @@ export default function Ledger() {
       res = res.filter(t => t.payee?.trim() === payeeFilter);
     }
     if (searchTerm) {
-      const term = searchTerm.toLowerCase();
-      res = res.filter(t => t.payee.toLowerCase().includes(term) || (t.memo && t.memo.toLowerCase().includes(term)));
+      res = res.filter(t => {
+        const acc = accMap.get(t.accountId);
+        const amountStr = t.amount.toString();
+        const absAmountStr = Math.abs(t.amount).toString();
+        const formattedAmountStr = formatCurrency(t.amount, acc?.currency || 'CAD');
+        const absFormattedAmountStr = formatCurrency(Math.abs(t.amount), acc?.currency || 'CAD');
+        
+        let categoryNames: string[] = [];
+        if (t.transferAccountId) {
+          categoryNames.push("transfer");
+          const targetAcc = accMap.get(t.transferAccountId);
+          if (targetAcc) {
+            categoryNames.push(targetAcc.name);
+          }
+        } else if (t.isSplit) {
+          categoryNames.push("split");
+          const txSplits = splits.filter(s => s.transactionId === t.id);
+          for (const s of txSplits) {
+            const cat = catMap.get(s.categoryId);
+            if (cat) {
+              categoryNames.push(cat.name);
+              categoryNames.push(cat.group);
+              categoryNames.push(`${cat.group}:${cat.name}`);
+            }
+          }
+        } else {
+          const cat = catMap.get(t.categoryId || '');
+          if (cat) {
+            categoryNames.push(cat.name);
+            categoryNames.push(cat.group);
+            categoryNames.push(`${cat.group}:${cat.name}`);
+          } else {
+            categoryNames.push("uncategorized");
+          }
+        }
+
+        const fieldsToSearch = [
+          t.payee,
+          t.memo,
+          amountStr,
+          absAmountStr,
+          formattedAmountStr,
+          absFormattedAmountStr,
+          ...categoryNames
+        ];
+        
+        return fuzzyMatch(searchTerm, fieldsToSearch);
+      });
     }
     
     // Advanced filters
@@ -423,7 +551,7 @@ export default function Ledger() {
     });
     
     return res;
-  }, [transactions, accountFilter, categoryFilter, payeeFilter, yearFilter, searchTerm, startDate, endDate, minAmount, maxAmount, statusFilter, memoSearch, sortCol, sortDir, accMap, catMap]);
+  }, [transactions, accountFilter, categoryFilter, payeeFilter, yearFilter, searchTerm, startDate, endDate, minAmount, maxAmount, statusFilter, memoSearch, sortCol, sortDir, accMap, catMap, splits]);
 
   const totalPages = Math.ceil(filteredTx.length / PAGE_SIZE);
   const paginatedTx = useMemo(() => {
@@ -1066,6 +1194,243 @@ export default function Ledger() {
     }
   }
 
+  // Recurring schedules helper functions
+  function calculateNextDueDate(currentDueDateStr: string, frequency: string): string {
+    const date = new Date(currentDueDateStr + 'T00:00:00');
+    switch (frequency.toLowerCase()) {
+      case 'daily':
+        date.setDate(date.getDate() + 1);
+        break;
+      case 'weekly':
+        date.setDate(date.getDate() + 7);
+        break;
+      case 'biweekly':
+        date.setDate(date.getDate() + 14);
+        break;
+      case 'monthly':
+        date.setMonth(date.getMonth() + 1);
+        break;
+      case 'annually':
+        date.setFullYear(date.getFullYear() + 1);
+        break;
+      default:
+        date.setDate(date.getDate() + 30);
+    }
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const day = String(date.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  }
+
+  function openNewRecurring() {
+    setRecurringForm({
+      ...defaultRecurringForm,
+      accountId: accountFilter !== 'all' ? accountFilter : (bankingAccounts[0]?.id || '')
+    });
+    setRecurringDialog({ open: true });
+  }
+
+  function openEditRecurring(item: LedgerRecurringTransaction) {
+    let formSplits: SplitForm[] = [];
+    if (item.splits) {
+      formSplits = typeof item.splits === 'string' ? JSON.parse(item.splits) : item.splits;
+    }
+    setRecurringForm({
+      accountId: item.accountId,
+      payee: item.payee,
+      amount: item.amount,
+      categoryId: item.isSplit ? 'split' : (item.transferAccountId ? 'transfer' : (item.categoryId || '')),
+      transferAccountId: item.transferAccountId || '',
+      memo: item.memo || '',
+      frequency: item.frequency,
+      startDate: item.startDate,
+      nextDueDate: item.nextDueDate,
+      isActive: item.isActive,
+      splits: formSplits
+    });
+    setRecurringDialog({ open: true, editing: item });
+  }
+
+  async function deleteRecurring(item: LedgerRecurringTransaction) {
+    if (!confirm(`Are you sure you want to delete the schedule for "${item.payee}"?`)) return;
+    try {
+      await db.ledgerRecurringTransactions.delete(item.id);
+      await queryClient.invalidateQueries({ queryKey: ['ledgerRecurringTransactions'] });
+      toast({ title: 'Recurring schedule deleted' });
+    } catch (e: any) {
+      toast({ title: 'Error deleting schedule', description: e.message, variant: 'destructive' });
+    }
+  }
+
+  async function postRecurring(item: LedgerRecurringTransaction) {
+    try {
+      const txId = crypto.randomUUID();
+      const isSplit = item.isSplit;
+      const isTransfer = !!item.transferAccountId;
+      
+      const txData: any = {
+        accountId: item.accountId,
+        date: item.nextDueDate,
+        payee: item.payee,
+        amount: Number(item.amount),
+        categoryId: isSplit || isTransfer ? null : (item.categoryId || null),
+        isSplit,
+        memo: item.memo || null,
+        tags: [],
+        status: 'cleared' as const,
+        transferAccountId: item.transferAccountId || null,
+      };
+
+      const newTx = {
+        id: txId,
+        ...txData,
+        createdAt: new Date().toISOString(),
+      };
+
+      await db.ledgerTransactions.add(newTx);
+
+      if (isSplit && item.splits) {
+        const parsedSplits = typeof item.splits === 'string' ? JSON.parse(item.splits) : item.splits;
+        for (const s of parsedSplits) {
+          await db.ledgerSplits.add({
+            id: crypto.randomUUID(),
+            transactionId: txId,
+            categoryId: s.categoryId,
+            amount: Number(s.amount),
+            memo: s.memo || null,
+          });
+        }
+      }
+
+      const updatedNextDue = calculateNextDueDate(item.nextDueDate, item.frequency);
+      await db.ledgerRecurringTransactions.update(item.id, {
+        nextDueDate: updatedNextDue
+      });
+
+      await queryClient.invalidateQueries({ queryKey: ['ledgerTransactions'] });
+      await queryClient.invalidateQueries({ queryKey: ['ledgerSplits'] });
+      await queryClient.invalidateQueries({ queryKey: ['ledgerRecurringTransactions'] });
+      await queryClient.invalidateQueries({ queryKey: ['accounts'] });
+
+      toast({
+        title: 'Transaction Posted',
+        description: `Posted ${item.payee} to ledger. Next due date is ${updatedNextDue}.`
+      });
+    } catch (e: any) {
+      toast({ title: 'Error posting transaction', description: e.message, variant: 'destructive' });
+    }
+  }
+
+  async function skipRecurring(item: LedgerRecurringTransaction) {
+    try {
+      const updatedNextDue = calculateNextDueDate(item.nextDueDate, item.frequency);
+      await db.ledgerRecurringTransactions.update(item.id, {
+        nextDueDate: updatedNextDue
+      });
+      await queryClient.invalidateQueries({ queryKey: ['ledgerRecurringTransactions'] });
+      toast({
+        title: 'Occurrence Skipped',
+        description: `Skipped occurrence for ${item.payee}. Next due date is ${updatedNextDue}.`
+      });
+    } catch (e: any) {
+      toast({ title: 'Error skipping occurrence', description: e.message, variant: 'destructive' });
+    }
+  }
+
+  async function toggleRecurringActive(item: LedgerRecurringTransaction) {
+    try {
+      const nextActive = !item.isActive;
+      await db.ledgerRecurringTransactions.update(item.id, {
+        isActive: nextActive
+      });
+      await queryClient.invalidateQueries({ queryKey: ['ledgerRecurringTransactions'] });
+      toast({
+        title: nextActive ? 'Schedule Activated' : 'Schedule Paused',
+        description: `Schedule for ${item.payee} is now ${nextActive ? 'active' : 'paused'}.`
+      });
+    } catch (e: any) {
+      toast({ title: 'Error updating schedule', description: e.message, variant: 'destructive' });
+    }
+  }
+
+  async function saveRecurring() {
+    if (!recurringForm.accountId || !recurringForm.payee || !recurringForm.startDate || !recurringForm.nextDueDate) {
+      toast({ title: 'Missing fields', description: 'Please fill in all required fields.', variant: 'destructive' });
+      return;
+    }
+
+    const isSplit = recurringForm.categoryId === 'split';
+    const isTransfer = recurringForm.categoryId === 'transfer';
+
+    if (isSplit) {
+      const totalSplits = recurringForm.splits.reduce((sum, s) => sum + (s.amount || 0), 0);
+      if (Math.abs(totalSplits - recurringForm.amount) > 0.001) {
+        toast({ title: 'Split mismatch', description: 'The split amounts must sum to the schedule amount.', variant: 'destructive' });
+        return;
+      }
+      if (recurringForm.splits.some(s => !s.categoryId)) {
+        toast({ title: 'Missing category', description: 'Please select a category for all split lines.', variant: 'destructive' });
+        return;
+      }
+    }
+
+    try {
+      const serializedSplits = isSplit ? JSON.stringify(recurringForm.splits.map(s => ({
+        categoryId: s.categoryId,
+        amount: Number(s.amount),
+        memo: s.memo || ''
+      }))) : null;
+
+      const scheduleData: any = {
+        accountId: recurringForm.accountId,
+        payee: recurringForm.payee,
+        amount: Number(recurringForm.amount),
+        categoryId: isSplit || isTransfer ? null : (recurringForm.categoryId || null),
+        isSplit,
+        memo: recurringForm.memo || null,
+        tags: JSON.stringify([]),
+        transferAccountId: isTransfer ? (recurringForm.transferAccountId || null) : null,
+        frequency: recurringForm.frequency,
+        startDate: recurringForm.startDate,
+        nextDueDate: recurringForm.nextDueDate,
+        isActive: recurringForm.isActive,
+        splits: serializedSplits
+      };
+
+      if (recurringDialog.editing) {
+        await db.ledgerRecurringTransactions.update(recurringDialog.editing.id, scheduleData);
+        toast({ title: 'Recurring schedule updated' });
+      } else {
+        await db.ledgerRecurringTransactions.add({
+          id: crypto.randomUUID(),
+          ...scheduleData,
+          createdAt: new Date().toISOString()
+        });
+        toast({ title: 'Recurring schedule created' });
+      }
+
+      await queryClient.invalidateQueries({ queryKey: ['ledgerRecurringTransactions'] });
+      setRecurringDialog({ open: false });
+    } catch (e: any) {
+      toast({ title: 'Error saving schedule', description: e.message, variant: 'destructive' });
+    }
+  }
+
+  function addRecurringSplit() {
+    setRecurringForm(f => ({
+      ...f,
+      splits: [...f.splits, { categoryId: '', amount: 0, memo: '' }]
+    }));
+  }
+
+  function updateRecurringSplit(index: number, field: keyof SplitForm, value: any) {
+    setRecurringForm(f => {
+      const nextSplits = [...f.splits];
+      nextSplits[index] = { ...nextSplits[index], [field]: value };
+      return { ...f, splits: nextSplits };
+    });
+  }
+
   const isAllSelected = useMemo(() => {
     const editable = filteredTx.filter(t => hasEditAccessForAccount(t.accountId));
     return editable.length > 0 && editable.every(t => selectedTxIds.has(t.id));
@@ -1108,27 +1473,37 @@ export default function Ledger() {
           )}
 
           {/* Primary Action */}
-          {(accountFilter === 'all' || hasEditAccessForAccount(accountFilter)) && (
-            <Button onClick={openNew} size="sm" className="bg-primary hover:bg-primary/95 text-primary-foreground font-semibold flex items-center gap-1">
-              <Plus className="h-4 w-4" /> Add Transaction
-            </Button>
-          )}
+          {viewMode === 'transactions' ? (
+            <>
+              {(accountFilter === 'all' || hasEditAccessForAccount(accountFilter)) && (
+                <Button onClick={openNew} size="sm" className="bg-primary hover:bg-primary/95 text-primary-foreground font-semibold flex items-center gap-1">
+                  <Plus className="h-4 w-4" /> Add Transaction
+                </Button>
+              )}
 
-          {(accountFilter === 'all' || hasEditAccessForAccount(accountFilter)) && (
-            <Button size="sm" variant="outline" asChild>
-              <Link href="/import">Import Transactions</Link>
-            </Button>
-          )}
+              {(accountFilter === 'all' || hasEditAccessForAccount(accountFilter)) && (
+                <Button size="sm" variant="outline" asChild>
+                  <Link href="/import">Import Transactions</Link>
+                </Button>
+              )}
 
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => setReconcileOpen(true)}
-            disabled={accountFilter === 'all' || !hasEditAccessForAccount(accountFilter)}
-            title={accountFilter === 'all' ? "Select a single account to reconcile" : !hasEditAccessForAccount(accountFilter) ? "You do not have permission to reconcile this account" : "Reconcile account"}
-          >
-            Reconcile
-          </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setReconcileOpen(true)}
+                disabled={accountFilter === 'all' || !hasEditAccessForAccount(accountFilter)}
+                title={accountFilter === 'all' ? "Select a single account to reconcile" : !hasEditAccessForAccount(accountFilter) ? "You do not have permission to reconcile this account" : "Reconcile account"}
+              >
+                Reconcile
+              </Button>
+            </>
+          ) : (
+            (accountFilter === 'all' || hasEditAccessForAccount(accountFilter)) && (
+              <Button onClick={openNewRecurring} size="sm" className="bg-primary hover:bg-primary/95 text-primary-foreground font-semibold flex items-center gap-1">
+                <Plus className="h-4 w-4" /> Add Schedule
+              </Button>
+            )
+          )}
 
           {/* Utilities Dropdown */}
           <DropdownMenu>
@@ -1169,7 +1544,195 @@ export default function Ledger() {
         </div>
       </div>
 
-      <div className="space-y-3 bg-card p-3 rounded-lg border shadow-sm">
+      <div className="flex items-center gap-1 border-b border-border pb-1 mb-2">
+        <Button
+          variant={viewMode === 'transactions' ? 'secondary' : 'ghost'}
+          size="sm"
+          onClick={() => setViewMode('transactions')}
+          className="font-semibold text-xs h-8 px-3"
+        >
+          Transactions
+        </Button>
+        <Button
+          variant={viewMode === 'recurring' ? 'secondary' : 'ghost'}
+          size="sm"
+          onClick={() => setViewMode('recurring')}
+          className="font-semibold text-xs h-8 px-3 relative"
+        >
+          Recurring Schedules
+          {dueRecurringCount > 0 && (
+            <span className="ml-1.5 inline-flex items-center justify-center px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-500 text-white animate-pulse">
+              {dueRecurringCount}
+            </span>
+          )}
+        </Button>
+      </div>
+
+      {viewMode === 'recurring' ? (
+        <div className="space-y-4 flex-1 flex flex-col min-h-0">
+          {dueRecurringCount > 0 && (
+            <div className="bg-amber-500/10 border border-amber-500/20 text-amber-800 dark:text-amber-300 rounded-lg p-3 flex items-center justify-between text-xs shadow-xs">
+              <div className="flex items-center gap-2">
+                <Clock className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+                <span>You have <strong>{dueRecurringCount}</strong> recurring transaction{dueRecurringCount > 1 ? 's' : ''} due or overdue. Click "Post" to record them in the ledger.</span>
+              </div>
+            </div>
+          )}
+
+          <div className="flex-1 rounded-lg border border-border overflow-hidden bg-card flex flex-col min-h-0">
+            <div className="overflow-auto custom-scrollbar flex-1">
+              <table className="w-full text-sm relative">
+                <thead className="sticky top-0 bg-muted/95 backdrop-blur-xs z-10">
+                  <tr className="border-b border-border text-xs font-semibold text-muted-foreground text-left">
+                    <th className="px-4 py-3 w-20 text-center">Status</th>
+                    <th className="px-4 py-3">Payee</th>
+                    <th className="px-4 py-3">Account</th>
+                    <th className="px-4 py-3">Category</th>
+                    <th className="px-4 py-3 text-right">Amount</th>
+                    <th className="px-4 py-3">Frequency</th>
+                    <th className="px-4 py-3">Next Due Date</th>
+                    <th className="px-4 py-3 text-right w-32">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/50">
+                  {recurringTxs.length === 0 && (
+                    <tr>
+                      <td colSpan={8} className="text-center py-12 text-muted-foreground">No recurring schedules created yet. Click "Add Schedule" to create one.</td>
+                    </tr>
+                  )}
+                  {recurringTxs.map(item => {
+                    const acc = accMap.get(item.accountId);
+                    const isExpense = item.amount < 0;
+                    const isOverdue = item.isActive && item.nextDueDate <= todayStr;
+                    
+                    let catDisplay = 'uncategorized';
+                    if (item.transferAccountId) {
+                      catDisplay = 'Transfer';
+                    } else if (item.isSplit) {
+                      catDisplay = 'Split';
+                    } else if (item.categoryId) {
+                      const cat = catMap.get(item.categoryId);
+                      catDisplay = cat ? (cat.group === cat.name ? cat.name : `${cat.group}:${cat.name}`) : 'uncategorized';
+                    }
+
+                    return (
+                      <tr key={item.id} className={cn(
+                        "hover:bg-muted/30 transition-colors group",
+                        !item.isActive && "opacity-60",
+                        isOverdue && "bg-amber-500/5 hover:bg-amber-500/10 dark:bg-amber-500/10 dark:hover:bg-amber-500/15"
+                      )}>
+                        <td className="px-4 py-3 text-center">
+                          <button
+                            onClick={() => toggleRecurringActive(item)}
+                            className={cn(
+                              "inline-flex items-center justify-center px-2 py-0.5 rounded text-[10px] font-bold uppercase transition-colors cursor-pointer",
+                              item.isActive 
+                                ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-400" 
+                                : "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-400"
+                            )}
+                          >
+                            {item.isActive ? "Active" : "Paused"}
+                          </button>
+                        </td>
+                        <td className="px-4 py-3 font-medium">
+                          <div>
+                            {item.payee}
+                            {item.memo && <div className="text-xs text-muted-foreground font-normal mt-0.5">{item.memo}</div>}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3">{acc?.name || 'Unknown'}</td>
+                        <td className="px-4 py-3">
+                          {item.isSplit ? (
+                            <Badge variant="outline" className="font-normal text-xs bg-slate-100 dark:bg-slate-800">Split</Badge>
+                          ) : item.transferAccountId ? (
+                            <Badge variant="secondary" className="font-normal text-xs flex w-fit items-center gap-1">
+                              <ArrowRightLeft className="h-3 w-3" /> Transfer
+                            </Badge>
+                          ) : (
+                            <span className="text-muted-foreground">{catDisplay}</span>
+                          )}
+                        </td>
+                        <td className={cn("px-4 py-3 text-right font-mono font-semibold", isExpense ? "text-rose-600 dark:text-rose-400" : "text-emerald-600 dark:text-emerald-400")}>
+                          {isExpense ? '' : '+'}{formatCurrency(item.amount, acc?.currency || 'CAD')}
+                        </td>
+                        <td className="px-4 py-3 capitalize">{item.frequency}</td>
+                        <td className="px-4 py-3">
+                          <div className="flex items-center gap-1.5">
+                            {isOverdue && (
+                              <Badge variant="outline" className="bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20 px-1 py-0 text-[10px] font-semibold flex items-center gap-0.5">
+                                <Clock className="h-3 w-3" />
+                                Due
+                              </Badge>
+                            )}
+                            <span className={cn(isOverdue && "text-amber-600 dark:text-amber-400 font-semibold")}>{item.nextDueDate}</span>
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 text-right whitespace-nowrap">
+                          <div className="flex items-center justify-end gap-1.5">
+                            {item.isActive && (
+                              <>
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  className="h-7 w-7 text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 dark:hover:bg-emerald-950/20"
+                                  onClick={() => postRecurring(item)}
+                                  title="Post Transaction"
+                                >
+                                  <Check className="h-4 w-4" />
+                                </Button>
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  className="h-7 w-7 text-amber-600 hover:text-amber-700 hover:bg-amber-50 dark:hover:bg-amber-950/20"
+                                  onClick={() => skipRecurring(item)}
+                                  title="Skip Occurrence"
+                                >
+                                  <ArrowRightLeft className="h-4 w-4" />
+                                </Button>
+                              </>
+                            )}
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="h-7 w-7 opacity-75 hover:opacity-100"
+                              onClick={() => openEditRecurring(item)}
+                              title="Edit Schedule"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="h-7 w-7 text-destructive hover:bg-destructive/10"
+                              onClick={() => deleteRecurring(item)}
+                              title="Delete Schedule"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </Button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <>
+          {dueRecurringCount > 0 && (
+            <div className="bg-amber-500/10 border border-amber-500/20 text-amber-800 dark:text-amber-300 rounded-lg p-3 flex items-center justify-between text-xs shadow-xs mb-3">
+              <div className="flex items-center gap-2">
+                <Clock className="h-4 w-4 text-amber-600 dark:text-amber-400 animate-pulse" />
+                <span>You have <strong>{dueRecurringCount}</strong> recurring transaction{dueRecurringCount > 1 ? 's' : ''} due or overdue.</span>
+              </div>
+              <Button size="sm" variant="outline" className="h-7 px-2.5 text-xs bg-background hover:bg-muted" onClick={() => setViewMode('recurring')}>
+                Review Schedules
+              </Button>
+            </div>
+          )}
+          <div className="space-y-3 bg-card p-3 rounded-lg border shadow-sm">
         <div className="flex flex-wrap gap-3 items-center">
           <div className="relative flex-1 min-w-[200px]">
             <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
@@ -1782,13 +2345,16 @@ export default function Ledger() {
                 const catDisplay = cat ? (cat.group === cat.name ? cat.name : `${cat.group}:${cat.name}`) : 'uncategorized';
                 
                 const isExpense = t.amount < 0;
+                const isFuture = isFutureDate(t.date);
+                const bgStyle = isFuture ? undefined : (accountFilter === 'all' ? { backgroundColor: getAccountBgColor(t.accountId) } : undefined);
 
                 return (
-                  <tr key={t.id} className={cn(
+                  <tr key={t.id} style={bgStyle} className={cn(
                     "hover:bg-muted/30 transition-colors group",
-                    t.status === 'imported' && "bg-cyan-50/50 hover:bg-cyan-100/50 dark:bg-cyan-950/10 dark:hover:bg-cyan-900/20"
+                    t.status === 'imported' && "bg-cyan-50/50 hover:bg-cyan-100/50 dark:bg-cyan-950/10 dark:hover:bg-cyan-900/20",
+                    isFuture && "bg-amber-500/5 hover:bg-amber-500/10 dark:bg-amber-500/10 dark:hover:bg-amber-500/15"
                   )}>
-                    <td className="px-4 py-3 text-center">
+                    <td className={cn("px-4 py-3 text-center", isFuture && "border-l-4 border-l-amber-500")}>
                       {hasEditAccessForAccount(t.accountId) ? (
                         <div className="flex items-center justify-center gap-1">
                           <Checkbox 
@@ -1845,7 +2411,17 @@ export default function Ledger() {
                         </span>
                       )}
                     </td>
-                    <td className="px-4 py-3 whitespace-nowrap">{t.date}</td>
+                    <td className="px-4 py-3 whitespace-nowrap">
+                      <div className="flex items-center gap-1.5">
+                        {isFuture && (
+                          <Badge variant="outline" className="bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20 px-1 py-0 text-[10px] font-semibold flex items-center gap-0.5">
+                            <Clock className="h-3 w-3" />
+                            Future
+                          </Badge>
+                        )}
+                        <span className={cn(isFuture && "text-amber-600 dark:text-amber-400 font-semibold")}>{t.date}</span>
+                      </div>
+                    </td>
                     <td className="px-4 py-3">{acc?.name || 'Unknown'}</td>
                     <td className="px-4 py-3 font-medium">
                       {t.payee}
@@ -1898,6 +2474,8 @@ export default function Ledger() {
             <Button variant="outline" size="sm" disabled={page >= totalPages - 1} onClick={() => setPage(p => p + 1)}>Next</Button>
           </div>
         </div>
+      )}
+        </>
       )}
 
       {/* Add / Edit Dialog */}
@@ -2034,6 +2612,168 @@ export default function Ledger() {
               <Button variant="outline" onClick={() => setDialog({ open: false })} className="flex-1 sm:flex-initial">Cancel</Button>
               <Button onClick={save} className="flex-1 sm:flex-initial">Save Transaction</Button>
             </div>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Recurring Schedule Add / Edit Dialog */}
+      <Dialog open={recurringDialog.open} onOpenChange={o => setRecurringDialog({ open: o })}>
+        <DialogContent className="max-w-[500px] max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>{recurringDialog.editing ? 'Edit Recurring Schedule' : 'New Recurring Schedule'}</DialogTitle>
+          </DialogHeader>
+
+          {/* Account Context */}
+          <div className="bg-purple-500/10 dark:bg-purple-500/20 border-2 border-purple-500/30 p-3.5 rounded-lg space-y-1.5 -mx-1 mt-1">
+            <Label className="text-purple-700 dark:text-purple-400 font-bold text-xs uppercase tracking-wider">Account</Label>
+            {bankingAccounts.length > 5 ? (
+              <SearchableSelect
+                options={dialogAccountOptions}
+                value={recurringForm.accountId}
+                onValueChange={v => setRecurringForm(f => ({ ...f, accountId: v }))}
+                placeholder="Select account"
+                className="font-semibold text-foreground bg-background border-purple-500/30"
+              />
+            ) : (
+              <Select value={recurringForm.accountId} onValueChange={v => setRecurringForm(f => ({ ...f, accountId: v }))}>
+                <SelectTrigger className="font-semibold text-foreground bg-background border-purple-500/30">
+                  <SelectValue placeholder="Select account" />
+                </SelectTrigger>
+                <SelectContent>
+                  {bankingAccounts.map(a => <SelectItem key={a.id} value={a.id} className="font-semibold">{a.name} ({a.currency})</SelectItem>)}
+                </SelectContent>
+              </Select>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 gap-4 py-4">
+            <div className="space-y-2 col-span-2">
+              <Label>Payee</Label>
+              <SearchableSelect
+                options={payeeOptions}
+                value={recurringForm.payee}
+                onValueChange={v => setRecurringForm(f => ({ ...f, payee: v }))}
+                allowCustom
+                placeholder="Select or type payee..."
+                searchPlaceholder="Search payees..."
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label>Start Date</Label>
+              <Input type="date" value={recurringForm.startDate} onChange={e => setRecurringForm(f => ({ ...f, startDate: e.target.value }))} />
+            </div>
+
+            <div className="space-y-2">
+              <Label>Next Due Date</Label>
+              <Input type="date" value={recurringForm.nextDueDate} onChange={e => setRecurringForm(f => ({ ...f, nextDueDate: e.target.value }))} />
+            </div>
+
+            <div className="space-y-2">
+              <Label>Amount (Negative for expenses)</Label>
+              <MathInput 
+                value={recurringForm.amount} 
+                onValueChange={(val) => setRecurringForm(f => ({ ...f, amount: val }))} 
+                placeholder="-50.00 or 10+15"
+              />
+              <p className="text-[10px] text-muted-foreground">Tip: You can use math operators like 10+15</p>
+            </div>
+
+            <div className="space-y-2">
+              <Label>Frequency</Label>
+              <Select value={recurringForm.frequency} onValueChange={v => setRecurringForm(f => ({ ...f, frequency: v as any }))}>
+                <SelectTrigger>
+                  <SelectValue placeholder="Select frequency" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="daily">Daily</SelectItem>
+                  <SelectItem value="weekly">Weekly</SelectItem>
+                  <SelectItem value="biweekly">Bi-weekly</SelectItem>
+                  <SelectItem value="monthly">Monthly</SelectItem>
+                  <SelectItem value="annually">Annually</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-2 col-span-2">
+              <Label>Category</Label>
+              <SearchableSelect
+                options={categoryOptions}
+                value={recurringForm.categoryId}
+                onValueChange={v => setRecurringForm(f => ({ ...f, categoryId: v }))}
+                placeholder="Select category..."
+                searchPlaceholder="Search categories..."
+              />
+            </div>
+
+            {recurringForm.categoryId === 'transfer' && (
+              <div className="space-y-2 col-span-2 bg-muted/50 p-3 rounded-md border border-border/50">
+                <Label>Transfer Account</Label>
+                <SearchableSelect
+                  options={(accounts || []).filter(a => a.id !== recurringForm.accountId).map(a => ({ value: a.id, label: `${a.name} (${a.currency})` }))}
+                  value={recurringForm.transferAccountId}
+                  onValueChange={v => setRecurringForm(f => ({ ...f, transferAccountId: v }))}
+                  placeholder="Select opposing account..."
+                  searchPlaceholder="Search accounts..."
+                />
+              </div>
+            )}
+
+            {recurringForm.categoryId === 'split' && (
+              <div className="space-y-4 col-span-2 bg-muted/30 p-4 rounded-md border border-border/50">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-sm font-semibold">Splits</h4>
+                  <span className="text-xs text-muted-foreground">
+                    Remaining: {formatCurrency(recurringForm.amount - recurringForm.splits.reduce((sum, split) => sum + (split.amount || 0), 0))}
+                  </span>
+                </div>
+                {recurringForm.splits.map((split, i) => (
+                  <div key={i} className="flex gap-2 items-start">
+                    <div className="flex-1 space-y-1">
+                      <SearchableSelect
+                        options={plainCategoryOptions}
+                        value={split.categoryId}
+                        onValueChange={v => updateRecurringSplit(i, 'categoryId', v)}
+                        placeholder="Select category..."
+                        searchPlaceholder="Search categories..."
+                        className="h-8 text-xs py-0"
+                      />
+                    </div>
+                    <div className="w-24 space-y-1">
+                      <MathInput 
+                        value={split.amount} 
+                        onValueChange={v => updateRecurringSplit(i, 'amount', v)} 
+                        className="h-8 text-xs"
+                      />
+                    </div>
+                    <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive" onClick={() => setRecurringForm(f => ({...f, splits: f.splits.filter((_, idx) => idx !== i)}))}>
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </Button>
+                  </div>
+                ))}
+                <Button type="button" variant="outline" size="sm" onClick={addRecurringSplit} className="w-full text-xs h-8">
+                  <Plus className="h-3 w-3 mr-1" /> Add Split Line
+                </Button>
+              </div>
+            )}
+
+            <div className="space-y-2 col-span-2">
+              <Label>Memo / Notes</Label>
+              <Input value={recurringForm.memo} onChange={e => setRecurringForm(f => ({ ...f, memo: e.target.value }))} placeholder="Optional notes" />
+            </div>
+
+            <div className="flex items-center gap-2 col-span-2 py-1">
+              <Checkbox 
+                id="recurring-active" 
+                checked={recurringForm.isActive} 
+                onCheckedChange={(checked) => setRecurringForm(f => ({ ...f, isActive: !!checked }))} 
+              />
+              <Label htmlFor="recurring-active" className="text-sm font-medium cursor-pointer">Active schedule (creates alerts when due)</Label>
+            </div>
+          </div>
+          <DialogFooter className="flex gap-2 justify-end w-full border-t pt-4">
+            <Button variant="outline" onClick={() => setRecurringDialog({ open: false })} className="flex-1 sm:flex-initial">Cancel</Button>
+            <Button onClick={saveRecurring} className="flex-1 sm:flex-initial">Save Schedule</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

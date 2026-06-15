@@ -2,7 +2,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiFetch } from "../lib/api";
 import { useAuth } from "../contexts/AuthContext";
 
-import type { Portfolio, Account, Transaction, Holding, Security, PriceCache, ContributionRecord, ExpenseCategory, LedgerTransaction, LedgerSplit, AutoCategoryRule, DistributionImport, CdsTaxBreakdown } from "../lib/db";
+import type { Portfolio, Account, Transaction, Holding, Security, PriceCache, ContributionRecord, ExpenseCategory, LedgerTransaction, LedgerSplit, AutoCategoryRule, DistributionImport, CdsTaxBreakdown, LedgerRecurringTransaction } from "../lib/db";
 
 // Stale times: how long cached data is considered fresh before a background refetch
 const STALE = {
@@ -140,6 +140,16 @@ export function useLedgerTransactions() {
   return useQuery({
     queryKey: ["ledgerTransactions"],
     queryFn: () => apiFetch("/db/ledgerTransactions") as Promise<LedgerTransaction[]>,
+    enabled: !!user,
+    staleTime: STALE.transactions,
+  });
+}
+
+export function useLedgerRecurringTransactions() {
+  const { user } = useAuth();
+  return useQuery({
+    queryKey: ["ledgerRecurringTransactions"],
+    queryFn: () => apiFetch("/db/ledgerRecurringTransactions") as Promise<LedgerRecurringTransaction[]>,
     enabled: !!user,
     staleTime: STALE.transactions,
   });

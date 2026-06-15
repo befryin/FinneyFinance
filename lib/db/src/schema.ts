@@ -145,6 +145,24 @@ export const ledgerSplits = sqliteTable("ledger_splits", {
   notes: text("notes"),
 });
 
+export const ledgerRecurringTransactions = sqliteTable("ledger_recurring_transactions", {
+  id: text("id").primaryKey(),
+  accountId: text("account_id").notNull(),
+  payee: text("payee").notNull(),
+  amount: real("amount").notNull(),
+  categoryId: text("category_id"),
+  isSplit: integer("is_split", { mode: "boolean" }).notNull().default(false),
+  memo: text("memo"),
+  tags: text("tags"),
+  transferAccountId: text("transfer_account_id"),
+  frequency: text("frequency").notNull(),
+  startDate: text("start_date").notNull(),
+  nextDueDate: text("next_due_date").notNull(),
+  isActive: integer("is_active", { mode: "boolean" }).notNull().default(true),
+  createdAt: text("created_at").notNull(),
+  splits: text("splits"),
+});
+
 export const autoCategoryRules = sqliteTable("auto_category_rules", {
   id: text("id").primaryKey(),
   matchField: text("match_field").notNull(),

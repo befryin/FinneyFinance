@@ -140,6 +140,7 @@ export default function Ledger() {
   const [maxAmount, setMaxAmount] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [memoSearch, setMemoSearch] = useState('');
+  const [useFuzzySearch, setUseFuzzySearch] = useState(false);
 
   // Sorting
   const [sortCol, setSortCol] = useState<'date' | 'account' | 'payee' | 'category' | 'amount'>('date');
@@ -438,54 +439,62 @@ export default function Ledger() {
       res = res.filter(t => t.payee?.trim() === payeeFilter);
     }
     if (searchTerm) {
-      res = res.filter(t => {
-        const acc = accMap.get(t.accountId);
-        const amountStr = t.amount.toString();
-        const absAmountStr = Math.abs(t.amount).toString();
-        const formattedAmountStr = formatCurrency(t.amount, acc?.currency || 'CAD');
-        const absFormattedAmountStr = formatCurrency(Math.abs(t.amount), acc?.currency || 'CAD');
-        
-        let categoryNames: string[] = [];
-        if (t.transferAccountId) {
-          categoryNames.push("transfer");
-          const targetAcc = accMap.get(t.transferAccountId);
-          if (targetAcc) {
-            categoryNames.push(targetAcc.name);
-          }
-        } else if (t.isSplit) {
-          categoryNames.push("split");
-          const txSplits = splits.filter(s => s.transactionId === t.id);
-          for (const s of txSplits) {
-            const cat = catMap.get(s.categoryId);
+      if (useFuzzySearch) {
+        res = res.filter(t => {
+          const acc = accMap.get(t.accountId);
+          const amountStr = t.amount.toString();
+          const absAmountStr = Math.abs(t.amount).toString();
+          const formattedAmountStr = formatCurrency(t.amount, acc?.currency || 'CAD');
+          const absFormattedAmountStr = formatCurrency(Math.abs(t.amount), acc?.currency || 'CAD');
+          
+          let categoryNames: string[] = [];
+          if (t.transferAccountId) {
+            categoryNames.push("transfer");
+            const targetAcc = accMap.get(t.transferAccountId);
+            if (targetAcc) {
+              categoryNames.push(targetAcc.name);
+            }
+          } else if (t.isSplit) {
+            categoryNames.push("split");
+            const txSplits = splits.filter(s => s.transactionId === t.id);
+            for (const s of txSplits) {
+              const cat = catMap.get(s.categoryId);
+              if (cat) {
+                categoryNames.push(cat.name);
+                categoryNames.push(cat.group);
+                categoryNames.push(`${cat.group}:${cat.name}`);
+              }
+            }
+          } else {
+            const cat = catMap.get(t.categoryId || '');
             if (cat) {
               categoryNames.push(cat.name);
               categoryNames.push(cat.group);
               categoryNames.push(`${cat.group}:${cat.name}`);
+            } else {
+              categoryNames.push("uncategorized");
             }
           }
-        } else {
-          const cat = catMap.get(t.categoryId || '');
-          if (cat) {
-            categoryNames.push(cat.name);
-            categoryNames.push(cat.group);
-            categoryNames.push(`${cat.group}:${cat.name}`);
-          } else {
-            categoryNames.push("uncategorized");
-          }
-        }
 
-        const fieldsToSearch = [
-          t.payee,
-          t.memo,
-          amountStr,
-          absAmountStr,
-          formattedAmountStr,
-          absFormattedAmountStr,
-          ...categoryNames
-        ];
-        
-        return fuzzyMatch(searchTerm, fieldsToSearch);
-      });
+          const fieldsToSearch = [
+            t.payee,
+            t.memo,
+            amountStr,
+            absAmountStr,
+            formattedAmountStr,
+            absFormattedAmountStr,
+            ...categoryNames
+          ];
+          
+          return fuzzyMatch(searchTerm, fieldsToSearch);
+        });
+      } else {
+        const lowerSearch = searchTerm.toLowerCase();
+        res = res.filter(t => {
+          return (t.payee?.toLowerCase().includes(lowerSearch) || false) || 
+                 (t.memo?.toLowerCase().includes(lowerSearch) || false);
+        });
+      }
     }
     
     // Advanced filters
@@ -551,7 +560,7 @@ export default function Ledger() {
     });
     
     return res;
-  }, [transactions, accountFilter, categoryFilter, payeeFilter, yearFilter, searchTerm, startDate, endDate, minAmount, maxAmount, statusFilter, memoSearch, sortCol, sortDir, accMap, catMap, splits]);
+  }, [transactions, accountFilter, categoryFilter, payeeFilter, yearFilter, searchTerm, startDate, endDate, minAmount, maxAmount, statusFilter, memoSearch, useFuzzySearch, sortCol, sortDir, accMap, catMap, splits]);
 
   const totalPages = Math.ceil(filteredTx.length / PAGE_SIZE);
   const paginatedTx = useMemo(() => {
@@ -589,8 +598,8 @@ export default function Ledger() {
   }, [filteredTx, accMap]);
 
   const isFiltered = useMemo(() => {
-    return !!(searchTerm || accountFilter !== 'all' || categoryFilter !== 'all' || payeeFilter !== 'all' || yearFilter !== 'all' || startDate || endDate || minAmount || maxAmount || statusFilter !== 'all' || memoSearch);
-  }, [searchTerm, accountFilter, categoryFilter, payeeFilter, yearFilter, startDate, endDate, minAmount, maxAmount, statusFilter, memoSearch]);
+    return !!(searchTerm || accountFilter !== 'all' || categoryFilter !== 'all' || payeeFilter !== 'all' || yearFilter !== 'all' || startDate || endDate || minAmount || maxAmount || statusFilter !== 'all' || memoSearch || useFuzzySearch);
+  }, [searchTerm, accountFilter, categoryFilter, payeeFilter, yearFilter, startDate, endDate, minAmount, maxAmount, statusFilter, memoSearch, useFuzzySearch]);
 
   const selectedAccount = useMemo(() => {
     return accountFilter !== 'all' ? accounts.find(a => a.id === accountFilter) : null;
@@ -1984,7 +1993,7 @@ export default function Ledger() {
           >
             <SlidersHorizontal className="h-4 w-4 mr-2" />
             Advanced
-            {(startDate || endDate || minAmount || maxAmount || statusFilter !== 'all' || memoSearch) && (
+            {(startDate || endDate || minAmount || maxAmount || statusFilter !== 'all' || memoSearch || useFuzzySearch) && (
               <Badge className="ml-2 px-1 text-[10px] h-4 leading-none bg-primary text-primary-foreground">Active</Badge>
             )}
           </Button>
@@ -2006,6 +2015,7 @@ export default function Ledger() {
                 setMaxAmount('');
                 setStatusFilter('all');
                 setMemoSearch('');
+                setUseFuzzySearch(false);
                 setPage(0);
               }}
             >
@@ -2048,6 +2058,21 @@ export default function Ledger() {
                   <SelectItem value="pending">Pending</SelectItem>
                 </SelectContent>
               </Select>
+            </div>
+            <div className="flex items-center space-x-2 pt-4">
+              <Checkbox 
+                id="ledger-fuzzy-search" 
+                checked={useFuzzySearch} 
+                onCheckedChange={(checked) => { setUseFuzzySearch(!!checked); setPage(0); }} 
+              />
+              <div className="grid gap-1 leading-none">
+                <Label htmlFor="ledger-fuzzy-search" className="text-[10px] font-semibold text-muted-foreground cursor-pointer uppercase">
+                  Fuzzy Search
+                </Label>
+                <p className="text-[9px] text-muted-foreground font-normal">
+                  Includes category, amount, splits.
+                </p>
+              </div>
             </div>
           </div>
         )}

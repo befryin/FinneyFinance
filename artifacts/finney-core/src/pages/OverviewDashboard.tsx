@@ -1,6 +1,6 @@
 import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useAssetCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useAppSettings } from '../hooks/useFinanceData';
 import { SearchableSelect } from '@/components/SearchableSelect';
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, Fragment } from 'react';
 import { useLocation } from 'wouter';
 import { useRefreshTimer } from '../hooks/useRefreshTimer';
 import { db } from '@/lib/db';
@@ -11,7 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { PieChart, Pie, Cell, Tooltip as RechartsTooltip, ResponsiveContainer, Legend, LineChart, Line, XAxis, YAxis, CartesianGrid, Area, AreaChart, ComposedChart, Bar } from 'recharts';
-import { TrendingUp, TrendingDown, ArrowRightLeft, DollarSign, Briefcase, Activity, RefreshCw, Eye, EyeOff, ArrowLeft, Tags, Hash } from 'lucide-react';
+import { TrendingUp, TrendingDown, ArrowRightLeft, DollarSign, Briefcase, Activity, RefreshCw, Eye, EyeOff, ArrowLeft, Tags, Hash, ChevronDown, ChevronRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { fetchQuotes, fetchHistoricalPrices } from '@/lib/marketData';
@@ -165,6 +165,16 @@ const [period, setPeriod] = useState<string>('ytd');
         localStorage.removeItem('finney_hide_investment_overview');
       }
       return nextVal;
+    });
+  };
+
+  const [expandedPortfolios, setExpandedPortfolios] = useState<Set<string>>(new Set());
+  const togglePortfolio = (portfolioId: string) => {
+    setExpandedPortfolios(prev => {
+      const next = new Set(prev);
+      if (next.has(portfolioId)) next.delete(portfolioId);
+      else next.add(portfolioId);
+      return next;
     });
   };
 
@@ -328,9 +338,9 @@ const [period, setPeriod] = useState<string>('ytd');
     const rate = usdCadRate || 1;
     const priceMap = new Map((prices || []).map(p => [p.symbol, p]));
     const securityMap = new Map((securities || []).map(s => [s.id, s]));
+    const portfolioMap = new Map((portfolios || []).map(p => [p.id, p]));
 
-    const accountRows = investmentAccounts.map(acc => {
-      // 1. Current Cash
+    const computeAccountRow = (acc: typeof investmentAccounts[0]) => {
       let cashHome = 0;
       if (acc.balances) {
         if (homeCurrency === 'CAD') {
@@ -340,7 +350,6 @@ const [period, setPeriod] = useState<string>('ytd');
         }
       }
 
-      // 2. Holdings current book & market values
       let holdingsBookHome = 0;
       let holdingsMarketHome = 0;
       let todayChangeHome = 0;
@@ -354,32 +363,24 @@ const [period, setPeriod] = useState<string>('ytd');
         const avgCost = Number(h.averageCost) || 0;
         const bookVal = (h.bookValue != null && !isNaN(Number(h.bookValue))) ? Number(h.bookValue) : (shares * avgCost);
 
-        // Convert book value to home currency
         const bookCcy = sec?.currency || acc.currency || 'CAD';
         let baseBook = bookVal;
         if (bookCcy !== homeCurrency) {
-          if (homeCurrency === 'CAD' && bookCcy === 'USD') {
-            baseBook *= rate;
-          } else if (homeCurrency === 'USD' && bookCcy === 'CAD') {
-            baseBook /= rate;
-          }
+          if (homeCurrency === 'CAD' && bookCcy === 'USD') baseBook *= rate;
+          else if (homeCurrency === 'USD' && bookCcy === 'CAD') baseBook /= rate;
         }
         holdingsBookHome += baseBook;
 
-        // Convert current market value to home currency
         let marketVal = bookVal;
         if (price && sec) {
           const priceCcy = price.currency || sec.currency;
           let rawMV = shares * price.price;
-          // price ccy -> account ccy
           if (priceCcy === 'USD' && acc.currency === 'CAD') rawMV *= rate;
           else if (priceCcy === 'CAD' && acc.currency === 'USD') rawMV /= rate;
-          // account ccy -> home ccy
           if (homeCurrency === 'CAD' && acc.currency === 'USD') rawMV *= rate;
           else if (homeCurrency === 'USD' && acc.currency === 'CAD') rawMV /= rate;
           marketVal = rawMV;
 
-          // Today change calculation
           let rawDayChange = shares * (price.change || 0);
           if (priceCcy === 'USD' && acc.currency === 'CAD') rawDayChange *= rate;
           else if (priceCcy === 'CAD' && acc.currency === 'USD') rawDayChange /= rate;
@@ -396,11 +397,9 @@ const [period, setPeriod] = useState<string>('ytd');
       const currentMarketValue = holdingsMarketHome + cashHome;
       const currentBookValue = holdingsBookHome + cashHome;
 
-      // 3. Historical change calculations
       const computeHistChange = (period: string) => {
         const hPrices = histPrices[period] || {};
         const histRate = hPrices['USDCAD=X'] ?? rate;
-
         let histHoldingsMVHome = 0;
         for (const h of accHoldings) {
           const sec = securityMap.get(h.securityId);
@@ -409,92 +408,82 @@ const [period, setPeriod] = useState<string>('ytd');
           const histPriceVal = hPrices[sec.symbol] ?? price?.price ?? 0;
           const priceCcy = price?.currency || sec.currency;
           const shares = Number(h.shares) || 0;
-
           let rawHistMV = shares * histPriceVal;
           if (priceCcy === 'USD' && acc.currency === 'CAD') rawHistMV *= histRate;
           else if (priceCcy === 'CAD' && acc.currency === 'USD') rawHistMV /= histRate;
           if (homeCurrency === 'CAD' && acc.currency === 'USD') rawHistMV *= histRate;
           else if (homeCurrency === 'USD' && acc.currency === 'CAD') rawHistMV /= histRate;
-
           histHoldingsMVHome += rawHistMV;
         }
-
         const histTotalValue = histHoldingsMVHome + cashHome;
         const dollarChange = currentMarketValue - histTotalValue;
         const pctChange = histTotalValue > 0 ? (dollarChange / histTotalValue) * 100 : 0;
         return { dollarChange, pctChange };
       };
 
-      const changeToday = todayChangeHome;
-      const changeTodayPct = (currentMarketValue - todayChangeHome) > 0 
-        ? (todayChangeHome / (currentMarketValue - todayChangeHome)) * 100 
+      const changeTodayPct = (currentMarketValue - todayChangeHome) > 0
+        ? (todayChangeHome / (currentMarketValue - todayChangeHome)) * 100
         : 0;
-
-      const change5d = computeHistChange('5d');
-      const change30d = computeHistChange('1mo');
-      const change1y = computeHistChange('1y');
-      const changeYtd = computeHistChange('ytd');
 
       return {
         account: acc,
         bookValue: currentBookValue,
         marketValue: currentMarketValue,
-        today: { dollar: changeToday, percent: changeTodayPct },
-        '5d': change5d,
-        '30d': change30d,
-        '1y': change1y,
-        ytd: changeYtd,
+        today: { dollar: todayChangeHome, percent: changeTodayPct },
+        '5d': computeHistChange('5d'),
+        '30d': computeHistChange('1mo'),
+        '1y': computeHistChange('1y'),
+        ytd: computeHistChange('ytd'),
+      };
+    };
+
+    // Group accounts by portfolio
+    const portfolioGroups = new Map<string, typeof investmentAccounts>();
+    for (const acc of investmentAccounts) {
+      const pId = acc.portfolioId || 'ungrouped';
+      if (!portfolioGroups.has(pId)) portfolioGroups.set(pId, []);
+      portfolioGroups.get(pId)!.push(acc);
+    }
+
+    type AccountRow = ReturnType<typeof computeAccountRow>;
+    type ChangeData = { dollarChange: number; pctChange: number };
+
+    const sumRows = (rows: AccountRow[]) => {
+      let bv = 0, mv = 0, td = 0, d5 = 0, d30 = 0, d1y = 0, dytd = 0;
+      for (const r of rows) {
+        bv += r.bookValue; mv += r.marketValue;
+        td += r.today.dollar; d5 += r['5d'].dollarChange;
+        d30 += r['30d'].dollarChange; d1y += r['1y'].dollarChange;
+        dytd += r.ytd.dollarChange;
+      }
+      const pct = (d: number) => (mv - d) > 0 ? (d / (mv - d)) * 100 : 0;
+      return {
+        bookValue: bv, marketValue: mv,
+        today: { dollar: td, percent: pct(td) },
+        '5d': { dollarChange: d5, pctChange: pct(d5) } as ChangeData,
+        '30d': { dollarChange: d30, pctChange: pct(d30) } as ChangeData,
+        '1y': { dollarChange: d1y, pctChange: pct(d1y) } as ChangeData,
+        ytd: { dollarChange: dytd, pctChange: pct(dytd) } as ChangeData,
+      };
+    };
+
+    const portfolioRows = Array.from(portfolioGroups.entries()).map(([pId, accs]) => {
+      const accountRows = accs.map(computeAccountRow);
+      const totals = sumRows(accountRows);
+      const portfolio = portfolioMap.get(pId);
+      return {
+        portfolioId: pId,
+        portfolioName: portfolio?.name || 'Other',
+        accounts: accountRows,
+        ...totals,
       };
     });
 
-    // Compute Totals
-    let totalBookValue = 0;
-    let totalMarketValue = 0;
-    let totalTodayDollar = 0;
-    let total5dDollar = 0;
-    let total30dDollar = 0;
-    let total1yDollar = 0;
-    let totalYtdDollar = 0;
+    const allAccountRows = portfolioRows.flatMap(p => p.accounts);
+    const grandTotals = sumRows(allAccountRows);
 
-    for (const r of accountRows) {
-      totalBookValue += r.bookValue;
-      totalMarketValue += r.marketValue;
-      totalTodayDollar += r.today.dollar;
-      total5dDollar += r['5d'].dollarChange;
-      total30dDollar += r['30d'].dollarChange;
-      total1yDollar += r['1y'].dollarChange;
-      totalYtdDollar += r.ytd.dollarChange;
-    }
-
-    const totalTodayPercent = (totalMarketValue - totalTodayDollar) > 0 
-      ? (totalTodayDollar / (totalMarketValue - totalTodayDollar)) * 100 
-      : 0;
-    const total5dPercent = (totalMarketValue - total5dDollar) > 0 
-      ? (total5dDollar / (totalMarketValue - total5dDollar)) * 100 
-      : 0;
-    const total30dPercent = (totalMarketValue - total30dDollar) > 0 
-      ? (total30dDollar / (totalMarketValue - total30dDollar)) * 100 
-      : 0;
-    const total1yPercent = (totalMarketValue - total1yDollar) > 0 
-      ? (total1yDollar / (totalMarketValue - total1yDollar)) * 100 
-      : 0;
-    const totalYtdPercent = (totalMarketValue - totalYtdDollar) > 0 
-      ? (totalYtdDollar / (totalMarketValue - totalYtdDollar)) * 100 
-      : 0;
-
-    return {
-      rows: accountRows,
-      totals: {
-        bookValue: totalBookValue,
-        marketValue: totalMarketValue,
-        today: { dollar: totalTodayDollar, percent: totalTodayPercent },
-        '5d': { dollarChange: total5dDollar, pctChange: total5dPercent },
-        '30d': { dollarChange: total30dDollar, pctChange: total30dPercent },
-        '1y': { dollarChange: total1yDollar, pctChange: total1yPercent },
-        ytd: { dollarChange: totalYtdDollar, pctChange: totalYtdPercent },
-      }
-    };
-  }, [accounts, holdings, securities, prices, usdCadRate, homeCurrency, histPrices, investmentAccounts]);
+    return { portfolioRows, totals: grandTotals };
+  }, [accounts, holdings, securities, prices, usdCadRate, homeCurrency, histPrices, investmentAccounts, portfolios]);
 
   // Banking / Expense Calculations
   const bankingData = useMemo(() => {
@@ -765,125 +754,6 @@ const [period, setPeriod] = useState<string>('ytd');
         </Card>
       </div>
 
-      <Card className="glass-card shadow-md">
-        <CardHeader className="pb-3 flex flex-row items-center justify-between">
-          <div>
-            <CardTitle className="text-base flex items-center gap-2">
-              <Briefcase className="h-5 w-5 text-indigo-500" />
-              Investment Accounts Overview
-            </CardTitle>
-            <p className="text-xs text-muted-foreground mt-0.5">
-              Consolidated view of your portfolios in {homeCurrency}
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            {histLoading && (
-              <div className="flex items-center gap-1 text-[11px] text-muted-foreground animate-pulse mr-2">
-                <RefreshCw className="h-3 w-3 animate-spin text-indigo-500" />
-                <span>Loading history...</span>
-              </div>
-            )}
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-8 w-8 text-muted-foreground hover:text-foreground hover:bg-muted"
-              onClick={toggleOverviewBlur}
-              title={isOverviewBlurred ? "Show Values" : "Hide Values"}
-            >
-              {isOverviewBlurred ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-            </Button>
-          </div>
-        </CardHeader>
-        <CardContent className="pt-0">
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[800px] border-collapse text-sm">
-              <thead>
-                <tr className="border-b border-border/80 text-muted-foreground text-xs font-semibold uppercase tracking-wider">
-                  <th className="py-2.5 text-left font-medium">Account</th>
-                  <th className="py-2.5 text-right font-medium">Book Value</th>
-                  <th className="py-2.5 text-right font-medium">Market Value</th>
-                  <th className="py-2.5 text-right font-medium">Today</th>
-                  <th className="py-2.5 text-right font-medium">5 Days</th>
-                  <th className="py-2.5 text-right font-medium">30 Days</th>
-                  <th className="py-2.5 text-right font-medium">1 Year</th>
-                  <th className="py-2.5 text-right font-medium">YTD</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border/40">
-                {investmentOverviewData.rows.map((row, idx) => (
-                  <tr key={idx} className="hover:bg-muted/20 transition-colors">
-                    <td className="py-3 pr-2">
-                      <div className="font-medium text-foreground">{row.account.name}</div>
-                      <div className="text-[10px] text-muted-foreground font-medium flex items-center gap-1.5 mt-0.5">
-                        <span>{row.account.institution}</span>
-                        <span>·</span>
-                        <span className="bg-muted px-1.5 py-0.2 rounded-sm text-[9px] uppercase tracking-wider">{row.account.type}</span>
-                      </div>
-                    </td>
-                    <td className={cn("py-3 text-right font-medium num", isOverviewBlurred && "filter blur-sm select-none pointer-events-none")}>
-                      {formatCurrency(row.bookValue, homeCurrency)}
-                    </td>
-                    <td className={cn("py-3 text-right font-semibold num", isOverviewBlurred && "filter blur-sm select-none pointer-events-none")}>
-                      {formatCurrency(row.marketValue, homeCurrency)}
-                    </td>
-                    <td className="py-3 text-right">
-                      {renderChange(row.today.dollar, row.today.percent)}
-                    </td>
-                    <td className="py-3 text-right">
-                      {renderChange(row['5d'].dollarChange, row['5d'].pctChange)}
-                    </td>
-                    <td className="py-3 text-right">
-                      {renderChange(row['30d'].dollarChange, row['30d'].pctChange)}
-                    </td>
-                    <td className="py-3 text-right">
-                      {renderChange(row['1y'].dollarChange, row['1y'].pctChange)}
-                    </td>
-                    <td className="py-3 text-right">
-                      {renderChange(row.ytd.dollarChange, row.ytd.pctChange)}
-                    </td>
-                  </tr>
-                ))}
-                {investmentOverviewData.rows.length === 0 && (
-                  <tr>
-                    <td colSpan={8} className="py-6 text-center text-muted-foreground">
-                      No investment accounts found
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-              {investmentOverviewData.rows.length > 0 && (
-                <tfoot>
-                  <tr className="border-t border-border/80 font-bold bg-muted/10">
-                    <td className="py-3 text-left">Total</td>
-                    <td className={cn("py-3 text-right num", isOverviewBlurred && "filter blur-sm select-none pointer-events-none")}>
-                      {formatCurrency(investmentOverviewData.totals.bookValue, homeCurrency)}
-                    </td>
-                    <td className={cn("py-3 text-right num", isOverviewBlurred && "filter blur-sm select-none pointer-events-none")}>
-                      {formatCurrency(investmentOverviewData.totals.marketValue, homeCurrency)}
-                    </td>
-                    <td className="py-3 text-right">
-                      {renderChange(investmentOverviewData.totals.today.dollar, investmentOverviewData.totals.today.percent)}
-                    </td>
-                    <td className="py-3 text-right">
-                      {renderChange(investmentOverviewData.totals['5d'].dollarChange, investmentOverviewData.totals['5d'].pctChange)}
-                    </td>
-                    <td className="py-3 text-right">
-                      {renderChange(investmentOverviewData.totals['30d'].dollarChange, investmentOverviewData.totals['30d'].pctChange)}
-                    </td>
-                    <td className="py-3 text-right">
-                      {renderChange(investmentOverviewData.totals['1y'].dollarChange, investmentOverviewData.totals['1y'].pctChange)}
-                    </td>
-                    <td className="py-3 text-right">
-                      {renderChange(investmentOverviewData.totals.ytd.dollarChange, investmentOverviewData.totals.ytd.pctChange)}
-                    </td>
-                  </tr>
-                </tfoot>
-              )}
-            </table>
-          </div>
-        </CardContent>
-      </Card>
-
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         
         <Card className="lg:col-span-5">
@@ -1092,6 +962,179 @@ const [period, setPeriod] = useState<string>('ytd');
           </CardContent>
         </Card>
       </div>
+
+      {/* Investment Accounts Overview */}
+      <Card className="glass-card border border-border/60 shadow-lg overflow-hidden">
+        <CardHeader className="pb-3 flex flex-row items-center justify-between bg-gradient-to-r from-indigo-500/5 via-transparent to-violet-500/5 dark:from-indigo-500/10 dark:to-violet-500/10">
+          <div>
+            <CardTitle className="text-base flex items-center gap-2">
+              <div className="p-1.5 bg-indigo-500/15 rounded-lg">
+                <Briefcase className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+              </div>
+              Investment Accounts Overview
+            </CardTitle>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              {investmentOverviewData.portfolioRows.length} portfolio{investmentOverviewData.portfolioRows.length !== 1 ? 's' : ''} · {homeCurrency}
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            {histLoading && (
+              <div className="flex items-center gap-1 text-[11px] text-muted-foreground animate-pulse mr-1">
+                <RefreshCw className="h-3 w-3 animate-spin text-indigo-500" />
+                <span>Loading...</span>
+              </div>
+            )}
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-8 w-8 text-muted-foreground hover:text-foreground hover:bg-muted/50"
+              onClick={toggleOverviewBlur}
+              title={isOverviewBlurred ? "Show Values" : "Hide Values"}
+            >
+              {isOverviewBlurred ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+            </Button>
+          </div>
+        </CardHeader>
+        <CardContent className="p-0">
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[850px] text-sm">
+              <thead>
+                <tr className="bg-muted/30 dark:bg-muted/10 border-b border-border/60">
+                  <th className="py-2.5 pl-4 pr-2 text-left text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Portfolio / Account</th>
+                  <th className="py-2.5 px-3 text-right text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Book Value</th>
+                  <th className="py-2.5 px-3 text-right text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Market Value</th>
+                  <th className="py-2.5 px-3 text-right text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Today</th>
+                  <th className="py-2.5 px-3 text-right text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">5 Days</th>
+                  <th className="py-2.5 px-3 text-right text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">30 Days</th>
+                  <th className="py-2.5 px-3 text-right text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">1 Year</th>
+                  <th className="py-2.5 px-3 pr-4 text-right text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">YTD</th>
+                </tr>
+              </thead>
+              <tbody>
+                {investmentOverviewData.portfolioRows.map((pg) => {
+                  const isExpanded = expandedPortfolios.has(pg.portfolioId);
+                  return (
+                    <Fragment key={pg.portfolioId}>
+                      {/* Portfolio summary row */}
+                      <tr 
+                        className="group cursor-pointer bg-gradient-to-r from-muted/20 to-transparent hover:from-muted/40 dark:from-muted/10 dark:hover:from-muted/20 border-b border-border/40 transition-colors"
+                        onClick={() => togglePortfolio(pg.portfolioId)}
+                      >
+                        <td className="py-3 pl-4 pr-2">
+                          <div className="flex items-center gap-2">
+                            <div className="text-muted-foreground/70 group-hover:text-foreground transition-colors">
+                              {isExpanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+                            </div>
+                            <div>
+                              <div className="font-semibold text-foreground">{pg.portfolioName}</div>
+                              <div className="text-[10px] text-muted-foreground">
+                                {pg.accounts.length} account{pg.accounts.length !== 1 ? 's' : ''}
+                              </div>
+                            </div>
+                          </div>
+                        </td>
+                        <td className={cn("py-3 px-3 text-right font-semibold num tabular-nums", isOverviewBlurred && "filter blur-sm select-none pointer-events-none")}>
+                          {formatCurrency(pg.bookValue, homeCurrency)}
+                        </td>
+                        <td className={cn("py-3 px-3 text-right font-bold num tabular-nums", isOverviewBlurred && "filter blur-sm select-none pointer-events-none")}>
+                          {formatCurrency(pg.marketValue, homeCurrency)}
+                        </td>
+                        <td className="py-3 px-3 text-right tabular-nums text-[13px]">
+                          {renderChange(pg.today.dollar, pg.today.percent)}
+                        </td>
+                        <td className="py-3 px-3 text-right tabular-nums text-[13px]">
+                          {renderChange(pg['5d'].dollarChange, pg['5d'].pctChange)}
+                        </td>
+                        <td className="py-3 px-3 text-right tabular-nums text-[13px]">
+                          {renderChange(pg['30d'].dollarChange, pg['30d'].pctChange)}
+                        </td>
+                        <td className="py-3 px-3 text-right tabular-nums text-[13px]">
+                          {renderChange(pg['1y'].dollarChange, pg['1y'].pctChange)}
+                        </td>
+                        <td className="py-3 px-3 pr-4 text-right tabular-nums text-[13px]">
+                          {renderChange(pg.ytd.dollarChange, pg.ytd.pctChange)}
+                        </td>
+                      </tr>
+                      {/* Expanded account rows */}
+                      {isExpanded && pg.accounts.map((row, idx) => (
+                        <tr
+                          key={`account-${pg.portfolioId}-${idx}`}
+                          className="hover:bg-muted/10 transition-colors border-b border-border/20 last:border-border/40"
+                        >
+                          <td className="py-2.5 pl-12 pr-2">
+                            <div className="font-medium text-foreground/90 text-[13px]">{row.account.name}</div>
+                            <div className="text-[10px] text-muted-foreground flex items-center gap-1.5 mt-0.5">
+                              {row.account.institution && <span>{row.account.institution}</span>}
+                              {row.account.institution && <span className="text-border">·</span>}
+                              <span className="bg-muted/60 dark:bg-muted/30 px-1.5 py-px rounded text-[9px] font-medium uppercase tracking-wider">{row.account.type}</span>
+                            </div>
+                          </td>
+                          <td className={cn("py-2.5 px-3 text-right text-[13px] num tabular-nums text-muted-foreground", isOverviewBlurred && "filter blur-sm select-none pointer-events-none")}>
+                            {formatCurrency(row.bookValue, homeCurrency)}
+                          </td>
+                          <td className={cn("py-2.5 px-3 text-right text-[13px] font-medium num tabular-nums", isOverviewBlurred && "filter blur-sm select-none pointer-events-none")}>
+                            {formatCurrency(row.marketValue, homeCurrency)}
+                          </td>
+                          <td className="py-2.5 px-3 text-right tabular-nums text-[12px]">
+                            {renderChange(row.today.dollar, row.today.percent)}
+                          </td>
+                          <td className="py-2.5 px-3 text-right tabular-nums text-[12px]">
+                            {renderChange(row['5d'].dollarChange, row['5d'].pctChange)}
+                          </td>
+                          <td className="py-2.5 px-3 text-right tabular-nums text-[12px]">
+                            {renderChange(row['30d'].dollarChange, row['30d'].pctChange)}
+                          </td>
+                          <td className="py-2.5 px-3 text-right tabular-nums text-[12px]">
+                            {renderChange(row['1y'].dollarChange, row['1y'].pctChange)}
+                          </td>
+                          <td className="py-2.5 px-3 pr-4 text-right tabular-nums text-[12px]">
+                            {renderChange(row.ytd.dollarChange, row.ytd.pctChange)}
+                          </td>
+                        </tr>
+                      ))}
+                    </Fragment>
+                  );
+                })}
+                {investmentOverviewData.portfolioRows.length === 0 && (
+                  <tr>
+                    <td colSpan={8} className="py-8 text-center text-muted-foreground">
+                      No investment accounts found
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+              {investmentOverviewData.portfolioRows.length > 0 && (
+                <tfoot>
+                  <tr className="border-t-2 border-border/80 bg-gradient-to-r from-indigo-500/5 to-violet-500/5 dark:from-indigo-500/10 dark:to-violet-500/10">
+                    <td className="py-3 pl-4 pr-2 font-bold text-foreground">Grand Total</td>
+                    <td className={cn("py-3 px-3 text-right font-bold num tabular-nums", isOverviewBlurred && "filter blur-sm select-none pointer-events-none")}>
+                      {formatCurrency(investmentOverviewData.totals.bookValue, homeCurrency)}
+                    </td>
+                    <td className={cn("py-3 px-3 text-right font-extrabold num tabular-nums", isOverviewBlurred && "filter blur-sm select-none pointer-events-none")}>
+                      {formatCurrency(investmentOverviewData.totals.marketValue, homeCurrency)}
+                    </td>
+                    <td className="py-3 px-3 text-right font-bold tabular-nums text-[13px]">
+                      {renderChange(investmentOverviewData.totals.today.dollar, investmentOverviewData.totals.today.percent)}
+                    </td>
+                    <td className="py-3 px-3 text-right font-bold tabular-nums text-[13px]">
+                      {renderChange(investmentOverviewData.totals['5d'].dollarChange, investmentOverviewData.totals['5d'].pctChange)}
+                    </td>
+                    <td className="py-3 px-3 text-right font-bold tabular-nums text-[13px]">
+                      {renderChange(investmentOverviewData.totals['30d'].dollarChange, investmentOverviewData.totals['30d'].pctChange)}
+                    </td>
+                    <td className="py-3 px-3 text-right font-bold tabular-nums text-[13px]">
+                      {renderChange(investmentOverviewData.totals['1y'].dollarChange, investmentOverviewData.totals['1y'].pctChange)}
+                    </td>
+                    <td className="py-3 px-3 pr-4 text-right font-bold tabular-nums text-[13px]">
+                      {renderChange(investmentOverviewData.totals.ytd.dollarChange, investmentOverviewData.totals.ytd.pctChange)}
+                    </td>
+                  </tr>
+                </tfoot>
+              )}
+            </table>
+          </div>
+        </CardContent>
+      </Card>
     </div>
     <div className="xl:col-span-1">
       <MarketNews 

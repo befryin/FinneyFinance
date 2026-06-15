@@ -1,12 +1,13 @@
 import { Link, useLocation } from 'wouter';
 import { ChevronRight, ChevronLeft, LogOut, Menu, X } from 'lucide-react';
-import { useState } from 'react';
+import React, { useState, Fragment } from 'react';
 import { cn } from '@/lib/utils';
 import { APP_NAME } from '@/config';
 import { useAuth } from '@/contexts/AuthContext';
 import { useAppSettings } from '../hooks/useFinanceData';
 import { DEFAULT_MENU_CONFIG, type MenuItem, type MenuSection } from '../lib/defaultMenu';
 import * as mdiIcons from '@mdi/js';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 
 function MdiIcon({ name, className }: { name: string; className?: string }) {
   const cleanName = name.replace(/^mdi-/, '').replace(/-([a-z])/g, (g) => g[1].toUpperCase());
@@ -73,10 +74,25 @@ export default function Layout({ children }: { children: React.ReactNode }) {
               hoverIconColor = "group-hover:text-amber-400";
             }
 
+            const renderItemWithTooltip = (node: React.ReactNode, label: string) => {
+              if (isCollapsed) {
+                return (
+                  <Tooltip key={item.id} delayDuration={0}>
+                    <TooltipTrigger asChild>
+                      {node}
+                    </TooltipTrigger>
+                    <TooltipContent side="right" sideOffset={16} className="font-semibold">
+                      {label}
+                    </TooltipContent>
+                  </Tooltip>
+                );
+              }
+              return <Fragment key={item.id}>{node}</Fragment>;
+            };
+
             if (isExternal) {
-              return (
+              const link = (
                 <a
-                  key={item.id}
                   href={item.url || item.path}
                   target="_blank"
                   rel="noopener noreferrer"
@@ -90,11 +106,11 @@ export default function Layout({ children }: { children: React.ReactNode }) {
                   {!isCollapsed && <span className="flex-1 relative z-10 whitespace-nowrap overflow-hidden">{item.label}</span>}
                 </a>
               );
+              return renderItemWithTooltip(link, item.label);
             }
 
-            return (
+            const link = (
               <Link
-                key={item.id}
                 href={linkHref}
                 onClick={onItemClick}
                 data-testid={`nav-${item.label.toLowerCase().replace(/\s+/g, '-')}`}
@@ -110,6 +126,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
                 {!isCollapsed && <span className="flex-1 relative z-10 whitespace-nowrap overflow-hidden">{item.label}</span>}
               </Link>
             );
+            return renderItemWithTooltip(link, item.label);
           })}
         </div>
       </div>
@@ -117,7 +134,8 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <div className="flex flex-col md:flex-row h-screen overflow-hidden bg-background">
+    <TooltipProvider>
+      <div className="flex flex-col md:flex-row h-screen overflow-hidden bg-background">
       {/* Mobile Top Bar */}
       <header className="md:hidden flex items-center justify-between px-4 h-16 border-b bg-sidebar border-sidebar-border/50 shrink-0 z-20 shadow-sm">
         <div className="flex items-center gap-3">
@@ -217,14 +235,29 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           )}
         </nav>
         <div className="px-4 py-4 border-t border-sidebar-border/50 bg-sidebar-accent/10 flex flex-col gap-4">
-          <button
-            onClick={() => logout()}
-            className={cn("flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all duration-300 text-sidebar-foreground/60 hover:text-rose-500 hover:bg-rose-500/10", isSidebarCollapsed && "justify-center")}
-            title="Log Out"
-          >
-            <LogOut className="h-4 w-4 shrink-0" />
-            {!isSidebarCollapsed && <span>Log Out</span>}
-          </button>
+          {isSidebarCollapsed ? (
+            <Tooltip delayDuration={0}>
+              <TooltipTrigger asChild>
+                <button
+                  onClick={() => logout()}
+                  className="flex items-center justify-center px-3 py-2.5 rounded-lg text-sm font-medium transition-all duration-300 text-sidebar-foreground/60 hover:text-rose-500 hover:bg-rose-500/10"
+                >
+                  <LogOut className="h-4 w-4 shrink-0" />
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="right" sideOffset={16} className="font-semibold">
+                Log Out
+              </TooltipContent>
+            </Tooltip>
+          ) : (
+            <button
+              onClick={() => logout()}
+              className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all duration-300 text-sidebar-foreground/60 hover:text-rose-500 hover:bg-rose-500/10"
+            >
+              <LogOut className="h-4 w-4 shrink-0" />
+              <span>Log Out</span>
+            </button>
+          )}
           {!isSidebarCollapsed && (
             <div className="flex flex-col items-center justify-center px-2 gap-1">
               <span className="text-sidebar-foreground/60 text-xs font-medium">{user?.username}</span>
@@ -239,5 +272,6 @@ export default function Layout({ children }: { children: React.ReactNode }) {
         {children}
       </main>
     </div>
+    </TooltipProvider>
   );
 }

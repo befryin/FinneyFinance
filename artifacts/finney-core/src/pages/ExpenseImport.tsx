@@ -77,10 +77,7 @@ export default function ExpenseImport() {
   const [dragging, setDragging] = useState(false);
   const [headers, setHeaders] = useState<string[]>([]);
   const [rawRows, setRawRows] = useState<Record<string, string>[]>([]);
-  const [mapping, setMapping] = useState<Record<string, string>>(() => {
-    try { const saved = localStorage.getItem('finney_expense_col_mapping'); return saved ? JSON.parse(saved) : {}; } catch { return {}; }
-  });
-  useEffect(() => { localStorage.setItem('finney_expense_col_mapping', JSON.stringify(mapping)); }, [mapping]);
+  const [mapping, setMapping] = useState<Record<string, string>>({});
   const [parsed, setParsed] = useState<ProcessedRow[]>([]);
   const [importSessionCount, setImportSessionCount] = useState(0);
   const [selectedAccountId, setSelectedAccountId] = useState('');
@@ -108,18 +105,47 @@ export default function ExpenseImport() {
   const rules = useRules().data || [];
   const ledgerTransactions = useLedgerTransactions().data || [];
 
-  const [categoryResolutions, setCategoryResolutions] = useState<Record<string, string>>(() => {
-    try {
-      const saved = localStorage.getItem('finney_expense_category_resolutions');
-      return saved ? JSON.parse(saved) : {};
-    } catch {
-      return {};
-    }
-  });
+  const [categoryResolutions, setCategoryResolutions] = useState<Record<string, string>>({});
 
   useEffect(() => {
-    localStorage.setItem('finney_expense_category_resolutions', JSON.stringify(categoryResolutions));
-  }, [categoryResolutions]);
+    if (!user) return;
+    
+    // Load mapping
+    const userKeyMapping = `finney_${user.id}_expense_col_mapping`;
+    const savedMapping = localStorage.getItem(userKeyMapping) || localStorage.getItem('finney_expense_col_mapping');
+    if (savedMapping) {
+      try {
+        setMapping(JSON.parse(savedMapping));
+        if (!localStorage.getItem(userKeyMapping)) {
+          localStorage.setItem(userKeyMapping, savedMapping);
+        }
+      } catch {}
+    }
+
+    // Load category resolutions
+    const userKeyResolutions = `finney_${user.id}_expense_category_resolutions`;
+    const savedResolutions = localStorage.getItem(userKeyResolutions) || localStorage.getItem('finney_expense_category_resolutions');
+    if (savedResolutions) {
+      try {
+        setCategoryResolutions(JSON.parse(savedResolutions));
+        if (!localStorage.getItem(userKeyResolutions)) {
+          localStorage.setItem(userKeyResolutions, savedResolutions);
+        }
+      } catch {}
+    }
+  }, [user]);
+
+  // Save mapping whenever it changes
+  useEffect(() => {
+    if (!user) return;
+    localStorage.setItem(`finney_${user.id}_expense_col_mapping`, JSON.stringify(mapping));
+  }, [mapping, user]);
+
+  // Save resolutions whenever they change
+  useEffect(() => {
+    if (!user) return;
+    localStorage.setItem(`finney_${user.id}_expense_category_resolutions`, JSON.stringify(categoryResolutions));
+  }, [categoryResolutions, user]);
 
   const allCategories = useMemo(() => {
     const map = new Map<string, ExpenseCategory>();
@@ -237,22 +263,48 @@ export default function ExpenseImport() {
   const [processing, setProcessing] = useState(false);
   const [processingProgress, setProcessingProgress] = useState(0);
 
-  const [expenseTemplates, setExpenseTemplates] = useState<Record<string, Record<string, string>>>(() => {
-    try { const saved = localStorage.getItem('finney_expense_templates'); return saved ? JSON.parse(saved) : {}; } catch { return {}; }
-  });
-  useEffect(() => { localStorage.setItem('finney_expense_templates', JSON.stringify(expenseTemplates)); }, [expenseTemplates]);
+  const [expenseTemplates, setExpenseTemplates] = useState<Record<string, Record<string, string>>>({});
   const [templateNameForm, setTemplateNameForm] = useState('');
   const [showSaveTemplateDialog, setShowSaveTemplateDialog] = useState(false);
-  const [dateFormat, setDateFormat] = useState<'auto' | 'MM/DD/YYYY' | 'DD/MM/YYYY' | 'YYYY-MM-DD'>(() => {
-    try {
-      return (localStorage.getItem('finney_expense_date_format') as any) || 'auto';
-    } catch {
-      return 'auto';
-    }
-  });
+  const [dateFormat, setDateFormat] = useState<'auto' | 'MM/DD/YYYY' | 'DD/MM/YYYY' | 'YYYY-MM-DD'>('auto');
+
   useEffect(() => {
-    localStorage.setItem('finney_expense_date_format', dateFormat);
-  }, [dateFormat]);
+    if (!user) return;
+
+    // Load templates
+    const userKeyTemplates = `finney_${user.id}_expense_templates`;
+    const savedTemplates = localStorage.getItem(userKeyTemplates) || localStorage.getItem('finney_expense_templates');
+    if (savedTemplates) {
+      try {
+        setExpenseTemplates(JSON.parse(savedTemplates));
+        if (!localStorage.getItem(userKeyTemplates)) {
+          localStorage.setItem(userKeyTemplates, savedTemplates);
+        }
+      } catch {}
+    }
+
+    // Load date format
+    const userKeyDateFormat = `finney_${user.id}_expense_date_format`;
+    const savedDateFormat = localStorage.getItem(userKeyDateFormat) || localStorage.getItem('finney_expense_date_format');
+    if (savedDateFormat) {
+      setDateFormat(savedDateFormat as any);
+      if (!localStorage.getItem(userKeyDateFormat)) {
+        localStorage.setItem(userKeyDateFormat, savedDateFormat);
+      }
+    }
+  }, [user]);
+
+  // Save templates whenever they change
+  useEffect(() => {
+    if (!user) return;
+    localStorage.setItem(`finney_${user.id}_expense_templates`, JSON.stringify(expenseTemplates));
+  }, [expenseTemplates, user]);
+
+  // Save date format whenever it changes
+  useEffect(() => {
+    if (!user) return;
+    localStorage.setItem(`finney_${user.id}_expense_date_format`, dateFormat);
+  }, [dateFormat, user]);
 
 
 
@@ -544,7 +596,9 @@ export default function ExpenseImport() {
           }
         }
         
-        const savedMappingStr = localStorage.getItem('finney_expense_col_mapping');
+        const savedMappingStr = user 
+          ? (localStorage.getItem(`finney_${user.id}_expense_col_mapping`) || localStorage.getItem('finney_expense_col_mapping'))
+          : localStorage.getItem('finney_expense_col_mapping');
         let savedMapping: Record<string, string> = {};
         try { if (savedMappingStr) savedMapping = JSON.parse(savedMappingStr); } catch (e) {}
         

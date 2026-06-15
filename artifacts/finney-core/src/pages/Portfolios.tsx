@@ -45,15 +45,29 @@ export default function Portfolios() {
   const { user } = useAuth();
   const [_, setLocation] = useLocation();
   const [showFullNumbers, setShowFullNumbers] = useShowFullNumbers();
-  const [isBlurred, setIsBlurred] = useState(() => {
-    const saved = localStorage.getItem('finney_hide_portfolios_values');
-    return saved !== 'false';
-  });
+  const [isBlurred, setIsBlurred] = useState(true);
+
+  useEffect(() => {
+    if (!user) return;
+    const remember = localStorage.getItem(`finney_${user.id}_remember_blur_state`) === 'true';
+    if (remember) {
+      const saved = localStorage.getItem(`finney_${user.id}_hide_portfolios_values`);
+      setIsBlurred(saved !== 'false');
+    } else {
+      setIsBlurred(true);
+    }
+  }, [user]);
 
   const toggleBlur = () => {
     setIsBlurred(prev => {
       const nextVal = !prev;
-      localStorage.setItem('finney_hide_portfolios_values', String(nextVal));
+      if (!user) return nextVal;
+      const remember = localStorage.getItem(`finney_${user.id}_remember_blur_state`) === 'true';
+      if (remember) {
+        localStorage.setItem(`finney_${user.id}_hide_portfolios_values`, String(nextVal));
+      } else {
+        localStorage.removeItem(`finney_${user.id}_hide_portfolios_values`);
+      }
       return nextVal;
     });
   };
@@ -69,7 +83,9 @@ export default function Portfolios() {
   const [newOwnershipName, setNewOwnershipName] = useState('');
 
   useEffect(() => {
-    const stored = localStorage.getItem('finney_ownership_types');
+    if (!user) return;
+    const userKey = `finney_${user.id}_ownership_types`;
+    const stored = localStorage.getItem(userKey);
     if (stored) {
       try {
         setOwnershipTypes(JSON.parse(stored));
@@ -77,22 +93,31 @@ export default function Portfolios() {
         setOwnershipTypes(['Individual', 'Joint', 'Corporate', 'Trust']);
       }
     } else {
+      const storedGlobal = localStorage.getItem('finney_ownership_types');
+      if (storedGlobal) {
+        try {
+          const parsed = JSON.parse(storedGlobal);
+          localStorage.setItem(userKey, storedGlobal);
+          setOwnershipTypes(parsed);
+          return;
+        } catch {}
+      }
       const defaults = ['Individual', 'Joint', 'Corporate', 'Trust'];
-      localStorage.setItem('finney_ownership_types', JSON.stringify(defaults));
+      localStorage.setItem(userKey, JSON.stringify(defaults));
       setOwnershipTypes(defaults);
     }
-  }, []);
+  }, [user]);
 
   const addCustomOwnership = () => {
     const trimmed = newOwnershipName.trim();
-    if (!trimmed) return;
+    if (!trimmed || !user) return;
     if (ownershipTypes.includes(trimmed)) {
       toast({ title: 'Ownership type already exists', variant: 'destructive' });
       return;
     }
     const updated = [...ownershipTypes, trimmed];
     setOwnershipTypes(updated);
-    localStorage.setItem('finney_ownership_types', JSON.stringify(updated));
+    localStorage.setItem(`finney_${user.id}_ownership_types`, JSON.stringify(updated));
     setNewOwnershipName('');
   };
 
@@ -101,9 +126,10 @@ export default function Portfolios() {
       toast({ title: 'Cannot remove default Individual ownership', variant: 'destructive' });
       return;
     }
+    if (!user) return;
     const updated = ownershipTypes.filter(x => x !== name);
     setOwnershipTypes(updated);
-    localStorage.setItem('finney_ownership_types', JSON.stringify(updated));
+    localStorage.setItem(`finney_${user.id}_ownership_types`, JSON.stringify(updated));
     if (accountForm.ownership === name) {
       setAccountForm(f => ({ ...f, ownership: 'Individual' }));
     }

@@ -1,6 +1,7 @@
 import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useAppSettings } from '../hooks/useFinanceData';
 import { SearchableSelect } from '@/components/SearchableSelect';
 import { useState, useMemo, useEffect } from 'react';
+import { useAuth } from '../contexts/AuthContext';
 import { db, type LedgerTransaction, type LedgerSplit } from '@/lib/db';
 import { formatCurrency } from '@/lib/csvUtils';
 import { PieChart, Pie, Cell, Tooltip as RechartsTooltip, ResponsiveContainer, Legend, BarChart, Bar, XAxis, YAxis, CartesianGrid, AreaChart, Area } from 'recharts';
@@ -96,8 +97,10 @@ export default function ExpenseReports() {
   const splits = useLedgerSplits().data || [];
   const investmentTxs = useTransactions('all').data || [];
 
+  const { user } = useAuth();
   const appSettingsQuery = useAppSettings();
-  const defaultExpenseAccountId = appSettingsQuery.data?.defaultExpenseAccountId;
+  const localDefault = user ? (localStorage.getItem(`finney_${user.id}_default_expense_account_id`) || localStorage.getItem('finney_default_expense_account_id')) : null;
+  const defaultExpenseAccountId = localDefault || appSettingsQuery.data?.defaultExpenseAccountId;
 
   const [selectedAccountId, setSelectedAccountId] = useState<string>('all');
   const [trendsSelectedAccountId, setTrendsSelectedAccountId] = useState<string>('all');
@@ -117,12 +120,13 @@ export default function ExpenseReports() {
   const catMap = new Map((categories || []).map(c => [c.id, c]));
 
   const incomeAccountIds = useMemo(() => {
+    if (!user) return [];
     try {
-      const stored = localStorage.getItem('finney_income_accounts');
+      const stored = localStorage.getItem(`finney_${user.id}_income_accounts`) || localStorage.getItem('finney_income_accounts');
       if (stored) return JSON.parse(stored) as string[];
     } catch {}
     return allAccounts.filter(a => a.type === 'Non-Registered').map(a => a.id);
-  }, [allAccounts]);
+  }, [allAccounts, user]);
 
   const { expenseGroups, expenseSubcatsMap, incomeGroups, incSubcatMap, transfers } = useMemo(() => {
     const allTxs = transactions || [];

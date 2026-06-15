@@ -59,6 +59,7 @@ type ParsedRow = {
 
 export default function ImportPage() {
   const { toast } = useToast();
+  const { user } = useAuth();
   const [_, setLocation] = useLocation();
   const queryClient = useQueryClient();
   const [step, setStep] = useState<Step>('upload');
@@ -66,20 +67,9 @@ export default function ImportPage() {
   const [dragging, setDragging] = useState(false);
   const [headers, setHeaders] = useState<string[]>([]);
   const [rawRows, setRawRows] = useState<Record<string, string>[]>([]);
-  const [mapping, setMapping] = useState<Record<string, string>>(() => {
-    try { const saved = localStorage.getItem('finney_import_col_mapping'); return saved ? JSON.parse(saved) : {}; } catch { return {}; }
-  });
-  useEffect(() => { localStorage.setItem('finney_import_col_mapping', JSON.stringify(mapping)); }, [mapping]);
-
-  const [actionMapping, setActionMapping] = useState<Record<string, string>>(() => {
-    try { const saved = localStorage.getItem('finney_import_action_mapping'); return saved ? JSON.parse(saved) : {}; } catch { return {}; }
-  });
-  useEffect(() => { localStorage.setItem('finney_import_action_mapping', JSON.stringify(actionMapping)); }, [actionMapping]);
-  
-  const [importTemplates, setImportTemplates] = useState<Record<string, { colMapping: Record<string, string>, actionMapping: Record<string, string> }>>(() => {
-    try { const saved = localStorage.getItem('finney_import_templates'); return saved ? JSON.parse(saved) : {}; } catch { return {}; }
-  });
-  useEffect(() => { localStorage.setItem('finney_import_templates', JSON.stringify(importTemplates)); }, [importTemplates]);
+  const [mapping, setMapping] = useState<Record<string, string>>({});
+  const [actionMapping, setActionMapping] = useState<Record<string, string>>({});
+  const [importTemplates, setImportTemplates] = useState<Record<string, { colMapping: Record<string, string>, actionMapping: Record<string, string> }>>({});
   const [templateNameForm, setTemplateNameForm] = useState('');
   const [showSaveTemplateDialog, setShowSaveTemplateDialog] = useState(false);
 
@@ -101,18 +91,83 @@ export default function ImportPage() {
   const [activeAccountTabId, setActiveAccountTabId] = useState<string>('');
 
   // Resolution state
-  const [symbolResolutions, setSymbolResolutions] = useState<Record<string, string>>(() => {
-    try {
-      const saved = localStorage.getItem('finney_ticker_resolutions');
-      return saved ? JSON.parse(saved) : {};
-    } catch {
-      return {};
-    }
-  });
-  
+  const [symbolResolutions, setSymbolResolutions] = useState<Record<string, string>>({});
+
   useEffect(() => {
-    localStorage.setItem('finney_ticker_resolutions', JSON.stringify(symbolResolutions));
-  }, [symbolResolutions]);
+    if (!user) return;
+
+    // Load mapping
+    const userKeyMapping = `finney_${user.id}_import_col_mapping`;
+    const savedMapping = localStorage.getItem(userKeyMapping) || localStorage.getItem('finney_import_col_mapping');
+    if (savedMapping) {
+      try {
+        setMapping(JSON.parse(savedMapping));
+        if (!localStorage.getItem(userKeyMapping)) {
+          localStorage.setItem(userKeyMapping, savedMapping);
+        }
+      } catch {}
+    }
+
+    // Load action mapping
+    const userKeyAction = `finney_${user.id}_import_action_mapping`;
+    const savedAction = localStorage.getItem(userKeyAction) || localStorage.getItem('finney_import_action_mapping');
+    if (savedAction) {
+      try {
+        setActionMapping(JSON.parse(savedAction));
+        if (!localStorage.getItem(userKeyAction)) {
+          localStorage.setItem(userKeyAction, savedAction);
+        }
+      } catch {}
+    }
+
+    // Load templates
+    const userKeyTemplates = `finney_${user.id}_import_templates`;
+    const savedTemplates = localStorage.getItem(userKeyTemplates) || localStorage.getItem('finney_import_templates');
+    if (savedTemplates) {
+      try {
+        setImportTemplates(JSON.parse(savedTemplates));
+        if (!localStorage.getItem(userKeyTemplates)) {
+          localStorage.setItem(userKeyTemplates, savedTemplates);
+        }
+      } catch {}
+    }
+
+    // Load symbol resolutions
+    const userKeyResolutions = `finney_${user.id}_ticker_resolutions`;
+    const savedResolutions = localStorage.getItem(userKeyResolutions) || localStorage.getItem('finney_ticker_resolutions');
+    if (savedResolutions) {
+      try {
+        setSymbolResolutions(JSON.parse(savedResolutions));
+        if (!localStorage.getItem(userKeyResolutions)) {
+          localStorage.setItem(userKeyResolutions, savedResolutions);
+        }
+      } catch {}
+    }
+  }, [user]);
+
+  // Save mapping whenever it changes
+  useEffect(() => {
+    if (!user) return;
+    localStorage.setItem(`finney_${user.id}_import_col_mapping`, JSON.stringify(mapping));
+  }, [mapping, user]);
+
+  // Save actionMapping whenever it changes
+  useEffect(() => {
+    if (!user) return;
+    localStorage.setItem(`finney_${user.id}_import_action_mapping`, JSON.stringify(actionMapping));
+  }, [actionMapping, user]);
+
+  // Save importTemplates whenever it changes
+  useEffect(() => {
+    if (!user) return;
+    localStorage.setItem(`finney_${user.id}_import_templates`, JSON.stringify(importTemplates));
+  }, [importTemplates, user]);
+
+  // Save symbolResolutions whenever it changes
+  useEffect(() => {
+    if (!user) return;
+    localStorage.setItem(`finney_${user.id}_ticker_resolutions`, JSON.stringify(symbolResolutions));
+  }, [symbolResolutions, user]);
   const [symbolSuggestions, setSymbolSuggestions] = useState<Record<string, SearchResult[]>>({});
   const [resolvingTickers, setResolvingTickers] = useState(false);
   const searchTimeouts = useRef<Record<string, NodeJS.Timeout>>({});
@@ -128,7 +183,6 @@ export default function ImportPage() {
 
   const accountPermissionsQuery = useAccountPermissions();
   const accountPermissions = accountPermissionsQuery.data || [];
-  const { user } = useAuth();
 
   const hasEditAccessForAccount = (accountId: string) => {
     if (user?.role === 'admin') return true;
@@ -309,7 +363,9 @@ export default function ImportPage() {
           }
         }
       }
-      const savedMappingStr = localStorage.getItem('finney_import_col_mapping');
+      const savedMappingStr = user 
+        ? (localStorage.getItem(`finney_${user.id}_import_col_mapping`) || localStorage.getItem('finney_import_col_mapping'))
+        : localStorage.getItem('finney_import_col_mapping');
       let savedMapping: Record<string, string> = {};
       try { if (savedMappingStr) savedMapping = JSON.parse(savedMappingStr); } catch (e) {}
       

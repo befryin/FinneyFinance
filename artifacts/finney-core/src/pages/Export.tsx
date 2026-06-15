@@ -1,4 +1,4 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { exportToCSV } from '@/lib/csvUtils';
 import { calculateRunningBalances, sortTransactionsChronologically, getChronologicalOrder } from '@workspace/finance-logic';
 import { Download, GripVertical, Check, Save, Loader2 } from 'lucide-react';
@@ -7,6 +7,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Input } from '@/components/ui/input';
 import { useToast } from '@/hooks/use-toast';
+import { useAuth } from '../contexts/AuthContext';
 import { useAccounts, useSecurities, useTransactionTypes, useTransactions } from '../hooks/useFinanceData';
 import { cn } from '@/lib/utils';
 
@@ -36,18 +37,25 @@ export default function ExportPage() {
   const [endDate, setEndDate] = useState('');
   const [exporting, setExporting] = useState(false);
 
-  const [columns, setColumns] = useState<{key: string, label: string, selected: boolean}[]>(() => {
-    const saved = localStorage.getItem('finney_export_columns');
+  const { user } = useAuth();
+  const [columns, setColumns] = useState<{key: string, label: string, selected: boolean}[]>(DEFAULT_COLUMNS.map(c => ({...c, selected: true})));
+
+  useEffect(() => {
+    if (!user) return;
+    const userKey = `finney_${user.id}_export_columns`;
+    const saved = localStorage.getItem(userKey) || localStorage.getItem('finney_export_columns');
     if (saved) {
       try { 
         const parsed = JSON.parse(saved); 
         const existingKeys = new Set(parsed.map((c: any) => c.key));
         const missing = DEFAULT_COLUMNS.filter(c => !existingKeys.has(c.key)).map(c => ({...c, selected: false}));
-        return [...parsed, ...missing];
+        setColumns([...parsed, ...missing]);
+        if (!localStorage.getItem(userKey)) {
+          localStorage.setItem(userKey, saved);
+        }
       } catch (e) {}
     }
-    return DEFAULT_COLUMNS.map(c => ({...c, selected: true}));
-  });
+  }, [user]);
 
   const dragItem = useRef<number | null>(null);
   const dragOverItem = useRef<number | null>(null);
@@ -66,7 +74,8 @@ export default function ExportPage() {
   }
 
   function saveLayout() {
-    localStorage.setItem('finney_export_columns', JSON.stringify(columns));
+    if (!user) return;
+    localStorage.setItem(`finney_${user.id}_export_columns`, JSON.stringify(columns));
     toast({ title: 'Export layout saved' });
   }
 

@@ -103,7 +103,8 @@ export default function Ledger() {
   const accountPermissions = accountPermissionsQuery.data || [];
   const { user } = useAuth();
   const appSettingsQuery = useAppSettings();
-  const defaultExpenseAccountId = appSettingsQuery.data?.defaultExpenseAccountId;
+  const localDefault = user ? (localStorage.getItem(`finney_${user.id}_default_expense_account_id`) || localStorage.getItem('finney_default_expense_account_id')) : null;
+  const defaultExpenseAccountId = localDefault || appSettingsQuery.data?.defaultExpenseAccountId;
   const [filterInitialized, setFilterInitialized] = useState(false);
 
   const hasEditAccessForAccount = (accountId: string) => {

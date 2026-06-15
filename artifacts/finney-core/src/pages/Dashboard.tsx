@@ -1,5 +1,6 @@
 import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useAssetCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useAppSettings } from '../hooks/useFinanceData';
 import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useAuth } from '../contexts/AuthContext';
 import { useRefreshTimer } from '../hooks/useRefreshTimer';
 import { db } from '@/lib/db';
 import { formatCurrency, formatPercent } from '@/lib/csvUtils';
@@ -38,23 +39,29 @@ export default function Dashboard() {
   const [selectedPortfolioIds, setSelectedPortfolioIds] = useState<string[]>([]);
   const [selectedAccountIds, setSelectedAccountIds] = useState<string[]>([]);
   const [selectedOwnerships, setSelectedOwnerships] = useState<string[]>([]);
-  const [isBlurred, setIsBlurred] = useState(() => {
-    const remember = localStorage.getItem('finney_remember_blur_state') === 'true';
+  const { user } = useAuth();
+  const [isBlurred, setIsBlurred] = useState(true);
+
+  useEffect(() => {
+    if (!user) return;
+    const remember = localStorage.getItem(`finney_${user.id}_remember_blur_state`) === 'true';
     if (remember) {
-      const saved = localStorage.getItem('finney_hide_portfolio_values');
-      return saved !== 'false';
+      const saved = localStorage.getItem(`finney_${user.id}_hide_portfolio_values`);
+      setIsBlurred(saved !== 'false');
+    } else {
+      setIsBlurred(true);
     }
-    return true;
-  });
+  }, [user]);
 
   const toggleBlur = () => {
     setIsBlurred(prev => {
       const nextVal = !prev;
-      const remember = localStorage.getItem('finney_remember_blur_state') === 'true';
+      if (!user) return nextVal;
+      const remember = localStorage.getItem(`finney_${user.id}_remember_blur_state`) === 'true';
       if (remember) {
-        localStorage.setItem('finney_hide_portfolio_values', String(nextVal));
+        localStorage.setItem(`finney_${user.id}_hide_portfolio_values`, String(nextVal));
       } else {
-        localStorage.removeItem('finney_hide_portfolio_values');
+        localStorage.removeItem(`finney_${user.id}_hide_portfolio_values`);
       }
       return nextVal;
     });

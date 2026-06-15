@@ -23,6 +23,7 @@ import { EditSecurityDialog } from '@/components/EditSecurityDialog';
 import { apiFetch } from '@/lib/api';
 import { Badge } from '@/components/ui/badge';
 import { SearchableSelect } from '@/components/SearchableSelect';
+import { useUserLocalStorage } from '../hooks/useUserLocalStorage';
 import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
 
@@ -587,25 +588,7 @@ export default function SettingsPage() {
   const { user } = useAuth();
   const { toast } = useToast();
   
-  if (user?.role !== 'admin') {
-    return (
-      <div className="p-6 space-y-6 max-w-md mx-auto">
-        <div>
-          <h1 className="text-2xl font-bold">Settings</h1>
-          <p className="text-muted-foreground text-sm">Manage your profile and password</p>
-        </div>
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">Change Password</CardTitle>
-            <CardDescription className="text-xs">Update your password below</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <ChangePasswordForm />
-          </CardContent>
-        </Card>
-      </div>
-    );
-  }
+  
 
   const queryClient = useQueryClient();
   const [clearDialog, setClearDialog] = useState(false);
@@ -631,10 +614,14 @@ export default function SettingsPage() {
 
   const [appSettingsState, setAppSettingsState] = useState<any>({});
   useEffect(() => {
-    if (appSettings.data) {
-      setAppSettingsState(appSettings.data);
+    if (appSettings.data && user) {
+      const localDefault = localStorage.getItem(`finney_${user.id}_default_expense_account_id`) || localStorage.getItem('finney_default_expense_account_id');
+      setAppSettingsState({
+        ...appSettings.data,
+        defaultExpenseAccountId: localDefault !== null ? (localDefault || null) : appSettings.data.defaultExpenseAccountId
+      });
     }
-  }, [appSettings.data]);
+  }, [appSettings.data, user]);
 
   // Sidebar Menu Customization states
   const [localMenuLayout, setLocalMenuLayout] = useState<MenuSection[]>([]);
@@ -791,13 +778,30 @@ export default function SettingsPage() {
   const saveSettings = async (updates: any) => {
     const newSettings = { ...appSettingsState, ...updates };
     setAppSettingsState(newSettings);
-    // Put settings in DB
+
+    if (user && user.role !== 'admin') {
+      if ('defaultExpenseAccountId' in updates) {
+        const val = updates.defaultExpenseAccountId;
+        if (val === null) {
+          localStorage.removeItem(`finney_${user.id}_default_expense_account_id`);
+        } else {
+          localStorage.setItem(`finney_${user.id}_default_expense_account_id`, val);
+        }
+        toast({ title: 'Settings saved' });
+      }
+      return;
+    }
+
+    // Put settings in DB for admin
     try {
       await apiFetch(`/db/appSettings/default`, {
         method: 'PATCH',
         body: JSON.stringify(newSettings)
       });
       localStorage.setItem('finney_app_settings', JSON.stringify(newSettings));
+      if (user) {
+        localStorage.removeItem(`finney_${user.id}_default_expense_account_id`);
+      }
       queryClient.invalidateQueries({ queryKey: ['appSettings'] });
       toast({ title: 'Settings saved' });
     } catch (e: any) {
@@ -805,61 +809,73 @@ export default function SettingsPage() {
     }
   };
   
-  const [incomeAccounts, setIncomeAccounts] = useState<string[]>(() => {
-    try {
-      const stored = localStorage.getItem('finney_income_accounts');
-      if (stored) return JSON.parse(stored);
-    } catch {}
-    return [];
-  });
+  const { getSetting, getJsonSetting, setSetting, setJsonSetting, removeSetting } = useUserLocalStorage();
+
+  const [incomeAccounts, setIncomeAccounts] = useState<string[]>([]);
+  const [netWorthExcludedAccounts, setNetWorthExcludedAccounts] = useState<string[]>([]);
+  const [rememberBlurState, setRememberBlurState] = useState(false);
+  const [rooms, setRooms] = useState<Record<string, string>>({ rrsp: '', tfsa: '', resp: '' });
 
   useEffect(() => {
-    if (accounts && !localStorage.getItem('finney_income_accounts')) {
+    if (!user) return;
+
+    // Load income accounts
+    const storedIncome = getJsonSetting('income_accounts');
+    if (storedIncome) {
+      setIncomeAccounts(storedIncome);
+    } else if (accounts && accounts.length > 0) {
       const nonReg = accounts.filter(a => a.type === 'Non-Registered').map(a => a.id);
       setIncomeAccounts(nonReg);
     }
-  }, [accounts]);
+
+    // Load net worth excluded accounts
+    const storedNW = getJsonSetting('net_worth_excluded_accounts');
+    if (storedNW) {
+      setNetWorthExcludedAccounts(storedNW);
+    } else if (accounts && accounts.length > 0) {
+      const hasExcludedKey = localStorage.getItem(`finney_${user.id}_net_worth_excluded_accounts`) !== null || localStorage.getItem('finney_net_worth_excluded_accounts') !== null;
+      const hasIncludedKey = localStorage.getItem(`finney_${user.id}_net_worth_accounts`) !== null || localStorage.getItem('finney_net_worth_accounts') !== null;
+
+      if (!hasExcludedKey && hasIncludedKey) {
+        try {
+          const storedIncluded = localStorage.getItem(`finney_${user.id}_net_worth_accounts`) || localStorage.getItem('finney_net_worth_accounts');
+          if (storedIncluded) {
+            const includedList: string[] = JSON.parse(storedIncluded);
+            const excludedList = accounts
+              .map(a => a.id)
+              .filter(id => !includedList.includes(id));
+
+            setNetWorthExcludedAccounts(excludedList);
+            setJsonSetting('net_worth_excluded_accounts', excludedList);
+            localStorage.removeItem(`finney_${user.id}_net_worth_accounts`);
+            localStorage.removeItem('finney_net_worth_accounts');
+          }
+        } catch (e) {
+          console.error("Failed to migrate net worth settings in Settings:", e);
+        }
+      } else {
+        setNetWorthExcludedAccounts([]);
+      }
+    }
+
+    // Load remember blur state
+    setRememberBlurState(getSetting('remember_blur_state') === 'true');
+
+    // Load registered room settings
+    setRooms({
+      rrsp: getSetting('room_rrsp') || getSetting('folio_room_rrsp') || '',
+      tfsa: getSetting('room_tfsa') || getSetting('folio_room_tfsa') || '',
+      resp: getSetting('room_resp') || getSetting('folio_room_resp') || '',
+    });
+  }, [user, accounts, getSetting, getJsonSetting, setJsonSetting]);
 
   const toggleIncomeAccount = (id: string) => {
     const newAccounts = incomeAccounts.includes(id) 
       ? incomeAccounts.filter(a => a !== id)
       : [...incomeAccounts, id];
     setIncomeAccounts(newAccounts);
-    localStorage.setItem('finney_income_accounts', JSON.stringify(newAccounts));
+    setJsonSetting('income_accounts', newAccounts);
   };
-
-  const [netWorthExcludedAccounts, setNetWorthExcludedAccounts] = useState<string[]>(() => {
-    try {
-      const stored = localStorage.getItem('finney_net_worth_excluded_accounts');
-      if (stored) return JSON.parse(stored);
-    } catch {}
-    return [];
-  });
-
-  useEffect(() => {
-    if (!accounts || accounts.length === 0) return;
-
-    const hasExcludedKey = localStorage.getItem('finney_net_worth_excluded_accounts') !== null;
-    const hasIncludedKey = localStorage.getItem('finney_net_worth_accounts') !== null;
-
-    if (!hasExcludedKey && hasIncludedKey) {
-      try {
-        const storedIncluded = localStorage.getItem('finney_net_worth_accounts');
-        if (storedIncluded) {
-          const includedList: string[] = JSON.parse(storedIncluded);
-          const excludedList = accounts
-            .map(a => a.id)
-            .filter(id => !includedList.includes(id));
-
-          setNetWorthExcludedAccounts(excludedList);
-          localStorage.setItem('finney_net_worth_excluded_accounts', JSON.stringify(excludedList));
-          localStorage.removeItem('finney_net_worth_accounts');
-        }
-      } catch (e) {
-        console.error("Failed to migrate net worth settings in Settings:", e);
-      }
-    }
-  }, [accounts]);
 
   const isNetWorthChecked = (accId: string) => {
     return !netWorthExcludedAccounts.includes(accId);
@@ -871,21 +887,18 @@ export default function SettingsPage() {
       : [...netWorthExcludedAccounts, id];
     
     setNetWorthExcludedAccounts(newExcluded);
-    localStorage.setItem('finney_net_worth_excluded_accounts', JSON.stringify(newExcluded));
+    setJsonSetting('net_worth_excluded_accounts', newExcluded);
   };
-
-  const [rememberBlurState, setRememberBlurState] = useState(() => {
-    return localStorage.getItem('finney_remember_blur_state') === 'true';
-  });
 
   const toggleRememberBlurState = () => {
     const nextVal = !rememberBlurState;
     setRememberBlurState(nextVal);
-    localStorage.setItem('finney_remember_blur_state', String(nextVal));
+    setSetting('remember_blur_state', String(nextVal));
     if (!nextVal) {
-      localStorage.removeItem('finney_hide_net_worth');
-      localStorage.removeItem('finney_hide_portfolio_values');
-      localStorage.removeItem('finney_hide_holdings_values');
+      removeSetting('hide_net_worth');
+      removeSetting('hide_portfolio_values');
+      removeSetting('hide_holdings_values');
+      removeSetting('hide_portfolios_values');
     }
   };
 
@@ -988,269 +1001,425 @@ export default function SettingsPage() {
       </div>
 
       <Tabs defaultValue="general">
-        <TabsList className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-7 max-w-[950px] h-auto">
+        <TabsList className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-8 max-w-[950px] h-auto">
           <TabsTrigger value="general">General</TabsTrigger>
-          <TabsTrigger value="menu">Sidebar Menu</TabsTrigger>
-          <TabsTrigger value="holdings">Holdings & Assets</TabsTrigger>
-          <TabsTrigger value="investments">Investments</TabsTrigger>
-          <TabsTrigger value="securities">Manage Securities</TabsTrigger>
-          <TabsTrigger value="data">Data Management</TabsTrigger>
-          <TabsTrigger value="user">User Management</TabsTrigger>
+          {user?.role === 'admin' && (
+            <>
+              <TabsTrigger value="menu">Sidebar Menu</TabsTrigger>
+              <TabsTrigger value="holdings">Holdings & Assets</TabsTrigger>
+              <TabsTrigger value="investments">Investments</TabsTrigger>
+              <TabsTrigger value="securities">Manage Securities</TabsTrigger>
+              <TabsTrigger value="data">Data Management</TabsTrigger>
+              <TabsTrigger value="user">User Management</TabsTrigger>
+            </>
+          )}
+          <TabsTrigger value="profile">Profile</TabsTrigger>
         </TabsList>
 
         {/* GENERAL SETTINGS */}
         <TabsContent value="general" className="mt-4 space-y-5">
           <div className="grid md:grid-cols-2 gap-5">
-            <Card>
-              <CardHeader className="pb-2">
-                <CardTitle className="text-lg">External Integrations</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-4 text-sm">
-                <div className="space-y-1.5">
-                  <Label className="text-xs">Home Currency</Label>
-                  <Select value={appSettingsState.homeCurrency || 'CAD'} onValueChange={v => {
-                    setAppSettingsState({ ...appSettingsState, homeCurrency: v });
-                  }}>
-                    <SelectTrigger className="w-full text-xs h-9"><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="CAD">CAD</SelectItem>
-                      <SelectItem value="USD">USD</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-1.5">
-                  <Label className="text-xs">Yahoo Finance URL</Label>
-                  <Input 
-                    value={appSettingsState.yahooFinanceUrl || ''} 
-                    onChange={e => setAppSettingsState({ ...appSettingsState, yahooFinanceUrl: e.target.value })}
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label className="text-xs">Google Finance URL</Label>
-                  <Input 
-                    value={appSettingsState.googleFinanceUrl || ''} 
-                    onChange={e => setAppSettingsState({ ...appSettingsState, googleFinanceUrl: e.target.value })}
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label className="text-xs">TradingView Widget URL</Label>
-                  <Input 
-                    value={appSettingsState.tradingViewWidgetUrl || ''} 
-                    onChange={e => setAppSettingsState({ ...appSettingsState, tradingViewWidgetUrl: e.target.value })}
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label className="text-xs">TradingView Chart URL</Label>
-                  <Input 
-                    value={appSettingsState.tradingViewChartUrl || ''} 
-                    onChange={e => setAppSettingsState({ ...appSettingsState, tradingViewChartUrl: e.target.value })}
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label className="text-xs">Stooq API URL</Label>
-                  <Input 
-                    value={appSettingsState.stooqUrl || ''} 
-                    onChange={e => setAppSettingsState({ ...appSettingsState, stooqUrl: e.target.value })}
-                  />
-                </div>
-                <div className="space-y-1.5 border-t border-border/50 pt-3">
-                  <h4 className="text-xs font-semibold text-primary mb-2">Financial Modeling Prep (FMP) API</h4>
-                  <div className="space-y-3">
-                    <div className="space-y-1.5">
-                      <Label className="text-xs">FMP Base URL</Label>
-                      <Input 
-                        value={appSettingsState.fmpBaseUrl || ''} 
-                        onChange={e => setAppSettingsState({ ...appSettingsState, fmpBaseUrl: e.target.value })}
-                        placeholder="https://financialmodelingprep.com"
-                      />
-                    </div>
-                    <div className="space-y-1.5">
-                      <Label className="text-xs">FMP API Key</Label>
-                      <div className="relative">
-                        <Input 
-                          type={showFmpApiKey ? "text" : "password"}
-                          value={appSettingsState.fmpApiKey || ''} 
-                          onChange={e => setAppSettingsState({ ...appSettingsState, fmpApiKey: e.target.value })}
-                          placeholder="Enter your FMP API Key"
-                          className="pr-10 font-mono"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowFmpApiKey(!showFmpApiKey)}
-                          className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground focus:outline-none flex items-center justify-center"
-                        >
-                          {showFmpApiKey ? (
-                            <EyeOff className="h-4 w-4" />
-                          ) : (
-                            <Eye className="h-4 w-4" />
-                          )}
-                        </button>
+            {user?.role === 'admin' ? (
+              <>
+                <div className="space-y-5">
+                  <Card>
+                    <CardHeader className="pb-2">
+                      <CardTitle className="text-lg">External Integrations</CardTitle>
+                    </CardHeader>
+                    <CardContent className="space-y-4 text-sm">
+                      <div className="space-y-1.5">
+                        <Label className="text-xs">Home Currency</Label>
+                        <Select value={appSettingsState.homeCurrency || 'CAD'} onValueChange={v => {
+                          setAppSettingsState({ ...appSettingsState, homeCurrency: v });
+                        }}>
+                          <SelectTrigger className="w-full text-xs h-9"><SelectValue /></SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="CAD">CAD</SelectItem>
+                            <SelectItem value="USD">USD</SelectItem>
+                          </SelectContent>
+                        </Select>
                       </div>
-                    </div>
-                  </div>
+                      <div className="space-y-1.5">
+                        <Label className="text-xs">Yahoo Finance URL</Label>
+                        <Input 
+                          value={appSettingsState.yahooFinanceUrl || ''} 
+                          onChange={e => setAppSettingsState({ ...appSettingsState, yahooFinanceUrl: e.target.value })}
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label className="text-xs">Google Finance URL</Label>
+                        <Input 
+                          value={appSettingsState.googleFinanceUrl || ''} 
+                          onChange={e => setAppSettingsState({ ...appSettingsState, googleFinanceUrl: e.target.value })}
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label className="text-xs">TradingView Widget URL</Label>
+                        <Input 
+                          value={appSettingsState.tradingViewWidgetUrl || ''} 
+                          onChange={e => setAppSettingsState({ ...appSettingsState, tradingViewWidgetUrl: e.target.value })}
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label className="text-xs">TradingView Chart URL</Label>
+                        <Input 
+                          value={appSettingsState.tradingViewChartUrl || ''} 
+                          onChange={e => setAppSettingsState({ ...appSettingsState, tradingViewChartUrl: e.target.value })}
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label className="text-xs">Stooq API URL</Label>
+                        <Input 
+                          value={appSettingsState.stooqUrl || ''} 
+                          onChange={e => setAppSettingsState({ ...appSettingsState, stooqUrl: e.target.value })}
+                        />
+                      </div>
+                      <div className="space-y-1.5 border-t border-border/50 pt-3">
+                        <h4 className="text-xs font-semibold text-primary mb-2">Financial Modeling Prep (FMP) API</h4>
+                        <div className="space-y-3">
+                          <div className="space-y-1.5">
+                            <Label className="text-xs">FMP Base URL</Label>
+                            <Input 
+                              value={appSettingsState.fmpBaseUrl || ''} 
+                              onChange={e => setAppSettingsState({ ...appSettingsState, fmpBaseUrl: e.target.value })}
+                              placeholder="https://financialmodelingprep.com"
+                            />
+                          </div>
+                          <div className="space-y-1.5">
+                            <Label className="text-xs">FMP API Key</Label>
+                            <div className="relative">
+                              <Input 
+                                type={showFmpApiKey ? "text" : "password"}
+                                value={appSettingsState.fmpApiKey || ''} 
+                                onChange={e => setAppSettingsState({ ...appSettingsState, fmpApiKey: e.target.value })}
+                                placeholder="Enter your FMP API Key"
+                                className="pr-10 font-mono"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => setShowFmpApiKey(!showFmpApiKey)}
+                                className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground focus:outline-none flex items-center justify-center"
+                              >
+                                {showFmpApiKey ? (
+                                  <EyeOff className="h-4 w-4" />
+                                ) : (
+                                  <Eye className="h-4 w-4" />
+                                )}
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex justify-between items-center pt-2">
+                        <Button variant="outline" size="sm" onClick={() => saveSettings({
+                          yahooFinanceUrl: "https://query2.finance.yahoo.com/v8/finance/chart/",
+                          stooqUrl: "https://stooq.com/q/l/",
+                          tradingViewWidgetUrl: "https://s.tradingview.com/widgetembed/",
+                          tradingViewChartUrl: "https://www.tradingview.com/chart/",
+                          googleFinanceUrl: "https://www.google.com/finance/beta/quote/",
+                          fmpBaseUrl: "https://financialmodelingprep.com",
+                          fmpApiKey: ""
+                        })}>
+                          Reset Defaults
+                        </Button>
+                        <Button variant="default" size="sm" onClick={() => saveSettings(appSettingsState)}>
+                          Save Integrations
+                        </Button>
+                      </div>
+                    </CardContent>
+                  </Card>
+
+                  <RssFeedSettings 
+                    appSettingsState={appSettingsState} 
+                    setAppSettingsState={setAppSettingsState} 
+                    saveSettings={saveSettings} 
+                  />
+
+                  <Card>
+                    <CardHeader className="pb-2">
+                      <CardTitle className="text-base">About Finney</CardTitle>
+                    </CardHeader>
+                    <CardContent className="space-y-2.5 text-xs">
+                      <div className="flex items-center justify-between py-0.5">
+                        <span className="text-muted-foreground">Storage</span>
+                        <span className="font-medium">SQLite Database (local server)</span>
+                      </div>
+                      <div className="flex items-center justify-between py-0.5">
+                        <span className="text-muted-foreground">Data Privacy</span>
+                        <span className="font-medium">All data stays on your device</span>
+                      </div>
+                      <div className="flex items-center justify-between py-0.5">
+                        <span className="text-muted-foreground">Market Data</span>
+                        <span className="font-medium">Yahoo Finance (15-min delay)</span>
+                      </div>
+                      <div className="flex items-center justify-between py-0.5">
+                        <span className="text-muted-foreground">Version</span>
+                        <span className="font-medium">{appSettingsState.homeCurrency ? __APP_VERSION__ : '1.0.0'}</span>
+                      </div>
+                    </CardContent>
+                  </Card>
                 </div>
-                <div className="flex justify-between items-center pt-2">
-                  <Button variant="outline" size="sm" onClick={() => saveSettings({
-                    yahooFinanceUrl: "https://query2.finance.yahoo.com/v8/finance/chart/",
-                    stooqUrl: "https://stooq.com/q/l/",
-                    tradingViewWidgetUrl: "https://s.tradingview.com/widgetembed/",
-                    tradingViewChartUrl: "https://www.tradingview.com/chart/",
-                    googleFinanceUrl: "https://www.google.com/finance/beta/quote/",
-                    fmpBaseUrl: "https://financialmodelingprep.com",
-                    fmpApiKey: ""
-                  })}>
-                    Reset Defaults
-                  </Button>
-                  <Button variant="default" size="sm" onClick={() => saveSettings(appSettingsState)}>
-                    Save Integrations
-                  </Button>
-                </div>
-              </CardContent>
-            </Card>
 
-            <div className="space-y-5">
-              <Card>
-                <CardHeader className="pb-2">
-                  <CardTitle className="text-base">Registered Account Room</CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  <p className="text-xs text-muted-foreground">Enter your known contribution room from CRA MyAccount for accurate tracking.</p>
-                  <div className="grid grid-cols-3 gap-3">
-                    {(['RRSP', 'TFSA', 'RESP'] as const).map(type => {
-                      const storageKey = `folio_room_${type.toLowerCase()}`;
-                      const [val, setVal] = useState(() => localStorage.getItem(storageKey) || '');
-                      return (
-                        <div key={type} className="space-y-1.5">
-                          <Label className="text-xs">{type} Room ($)</Label>
-                          <Input
-                            type="number"
-                            data-testid={`input-room-${type.toLowerCase()}`}
-                            value={val}
-                            onChange={e => {
-                              setVal(e.target.value);
-                              localStorage.setItem(storageKey, e.target.value);
-                            }}
-                            placeholder="0.00"
-                            className="text-xs h-9"
-                          />
-                        </div>
-                      );
-                    })}
-                  </div>
-                </CardContent>
-              </Card>
+                <div className="space-y-5">
+                  <Card>
+                    <CardHeader className="pb-2">
+                      <CardTitle className="text-base">Registered Account Room</CardTitle>
+                    </CardHeader>
+                    <CardContent className="space-y-4">
+                      <p className="text-xs text-muted-foreground">Enter your known contribution room from CRA MyAccount for accurate tracking.</p>
+                      <div className="grid grid-cols-3 gap-3">
+                        {(['RRSP', 'TFSA', 'RESP'] as const).map(type => {
+                          const key = type.toLowerCase() as 'rrsp' | 'tfsa' | 'resp';
+                          const val = rooms[key] || '';
+                          return (
+                            <div key={type} className="space-y-1.5">
+                              <Label className="text-xs">{type} Room ($)</Label>
+                              <Input
+                                type="number"
+                                data-testid={`input-room-${key}`}
+                                value={val}
+                                onChange={e => {
+                                  const newVal = e.target.value;
+                                  setRooms(prev => ({ ...prev, [key]: newVal }));
+                                  setSetting(`room_${key}`, newVal);
+                                }}
+                                placeholder="0.00"
+                                className="text-xs h-9"
+                              />
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </CardContent>
+                  </Card>
 
-              <Card>
-                <CardHeader className="pb-2">
-                  <CardTitle className="text-base">Dashboard Settings</CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  <div>
-                    <p className="text-xs font-semibold text-foreground mb-1">Income Tracking Accounts</p>
-                    <p className="text-[11px] text-muted-foreground mb-2">Select which accounts to include in the Overview Dashboard "Total Income" calculations.</p>
-                    <div className="space-y-1.5 max-h-36 overflow-y-auto border rounded p-2 bg-muted/20">
-                      {(accounts || []).map(acc => (
-                        <div key={acc.id} className="flex items-center gap-2">
-                          <input
-                            type="checkbox"
-                            id={`acc-${acc.id}`}
-                            checked={incomeAccounts.includes(acc.id)}
-                            onChange={() => toggleIncomeAccount(acc.id)}
-                            className="h-3.5 w-3.5 rounded border-gray-300"
-                          />
-                          <Label htmlFor={`acc-${acc.id}`} className="text-xs cursor-pointer">{acc.name} ({acc.type})</Label>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div>
-                    <p className="text-xs font-semibold text-foreground mb-1">Net Worth Accounts</p>
-                    <p className="text-[11px] text-muted-foreground mb-2">Select which accounts to include in the Overview Dashboard "Total Net Worth" calculations.</p>
-                    <div className="space-y-1.5 max-h-36 overflow-y-auto border rounded p-2 bg-muted/20">
-                      {(accounts || []).map(acc => (
-                        <div key={acc.id} className="flex items-center gap-2">
-                          <input
-                            type="checkbox"
-                            id={`nw-acc-${acc.id}`}
-                            checked={isNetWorthChecked(acc.id)}
-                            onChange={() => toggleNetWorthAccount(acc.id)}
-                            className="h-3.5 w-3.5 rounded border-gray-300"
-                          />
-                          <Label htmlFor={`nw-acc-${acc.id}`} className="text-xs cursor-pointer">{acc.name} ({acc.type})</Label>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between border-t border-border/50 pt-3 mt-3">
-                    <div>
-                      <p className="text-xs font-semibold text-foreground mb-0.5">Remember Hide/Reveal State</p>
-                      <p className="text-[11px] text-muted-foreground">Keep dashboards revealed or blurred across sessions instead of defaulting to blurred.</p>
-                    </div>
-                    <input
-                      type="checkbox"
-                      checked={rememberBlurState}
-                      onChange={toggleRememberBlurState}
-                      className="h-3.5 w-3.5 rounded border-gray-300 cursor-pointer"
-                    />
-                  </div>
-
-                  <div className="border-t border-border/50 pt-3">
-                    <Label className="text-xs font-semibold text-foreground mb-1 block">Default Expense Account</Label>
-                    <p className="text-[11px] text-muted-foreground mb-2">Used as the default account filter for expense summary cards and spending reports.</p>
-                    <Select 
-                      value={appSettingsState.defaultExpenseAccountId || 'all'} 
-                      onValueChange={v => {
-                        saveSettings({ defaultExpenseAccountId: v === 'all' ? null : v });
-                      }}
-                    >
-                      <SelectTrigger className="w-full text-xs h-9">
-                        <SelectValue placeholder="All Accounts (None)" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="all">All Accounts (None)</SelectItem>
-                        {accounts
-                          .filter(a => ['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit', 'Expenses'].includes(a.type))
-                          .map(acc => (
-                            <SelectItem key={acc.id} value={acc.id}>{acc.name} ({acc.type})</SelectItem>
+                  <Card>
+                    <CardHeader className="pb-2">
+                      <CardTitle className="text-base">Dashboard Settings</CardTitle>
+                    </CardHeader>
+                    <CardContent className="space-y-4">
+                      <div>
+                        <p className="text-xs font-semibold text-foreground mb-1">Income Tracking Accounts</p>
+                        <p className="text-[11px] text-muted-foreground mb-2">Select which accounts to include in the Overview Dashboard "Total Income" calculations.</p>
+                        <div className="space-y-1.5 max-h-36 overflow-y-auto border rounded p-2 bg-muted/20">
+                          {(accounts || []).map(acc => (
+                            <div key={acc.id} className="flex items-center gap-2">
+                              <input
+                                type="checkbox"
+                                id={`acc-${acc.id}`}
+                                checked={incomeAccounts.includes(acc.id)}
+                                onChange={() => toggleIncomeAccount(acc.id)}
+                                className="h-3.5 w-3.5 rounded border-gray-300"
+                              />
+                              <Label htmlFor={`acc-${acc.id}`} className="text-xs cursor-pointer">{acc.name} ({acc.type})</Label>
+                            </div>
                           ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                </CardContent>
-              </Card>
+                        </div>
+                      </div>
 
-              <RssFeedSettings 
-                appSettingsState={appSettingsState} 
-                setAppSettingsState={setAppSettingsState} 
-                saveSettings={saveSettings} 
-              />
+                      <div>
+                        <p className="text-xs font-semibold text-foreground mb-1">Net Worth Accounts</p>
+                        <p className="text-[11px] text-muted-foreground mb-2">Select which accounts to include in the Overview Dashboard "Total Net Worth" calculations.</p>
+                        <div className="space-y-1.5 max-h-36 overflow-y-auto border rounded p-2 bg-muted/20">
+                          {(accounts || []).map(acc => (
+                            <div key={acc.id} className="flex items-center gap-2">
+                              <input
+                                type="checkbox"
+                                id={`nw-acc-${acc.id}`}
+                                checked={isNetWorthChecked(acc.id)}
+                                onChange={() => toggleNetWorthAccount(acc.id)}
+                                className="h-3.5 w-3.5 rounded border-gray-300"
+                              />
+                              <Label htmlFor={`nw-acc-${acc.id}`} className="text-xs cursor-pointer">{acc.name} ({acc.type})</Label>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
 
-              <Card>
-                <CardHeader className="pb-2">
-                  <CardTitle className="text-base">About Finney</CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-2.5 text-xs">
-                  <div className="flex items-center justify-between py-0.5">
-                    <span className="text-muted-foreground">Storage</span>
-                    <span className="font-medium">SQLite Database (local server)</span>
-                  </div>
-                  <div className="flex items-center justify-between py-0.5">
-                    <span className="text-muted-foreground">Data Privacy</span>
-                    <span className="font-medium">All data stays on your device</span>
-                  </div>
-                  <div className="flex items-center justify-between py-0.5">
-                    <span className="text-muted-foreground">Market Data</span>
-                    <span className="font-medium">Yahoo Finance (15-min delay)</span>
-                  </div>
-                  <div className="flex items-center justify-between py-0.5">
-                    <span className="text-muted-foreground">Version</span>
-                    <span className="font-medium">{appSettingsState.homeCurrency ? __APP_VERSION__ : '1.0.0'}</span>
-                  </div>
-                </CardContent>
-              </Card>
-            </div>
+                      <div className="flex items-center justify-between border-t border-border/50 pt-3 mt-3">
+                        <div>
+                          <p className="text-xs font-semibold text-foreground mb-0.5">Remember Hide/Reveal State</p>
+                          <p className="text-[11px] text-muted-foreground">Keep dashboards revealed or blurred across sessions instead of defaulting to blurred.</p>
+                        </div>
+                        <input
+                          type="checkbox"
+                          checked={rememberBlurState}
+                          onChange={toggleRememberBlurState}
+                          className="h-3.5 w-3.5 rounded border-gray-300 cursor-pointer"
+                        />
+                      </div>
+
+                      <div className="border-t border-border/50 pt-3">
+                        <Label className="text-xs font-semibold text-foreground mb-1 block">Default Expense Account</Label>
+                        <p className="text-[11px] text-muted-foreground mb-2">Used as the default account filter for expense summary cards and spending reports.</p>
+                        <Select 
+                          value={appSettingsState.defaultExpenseAccountId || 'all'} 
+                          onValueChange={v => {
+                            saveSettings({ defaultExpenseAccountId: v === 'all' ? null : v });
+                          }}
+                        >
+                          <SelectTrigger className="w-full text-xs h-9">
+                            <SelectValue placeholder="All Accounts (None)" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="all">All Accounts (None)</SelectItem>
+                            {accounts
+                              .filter(a => ['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit', 'Expenses'].includes(a.type))
+                              .map(acc => (
+                                <SelectItem key={acc.id} value={acc.id}>{acc.name} ({acc.type})</SelectItem>
+                              ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    </CardContent>
+                  </Card>
+                </div>
+              </>
+            ) : (
+              // Standard user view: show only settings they can control (Registered Account Room, Dashboard Settings)
+              <>
+                <div className="space-y-5">
+                  <Card>
+                    <CardHeader className="pb-2">
+                      <CardTitle className="text-base">Registered Account Room</CardTitle>
+                    </CardHeader>
+                    <CardContent className="space-y-4">
+                      <p className="text-xs text-muted-foreground">Enter your known contribution room from CRA MyAccount for accurate tracking.</p>
+                      <div className="grid grid-cols-3 gap-3">
+                        {(['RRSP', 'TFSA', 'RESP'] as const).map(type => {
+                          const key = type.toLowerCase() as 'rrsp' | 'tfsa' | 'resp';
+                          const val = rooms[key] || '';
+                          return (
+                            <div key={type} className="space-y-1.5">
+                              <Label className="text-xs">{type} Room ($)</Label>
+                              <Input
+                                type="number"
+                                data-testid={`input-room-${key}`}
+                                value={val}
+                                onChange={e => {
+                                  const newVal = e.target.value;
+                                  setRooms(prev => ({ ...prev, [key]: newVal }));
+                                  setSetting(`room_${key}`, newVal);
+                                }}
+                                placeholder="0.00"
+                                className="text-xs h-9"
+                              />
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </CardContent>
+                  </Card>
+
+                  <Card>
+                    <CardHeader className="pb-2">
+                      <CardTitle className="text-base">Dashboard Settings</CardTitle>
+                    </CardHeader>
+                    <CardContent className="space-y-4">
+                      <div>
+                        <p className="text-xs font-semibold text-foreground mb-1">Income Tracking Accounts</p>
+                        <p className="text-[11px] text-muted-foreground mb-2">Select which accounts to include in the Overview Dashboard "Total Income" calculations.</p>
+                        <div className="space-y-1.5 max-h-36 overflow-y-auto border rounded p-2 bg-muted/20">
+                          {(accounts || []).map(acc => (
+                            <div key={acc.id} className="flex items-center gap-2">
+                              <input
+                                type="checkbox"
+                                id={`acc-${acc.id}`}
+                                checked={incomeAccounts.includes(acc.id)}
+                                onChange={() => toggleIncomeAccount(acc.id)}
+                                className="h-3.5 w-3.5 rounded border-gray-300"
+                              />
+                              <Label htmlFor={`acc-${acc.id}`} className="text-xs cursor-pointer">{acc.name} ({acc.type})</Label>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div>
+                        <p className="text-xs font-semibold text-foreground mb-1">Net Worth Accounts</p>
+                        <p className="text-[11px] text-muted-foreground mb-2">Select which accounts to include in the Overview Dashboard "Total Net Worth" calculations.</p>
+                        <div className="space-y-1.5 max-h-36 overflow-y-auto border rounded p-2 bg-muted/20">
+                          {(accounts || []).map(acc => (
+                            <div key={acc.id} className="flex items-center gap-2">
+                              <input
+                                type="checkbox"
+                                id={`nw-acc-${acc.id}`}
+                                checked={isNetWorthChecked(acc.id)}
+                                onChange={() => toggleNetWorthAccount(acc.id)}
+                                className="h-3.5 w-3.5 rounded border-gray-300"
+                              />
+                              <Label htmlFor={`nw-acc-${acc.id}`} className="text-xs cursor-pointer">{acc.name} ({acc.type})</Label>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between border-t border-border/50 pt-3 mt-3">
+                        <div>
+                          <p className="text-xs font-semibold text-foreground mb-0.5">Remember Hide/Reveal State</p>
+                          <p className="text-[11px] text-muted-foreground">Keep dashboards revealed or blurred across sessions instead of defaulting to blurred.</p>
+                        </div>
+                        <input
+                          type="checkbox"
+                          checked={rememberBlurState}
+                          onChange={toggleRememberBlurState}
+                          className="h-3.5 w-3.5 rounded border-gray-300 cursor-pointer"
+                        />
+                      </div>
+
+                      <div className="border-t border-border/50 pt-3">
+                        <Label className="text-xs font-semibold text-foreground mb-1 block">Default Expense Account</Label>
+                        <p className="text-[11px] text-muted-foreground mb-2">Used as the default account filter for expense summary cards and spending reports.</p>
+                        <Select 
+                          value={appSettingsState.defaultExpenseAccountId || 'all'} 
+                          onValueChange={v => {
+                            saveSettings({ defaultExpenseAccountId: v === 'all' ? null : v });
+                          }}
+                        >
+                          <SelectTrigger className="w-full text-xs h-9">
+                            <SelectValue placeholder="All Accounts (None)" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="all">All Accounts (None)</SelectItem>
+                            {accounts
+                              .filter(a => ['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit', 'Expenses'].includes(a.type))
+                              .map(acc => (
+                                <SelectItem key={acc.id} value={acc.id}>{acc.name} ({acc.type})</SelectItem>
+                              ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    </CardContent>
+                  </Card>
+                </div>
+
+                <div className="space-y-5">
+                  <Card>
+                    <CardHeader className="pb-2">
+                      <CardTitle className="text-base">About Finney</CardTitle>
+                    </CardHeader>
+                    <CardContent className="space-y-2.5 text-xs">
+                      <div className="flex items-center justify-between py-0.5">
+                        <span className="text-muted-foreground">Storage</span>
+                        <span className="font-medium">SQLite Database (local server)</span>
+                      </div>
+                      <div className="flex items-center justify-between py-0.5">
+                        <span className="text-muted-foreground">Data Privacy</span>
+                        <span className="font-medium">All data stays on your device</span>
+                      </div>
+                      <div className="flex items-center justify-between py-0.5">
+                        <span className="text-muted-foreground">Market Data</span>
+                        <span className="font-medium">Yahoo Finance (15-min delay)</span>
+                      </div>
+                      <div className="flex items-center justify-between py-0.5">
+                        <span className="text-muted-foreground">Version</span>
+                        <span className="font-medium">{appSettingsState.homeCurrency ? __APP_VERSION__ : '1.0.0'}</span>
+                      </div>
+                    </CardContent>
+                  </Card>
+                </div>
+              </>
+            )}
           </div>
 
           <Card>
@@ -1647,6 +1816,21 @@ export default function SettingsPage() {
         {/* USER MANAGEMENT */}
         <TabsContent value="user" className="mt-4 space-y-5">
           <UserAdminSettings />
+        </TabsContent>
+
+        {/* PROFILE/PASSWORD SETTINGS */}
+        <TabsContent value="profile" className="mt-4 space-y-5">
+          <div className="max-w-md mx-auto">
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">Change Password</CardTitle>
+                <CardDescription className="text-xs">Update your password below</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <ChangePasswordForm />
+              </CardContent>
+            </Card>
+          </div>
         </TabsContent>
       </Tabs>
 

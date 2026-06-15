@@ -5,6 +5,7 @@ import { useLocation } from 'wouter';
 import { useRefreshTimer } from '../hooks/useRefreshTimer';
 import { useToast } from '@/hooks/use-toast';
 import { useQueryClient } from '@tanstack/react-query';
+import { useAuth } from '../contexts/AuthContext';
 import { db } from '@/lib/db';
 import { formatCurrency, formatPercent } from '@/lib/csvUtils';
 import { startOfYear, endOfYear, startOfMonth, endOfMonth, subMonths, subYears, isWithinInterval, parseISO } from 'date-fns';
@@ -31,6 +32,7 @@ export default function OverviewDashboard() {
   const { timeAgo, updateRefreshTime } = useRefreshTimer();
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const { user } = useAuth();
   const [showFullNumbers, setShowFullNumbers] = useShowFullNumbers();
   const [period, setPeriod] = useState<string>('ytd');
   const [customStart, setCustomStart] = useState('');
@@ -76,23 +78,28 @@ export default function OverviewDashboard() {
     setSelectedCategory(null);
   }, [groupingMode]);
 
-  const [isNetWorthBlurred, setIsNetWorthBlurred] = useState(() => {
-    const remember = localStorage.getItem('finney_remember_blur_state') === 'true';
+  const [isNetWorthBlurred, setIsNetWorthBlurred] = useState(true);
+
+  useEffect(() => {
+    if (!user) return;
+    const remember = localStorage.getItem(`finney_${user.id}_remember_blur_state`) === 'true';
     if (remember) {
-      const saved = localStorage.getItem('finney_hide_net_worth');
-      return saved !== 'false';
+      const saved = localStorage.getItem(`finney_${user.id}_hide_net_worth`);
+      setIsNetWorthBlurred(saved !== 'false');
+    } else {
+      setIsNetWorthBlurred(true);
     }
-    return true;
-  });
+  }, [user]);
 
   const toggleNetWorthBlur = () => {
     setIsNetWorthBlurred(prev => {
       const nextVal = !prev;
-      const remember = localStorage.getItem('finney_remember_blur_state') === 'true';
+      if (!user) return nextVal;
+      const remember = localStorage.getItem(`finney_${user.id}_remember_blur_state`) === 'true';
       if (remember) {
-        localStorage.setItem('finney_hide_net_worth', String(nextVal));
+        localStorage.setItem(`finney_${user.id}_hide_net_worth`, String(nextVal));
       } else {
-        localStorage.removeItem('finney_hide_net_worth');
+        localStorage.removeItem(`finney_${user.id}_hide_net_worth`);
       }
       return nextVal;
     });
@@ -111,12 +118,15 @@ export default function OverviewDashboard() {
   const allTransactionsQuery = useTransactions('all');
   const appSettingsQuery = useAppSettings();
 
-  const defaultExpenseAccountId = appSettingsQuery.data?.defaultExpenseAccountId;
   useEffect(() => {
-    if (defaultExpenseAccountId) {
-      setSelectedBankingAccountId(defaultExpenseAccountId);
+    if (!user) return;
+    const localDefault = localStorage.getItem(`finney_${user.id}_default_expense_account_id`);
+    if (localDefault) {
+      setSelectedBankingAccountId(localDefault);
+    } else if (appSettingsQuery.data?.defaultExpenseAccountId) {
+      setSelectedBankingAccountId(appSettingsQuery.data.defaultExpenseAccountId);
     }
-  }, [defaultExpenseAccountId]);
+  }, [user, appSettingsQuery.data]);
 
   const homeCurrency = appSettingsQuery.data?.homeCurrency || 'CAD';
 
@@ -138,23 +148,17 @@ export default function OverviewDashboard() {
   const investmentTransactions = allTransactionsQuery.data || [];
 
   const [location] = useLocation();
-  const [netWorthExcludedAccounts, setNetWorthExcludedAccounts] = useState<string[]>(() => {
-    try {
-      const stored = localStorage.getItem('finney_net_worth_excluded_accounts');
-      if (stored) return JSON.parse(stored);
-    } catch {}
-    return [];
-  });
+  const [netWorthExcludedAccounts, setNetWorthExcludedAccounts] = useState<string[]>([]);
 
   useEffect(() => {
-    if (!accounts || accounts.length === 0) return;
+    if (!user || !accounts || accounts.length === 0) return;
 
-    const hasExcludedKey = localStorage.getItem('finney_net_worth_excluded_accounts') !== null;
-    const hasIncludedKey = localStorage.getItem('finney_net_worth_accounts') !== null;
+    const hasExcludedKey = localStorage.getItem(`finney_${user.id}_net_worth_excluded_accounts`) !== null;
+    const hasIncludedKey = localStorage.getItem(`finney_${user.id}_net_worth_accounts`) !== null;
 
     if (!hasExcludedKey && hasIncludedKey) {
       try {
-        const storedIncluded = localStorage.getItem('finney_net_worth_accounts');
+        const storedIncluded = localStorage.getItem(`finney_${user.id}_net_worth_accounts`);
         if (storedIncluded) {
           const includedList: string[] = JSON.parse(storedIncluded);
           const excludedList = accounts
@@ -162,39 +166,44 @@ export default function OverviewDashboard() {
             .filter(id => !includedList.includes(id));
 
           setNetWorthExcludedAccounts(excludedList);
-          localStorage.setItem('finney_net_worth_excluded_accounts', JSON.stringify(excludedList));
-          localStorage.removeItem('finney_net_worth_accounts');
+          localStorage.setItem(`finney_${user.id}_net_worth_excluded_accounts`, JSON.stringify(excludedList));
+          localStorage.removeItem(`finney_${user.id}_net_worth_accounts`);
         }
       } catch (e) {
         console.error("Failed to migrate net worth settings in OverviewDashboard:", e);
       }
     } else {
       try {
-        const stored = localStorage.getItem('finney_net_worth_excluded_accounts');
+        const stored = localStorage.getItem(`finney_${user.id}_net_worth_excluded_accounts`);
         setNetWorthExcludedAccounts(stored ? JSON.parse(stored) : []);
       } catch {}
     }
-  }, [location, accounts]);
+  }, [user, location, accounts]);
 
   const isLoading = portfoliosQuery.isLoading || accountsQuery.isLoading || holdingsQuery.isLoading || securitiesQuery.isLoading || pricesQuery.isLoading || contributionsQuery.isLoading || categoriesQuery.isLoading || assetCategoriesQuery.isLoading || ledgerTxQuery.isLoading || ledgerSplitsQuery.isLoading || allTransactionsQuery.isLoading || appSettingsQuery.isLoading;
 
-  const [isOverviewBlurred, setIsOverviewBlurred] = useState(() => {
-    const remember = localStorage.getItem('finney_remember_blur_state') === 'true';
+  const [isOverviewBlurred, setIsOverviewBlurred] = useState(true);
+
+  useEffect(() => {
+    if (!user) return;
+    const remember = localStorage.getItem(`finney_${user.id}_remember_blur_state`) === 'true';
     if (remember) {
-      const saved = localStorage.getItem('finney_hide_investment_overview');
-      return saved !== 'false';
+      const saved = localStorage.getItem(`finney_${user.id}_hide_investment_overview`);
+      setIsOverviewBlurred(saved !== 'false');
+    } else {
+      setIsOverviewBlurred(true);
     }
-    return true;
-  });
+  }, [user]);
 
   const toggleOverviewBlur = () => {
     setIsOverviewBlurred(prev => {
       const nextVal = !prev;
-      const remember = localStorage.getItem('finney_remember_blur_state') === 'true';
+      if (!user) return nextVal;
+      const remember = localStorage.getItem(`finney_${user.id}_remember_blur_state`) === 'true';
       if (remember) {
-        localStorage.setItem('finney_hide_investment_overview', String(nextVal));
+        localStorage.setItem(`finney_${user.id}_hide_investment_overview`, String(nextVal));
       } else {
-        localStorage.removeItem('finney_hide_investment_overview');
+        localStorage.removeItem(`finney_${user.id}_hide_investment_overview`);
       }
       return nextVal;
     });
@@ -541,7 +550,9 @@ export default function OverviewDashboard() {
     
     let storedIncomeAccounts: string[] = [];
     try {
-      const stored = localStorage.getItem('finney_income_accounts');
+      const stored = user 
+        ? (localStorage.getItem(`finney_${user.id}_income_accounts`) || localStorage.getItem('finney_income_accounts'))
+        : localStorage.getItem('finney_income_accounts');
       if (stored) {
         storedIncomeAccounts = JSON.parse(stored);
       } else {

@@ -15,6 +15,7 @@ type ChartResp = {
 
 // Map our period names to Yahoo Finance API ranges
 const PERIOD_TO_YAHOO_RANGE: Record<string, string> = {
+  "5d": "5d",
   "1mo": "1mo",
   "3mo": "3mo",
   "6mo": "6mo",
@@ -29,6 +30,7 @@ const PERIOD_TO_YAHOO_RANGE: Record<string, string> = {
 
 // How many calendar days ago to look for the starting price
 const PERIOD_DAYS: Record<string, number> = {
+  "5d": 5,
   "1mo": 30,
   "3mo": 91,
   "6mo": 182,

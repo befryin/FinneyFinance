@@ -1463,7 +1463,7 @@ export default function Holdings() {
       {/* Summary row with Mini Pie Chart */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6 px-5 py-4 mb-4 glass-card rounded-lg items-center">
         {/* Left side: Metrics */}
-        <div className="md:col-span-2 flex flex-wrap gap-8 items-center">
+        <div className="md:col-span-2 flex flex-wrap gap-8 items-start">
           <div>
             <p className="text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1">Market Value</p>
             <p className={cn(

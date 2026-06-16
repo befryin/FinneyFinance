@@ -639,57 +639,57 @@ export default function Dashboard() {
       </div>
 
       {/* Summary Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-5">
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
         <Card className="glass-card hover:scale-[1.02] hover:-translate-y-1 transition-all duration-300">
-          <CardContent className="p-5">
-            <p className="text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1">Market Value <span className="normal-case font-normal opacity-60">({homeCurrency})</span></p>
+          <CardContent className="p-4">
+            <p className="text-[9px] sm:text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1">Market Value <span className="normal-case font-normal opacity-60">({homeCurrency})</span></p>
             <p className={cn(
-              "text-2xl font-extrabold tracking-tight num transition-all duration-300",
+              "text-lg sm:text-xl xl:text-2xl font-extrabold tracking-tight num transition-all duration-300",
               isBlurred && "filter blur-md select-none pointer-events-none"
             )}>{formatCurrency(totalPortfolioValue, homeCurrency as "CAD" | "USD")}</p>
-            <p className="text-xs text-muted-foreground mt-2 font-medium">incl. {formatCurrency(cashTotal, homeCurrency as "CAD" | "USD")} cash</p>
+            <p className="text-xs text-muted-foreground mt-1.5 font-medium leading-none">incl. {formatCurrency(cashTotal, homeCurrency as "CAD" | "USD")} cash</p>
             {(cashTotalCAD !== 0 || cashTotalUSD !== 0) && (
-              <div className="flex gap-2 mt-1 text-[10px] text-muted-foreground">
+              <div className="flex flex-wrap gap-x-2 gap-y-0.5 mt-1 text-[9px] text-muted-foreground leading-none">
                 {cashTotalCAD !== 0 && <span>CAD: {formatCurrency(cashTotalCAD)}</span>}
                 {cashTotalUSD !== 0 && <span>USD: {formatCurrency(cashTotalUSD, 'USD')}</span>}
-                {usdCadRate && <span className="ml-auto opacity-70">1 USD={usdCadRate.toFixed(4)}</span>}
+                {usdCadRate && <span className="opacity-70">1 USD={usdCadRate.toFixed(4)}</span>}
               </div>
             )}
           </CardContent>
         </Card>
         <Card className="glass-card hover:scale-[1.02] hover:-translate-y-1 transition-all duration-300">
-          <CardContent className="p-5">
-            <p className="text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1">Book Value</p>
+          <CardContent className="p-4">
+            <p className="text-[9px] sm:text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1">Book Value</p>
             <p className={cn(
-              "text-2xl font-extrabold tracking-tight num transition-all duration-300",
+              "text-lg sm:text-xl xl:text-2xl font-extrabold tracking-tight num transition-all duration-300",
               isBlurred && "filter blur-md select-none pointer-events-none"
             )}>{formatCurrency(totalBookValue, homeCurrency as "CAD" | "USD")}</p>
-            <p className="text-xs text-muted-foreground mt-2 font-medium">Adjusted cost base</p>
+            <p className="text-xs text-muted-foreground mt-1.5 font-medium leading-none">Adjusted cost base</p>
           </CardContent>
         </Card>
         <Card className="glass-card hover:scale-[1.02] hover:-translate-y-1 transition-all duration-300">
-          <CardContent className="p-5">
-            <p className="text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1">Capital Invested</p>
+          <CardContent className="p-4">
+            <p className="text-[9px] sm:text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1">Capital Invested</p>
             <p className={cn(
-              "text-2xl font-extrabold tracking-tight num transition-all duration-300",
+              "text-lg sm:text-xl xl:text-2xl font-extrabold tracking-tight num transition-all duration-300",
               isBlurred && "filter blur-md select-none pointer-events-none"
             )}>{formatCurrency(totalCapitalInvested, homeCurrency as "CAD" | "USD")}</p>
-            <p className="text-xs text-muted-foreground mt-2 font-medium">Net contributions</p>
+            <p className="text-xs text-muted-foreground mt-1.5 font-medium leading-none">Net contributions</p>
           </CardContent>
         </Card>
         <Card className={cn("glass-card hover:scale-[1.02] hover:-translate-y-1 transition-all duration-300", totalGain >= 0 ? "bg-gradient-to-br from-emerald-500/5 to-emerald-600/5 border-emerald-500/20" : "bg-gradient-to-br from-rose-500/5 to-rose-600/5 border-rose-500/20")}>
-          <CardContent className="p-5">
-            <p className="text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1">Unrealized Gain</p>
+          <CardContent className="p-4">
+            <p className="text-[9px] sm:text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1">Unrealized Gain</p>
             <p className={cn(
-              'text-2xl font-extrabold tracking-tight num transition-all duration-300',
+              "text-lg sm:text-xl xl:text-2xl font-extrabold tracking-tight num transition-all duration-300",
               isBlurred && 'filter blur-md select-none pointer-events-none',
               totalGain >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
             )}>
               {totalGain >= 0 ? '+' : ''}{formatCurrency(totalGain, homeCurrency as "CAD" | "USD")}
             </p>
-            <div className="flex items-center gap-1 mt-2">
+            <div className="flex items-center gap-1 mt-1.5">
               <div className={cn(
-                "px-1.5 py-0.5 rounded text-[10px] font-bold num transition-all duration-300",
+                "px-1.5 py-0.5 rounded text-[9px] font-bold num transition-all duration-300",
                 isBlurred && "filter blur-md select-none pointer-events-none",
                 totalGain >= 0 ? "bg-emerald-500/20 text-emerald-700 dark:text-emerald-400" : "bg-rose-500/20 text-rose-700 dark:text-rose-400"
               )}>
@@ -699,25 +699,31 @@ export default function Dashboard() {
           </CardContent>
         </Card>
         <Card className={cn("glass-card hover:scale-[1.02] hover:-translate-y-1 transition-all duration-300", todayChange >= 0 ? "bg-gradient-to-br from-emerald-500/5 to-emerald-600/5 border-emerald-500/20" : "bg-gradient-to-br from-rose-500/5 to-rose-600/5 border-rose-500/20")}>
-          <CardContent className="p-5">
-            <p className="text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1">Today's Change</p>
-            <p className={cn('text-2xl font-extrabold tracking-tight num', todayChange >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400')}>
+          <CardContent className="p-4">
+            <p className="text-[9px] sm:text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1">Today's Change</p>
+            <p className={cn(
+              "text-lg sm:text-xl xl:text-2xl font-extrabold tracking-tight num transition-all duration-300",
+              todayChange >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
+            )}>
               {todayChange >= 0 ? '+' : ''}{formatCurrency(todayChange, homeCurrency as "CAD" | "USD")}
             </p>
-            <div className="flex items-center gap-1 mt-2">
-              <div className={cn("px-1.5 py-0.5 rounded text-[10px] font-bold num", todayChange >= 0 ? "bg-emerald-500/20 text-emerald-700 dark:text-emerald-400" : "bg-rose-500/20 text-rose-700 dark:text-rose-400")}>
+            <div className="flex items-center gap-1 mt-1.5">
+              <div className={cn("px-1.5 py-0.5 rounded text-[9px] font-bold num", todayChange >= 0 ? "bg-emerald-500/20 text-emerald-700 dark:text-emerald-400" : "bg-rose-500/20 text-rose-700 dark:text-rose-400")}>
                 {todayChange >= 0 ? '+' : ''}{formatPercent(todayChangePct)}
               </div>
             </div>
           </CardContent>
         </Card>
         <Card className="glass-card hover:scale-[1.02] hover:-translate-y-1 transition-all duration-300">
-          <CardContent className="p-5">
-            <p className="text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1">MWR (annualized)</p>
-            <p className={cn('text-2xl font-extrabold tracking-tight num', mwr === null ? '' : mwr >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400')}>
+          <CardContent className="p-4">
+            <p className="text-[9px] sm:text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1">MWR (annualized)</p>
+            <p className={cn(
+              "text-lg sm:text-xl xl:text-2xl font-extrabold tracking-tight num transition-all duration-300",
+              mwr === null ? '' : mwr >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
+            )}>
               {mwr !== null ? formatPercent(mwr * 100) : '—'}
             </p>
-            <p className="text-xs text-muted-foreground mt-2 font-medium">Money-weighted return</p>
+            <p className="text-xs text-muted-foreground mt-1.5 font-medium leading-none">Money-weighted return</p>
           </CardContent>
         </Card>
       </div>

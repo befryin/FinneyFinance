@@ -1201,38 +1201,102 @@ export default function SettingsPage() {
                       <div>
                         <p className="text-xs font-semibold text-foreground mb-1">Income Tracking Accounts</p>
                         <p className="text-[11px] text-muted-foreground mb-2">Select which accounts to include in the Overview Dashboard "Total Income" calculations.</p>
-                        <div className="space-y-1.5 max-h-36 overflow-y-auto border rounded p-2 bg-muted/20">
-                          {(accounts || []).map(acc => (
-                            <div key={acc.id} className="flex items-center gap-2">
-                              <input
-                                type="checkbox"
-                                id={`acc-${acc.id}`}
-                                checked={incomeAccounts.includes(acc.id)}
-                                onChange={() => toggleIncomeAccount(acc.id)}
-                                className="h-3.5 w-3.5 rounded border-gray-300"
-                              />
-                              <Label htmlFor={`acc-${acc.id}`} className="text-xs cursor-pointer">{acc.name} ({acc.type})</Label>
-                            </div>
-                          ))}
+                        <div className="space-y-1.5 max-h-48 overflow-y-auto border rounded p-2 bg-muted/20">
+                          {(() => {
+                            const BANKING_TYPES = ["Checking", "Savings", "Credit Card", "Cash", "Line of Credit", "Expenses"];
+                            const investmentAccs = (accounts || []).filter(a => !BANKING_TYPES.includes(a.type));
+                            const bankingAccs = (accounts || []).filter(a => BANKING_TYPES.includes(a.type));
+                            
+                            return (
+                              <div className="space-y-3">
+                                {investmentAccs.length > 0 && (
+                                  <div className="space-y-1.5">
+                                    <div className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider sticky top-0 bg-background py-0.5 z-10">Investment Accounts</div>
+                                    {investmentAccs.map(acc => (
+                                      <div key={acc.id} className="flex items-center gap-2 pl-1">
+                                        <input
+                                          type="checkbox"
+                                          id={`acc-${acc.id}`}
+                                          checked={incomeAccounts.includes(acc.id)}
+                                          onChange={() => toggleIncomeAccount(acc.id)}
+                                          className="h-3.5 w-3.5 rounded border-gray-300 cursor-pointer"
+                                        />
+                                        <Label htmlFor={`acc-${acc.id}`} className="text-xs cursor-pointer">{acc.name} ({acc.type})</Label>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                                {bankingAccs.length > 0 && (
+                                  <div className="space-y-1.5 pt-1">
+                                    <div className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider sticky top-0 bg-background py-0.5 z-10 border-t border-border/30 pt-1.5">Banking Accounts</div>
+                                    {bankingAccs.map(acc => (
+                                      <div key={acc.id} className="flex items-center gap-2 pl-1">
+                                        <input
+                                          type="checkbox"
+                                          id={`acc-${acc.id}`}
+                                          checked={incomeAccounts.includes(acc.id)}
+                                          onChange={() => toggleIncomeAccount(acc.id)}
+                                          className="h-3.5 w-3.5 rounded border-gray-300 cursor-pointer"
+                                        />
+                                        <Label htmlFor={`acc-${acc.id}`} className="text-xs cursor-pointer">{acc.name} ({acc.type})</Label>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
                         </div>
                       </div>
 
                       <div>
                         <p className="text-xs font-semibold text-foreground mb-1">Net Worth Accounts</p>
                         <p className="text-[11px] text-muted-foreground mb-2">Select which accounts to include in the Overview Dashboard "Total Net Worth" calculations.</p>
-                        <div className="space-y-1.5 max-h-36 overflow-y-auto border rounded p-2 bg-muted/20">
-                          {(accounts || []).map(acc => (
-                            <div key={acc.id} className="flex items-center gap-2">
-                              <input
-                                type="checkbox"
-                                id={`nw-acc-${acc.id}`}
-                                checked={isNetWorthChecked(acc.id)}
-                                onChange={() => toggleNetWorthAccount(acc.id)}
-                                className="h-3.5 w-3.5 rounded border-gray-300"
-                              />
-                              <Label htmlFor={`nw-acc-${acc.id}`} className="text-xs cursor-pointer">{acc.name} ({acc.type})</Label>
-                            </div>
-                          ))}
+                        <div className="space-y-1.5 max-h-48 overflow-y-auto border rounded p-2 bg-muted/20">
+                          {(() => {
+                            const BANKING_TYPES = ["Checking", "Savings", "Credit Card", "Cash", "Line of Credit", "Expenses"];
+                            const investmentAccs = (accounts || []).filter(a => !BANKING_TYPES.includes(a.type));
+                            const bankingAccs = (accounts || []).filter(a => BANKING_TYPES.includes(a.type));
+                            
+                            return (
+                              <div className="space-y-3">
+                                {investmentAccs.length > 0 && (
+                                  <div className="space-y-1.5">
+                                    <div className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider sticky top-0 bg-background py-0.5 z-10">Investment Accounts</div>
+                                    {investmentAccs.map(acc => (
+                                      <div key={acc.id} className="flex items-center gap-2 pl-1">
+                                        <input
+                                          type="checkbox"
+                                          id={`nw-acc-${acc.id}`}
+                                          checked={isNetWorthChecked(acc.id)}
+                                          onChange={() => toggleNetWorthAccount(acc.id)}
+                                          className="h-3.5 w-3.5 rounded border-gray-300 cursor-pointer"
+                                        />
+                                        <Label htmlFor={`nw-acc-${acc.id}`} className="text-xs cursor-pointer">{acc.name} ({acc.type})</Label>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                                {bankingAccs.length > 0 && (
+                                  <div className="space-y-1.5 pt-1">
+                                    <div className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider sticky top-0 bg-background py-0.5 z-10 border-t border-border/30 pt-1.5">Banking Accounts</div>
+                                    {bankingAccs.map(acc => (
+                                      <div key={acc.id} className="flex items-center gap-2 pl-1">
+                                        <input
+                                          type="checkbox"
+                                          id={`nw-acc-${acc.id}`}
+                                          checked={isNetWorthChecked(acc.id)}
+                                          onChange={() => toggleNetWorthAccount(acc.id)}
+                                          className="h-3.5 w-3.5 rounded border-gray-300 cursor-pointer"
+                                        />
+                                        <Label htmlFor={`nw-acc-${acc.id}`} className="text-xs cursor-pointer">{acc.name} ({acc.type})</Label>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
                         </div>
                       </div>
 
@@ -1319,38 +1383,102 @@ export default function SettingsPage() {
                       <div>
                         <p className="text-xs font-semibold text-foreground mb-1">Income Tracking Accounts</p>
                         <p className="text-[11px] text-muted-foreground mb-2">Select which accounts to include in the Overview Dashboard "Total Income" calculations.</p>
-                        <div className="space-y-1.5 max-h-36 overflow-y-auto border rounded p-2 bg-muted/20">
-                          {(accounts || []).map(acc => (
-                            <div key={acc.id} className="flex items-center gap-2">
-                              <input
-                                type="checkbox"
-                                id={`acc-${acc.id}`}
-                                checked={incomeAccounts.includes(acc.id)}
-                                onChange={() => toggleIncomeAccount(acc.id)}
-                                className="h-3.5 w-3.5 rounded border-gray-300"
-                              />
-                              <Label htmlFor={`acc-${acc.id}`} className="text-xs cursor-pointer">{acc.name} ({acc.type})</Label>
-                            </div>
-                          ))}
+                        <div className="space-y-1.5 max-h-48 overflow-y-auto border rounded p-2 bg-muted/20">
+                          {(() => {
+                            const BANKING_TYPES = ["Checking", "Savings", "Credit Card", "Cash", "Line of Credit", "Expenses"];
+                            const investmentAccs = (accounts || []).filter(a => !BANKING_TYPES.includes(a.type));
+                            const bankingAccs = (accounts || []).filter(a => BANKING_TYPES.includes(a.type));
+                            
+                            return (
+                              <div className="space-y-3">
+                                {investmentAccs.length > 0 && (
+                                  <div className="space-y-1.5">
+                                    <div className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider sticky top-0 bg-background py-0.5 z-10">Investment Accounts</div>
+                                    {investmentAccs.map(acc => (
+                                      <div key={acc.id} className="flex items-center gap-2 pl-1">
+                                        <input
+                                          type="checkbox"
+                                          id={`acc-${acc.id}`}
+                                          checked={incomeAccounts.includes(acc.id)}
+                                          onChange={() => toggleIncomeAccount(acc.id)}
+                                          className="h-3.5 w-3.5 rounded border-gray-300 cursor-pointer"
+                                        />
+                                        <Label htmlFor={`acc-${acc.id}`} className="text-xs cursor-pointer">{acc.name} ({acc.type})</Label>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                                {bankingAccs.length > 0 && (
+                                  <div className="space-y-1.5 pt-1">
+                                    <div className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider sticky top-0 bg-background py-0.5 z-10 border-t border-border/30 pt-1.5">Banking Accounts</div>
+                                    {bankingAccs.map(acc => (
+                                      <div key={acc.id} className="flex items-center gap-2 pl-1">
+                                        <input
+                                          type="checkbox"
+                                          id={`acc-${acc.id}`}
+                                          checked={incomeAccounts.includes(acc.id)}
+                                          onChange={() => toggleIncomeAccount(acc.id)}
+                                          className="h-3.5 w-3.5 rounded border-gray-300 cursor-pointer"
+                                        />
+                                        <Label htmlFor={`acc-${acc.id}`} className="text-xs cursor-pointer">{acc.name} ({acc.type})</Label>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
                         </div>
                       </div>
 
                       <div>
                         <p className="text-xs font-semibold text-foreground mb-1">Net Worth Accounts</p>
                         <p className="text-[11px] text-muted-foreground mb-2">Select which accounts to include in the Overview Dashboard "Total Net Worth" calculations.</p>
-                        <div className="space-y-1.5 max-h-36 overflow-y-auto border rounded p-2 bg-muted/20">
-                          {(accounts || []).map(acc => (
-                            <div key={acc.id} className="flex items-center gap-2">
-                              <input
-                                type="checkbox"
-                                id={`nw-acc-${acc.id}`}
-                                checked={isNetWorthChecked(acc.id)}
-                                onChange={() => toggleNetWorthAccount(acc.id)}
-                                className="h-3.5 w-3.5 rounded border-gray-300"
-                              />
-                              <Label htmlFor={`nw-acc-${acc.id}`} className="text-xs cursor-pointer">{acc.name} ({acc.type})</Label>
-                            </div>
-                          ))}
+                        <div className="space-y-1.5 max-h-48 overflow-y-auto border rounded p-2 bg-muted/20">
+                          {(() => {
+                            const BANKING_TYPES = ["Checking", "Savings", "Credit Card", "Cash", "Line of Credit", "Expenses"];
+                            const investmentAccs = (accounts || []).filter(a => !BANKING_TYPES.includes(a.type));
+                            const bankingAccs = (accounts || []).filter(a => BANKING_TYPES.includes(a.type));
+                            
+                            return (
+                              <div className="space-y-3">
+                                {investmentAccs.length > 0 && (
+                                  <div className="space-y-1.5">
+                                    <div className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider sticky top-0 bg-background py-0.5 z-10">Investment Accounts</div>
+                                    {investmentAccs.map(acc => (
+                                      <div key={acc.id} className="flex items-center gap-2 pl-1">
+                                        <input
+                                          type="checkbox"
+                                          id={`nw-acc-${acc.id}`}
+                                          checked={isNetWorthChecked(acc.id)}
+                                          onChange={() => toggleNetWorthAccount(acc.id)}
+                                          className="h-3.5 w-3.5 rounded border-gray-300 cursor-pointer"
+                                        />
+                                        <Label htmlFor={`nw-acc-${acc.id}`} className="text-xs cursor-pointer">{acc.name} ({acc.type})</Label>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                                {bankingAccs.length > 0 && (
+                                  <div className="space-y-1.5 pt-1">
+                                    <div className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider sticky top-0 bg-background py-0.5 z-10 border-t border-border/30 pt-1.5">Banking Accounts</div>
+                                    {bankingAccs.map(acc => (
+                                      <div key={acc.id} className="flex items-center gap-2 pl-1">
+                                        <input
+                                          type="checkbox"
+                                          id={`nw-acc-${acc.id}`}
+                                          checked={isNetWorthChecked(acc.id)}
+                                          onChange={() => toggleNetWorthAccount(acc.id)}
+                                          className="h-3.5 w-3.5 rounded border-gray-300 cursor-pointer"
+                                        />
+                                        <Label htmlFor={`nw-acc-${acc.id}`} className="text-xs cursor-pointer">{acc.name} ({acc.type})</Label>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
                         </div>
                       </div>
 

@@ -493,9 +493,50 @@ export default function Holdings() {
     return Array.from(set);
   }, [filteredAccounts]);
 
+  const holdingsCash = useMemo(() => {
+    let totalCAD = 0;
+    let totalUSD = 0;
+    
+    // Sum only accounts that match the active filters
+    const targetAccounts = filteredAccounts.filter(a => activeAccountIds.has(a.id));
+    
+    targetAccounts.forEach(a => {
+      if (a.balances) {
+        totalCAD += (a.balances['CAD'] || 0);
+        totalUSD += (a.balances['USD'] || 0);
+      }
+    });
+    
+    let totalHome = 0;
+    const rate = usdCadRate || 1;
+    if (homeCurrency === 'CAD') {
+      totalHome = totalCAD + totalUSD * rate;
+    } else {
+      totalHome = totalUSD + totalCAD / rate;
+    }
+    
+    return {
+      totalHome,
+      totalCAD,
+      totalUSD
+    };
+  }, [filteredAccounts, activeAccountIds, homeCurrency, usdCadRate]);
+
   const grouped = useMemo(() => {
     if (consolidated) return null;
     const groups: Record<string, { account: any; rows: typeof sortedRows; totalBook: number; totalMarket: number; totalGain: number }> = {};
+    
+    // Initialize groups for ALL filtered accounts (so accounts with only cash are visible too)
+    for (const acct of filteredAccounts) {
+      groups[acct.id] = {
+        account: acct,
+        rows: [],
+        totalBook: 0,
+        totalMarket: 0,
+        totalGain: 0
+      };
+    }
+
     for (const row of sortedRows) {
       const acctId = row.accountId;
       if (!groups[acctId]) {
@@ -512,8 +553,43 @@ export default function Holdings() {
       groups[acctId].totalMarket += row.homeMarketValue;
       groups[acctId].totalGain += row.gain;
     }
-    return groups;
-  }, [sortedRows, consolidated]);
+
+    // Add cash to totals
+    for (const acctId of Object.keys(groups)) {
+      const acct = groups[acctId].account;
+      if (acct && acct.balances) {
+        let cashHome = 0;
+        const rate = usdCadRate || 1;
+        Object.entries(acct.balances).forEach(([ccy, bal]) => {
+          let amt = Number(bal) || 0;
+          if (ccy === homeCurrency) {
+            cashHome += amt;
+          } else {
+            if (homeCurrency === 'CAD' && ccy === 'USD') cashHome += amt * rate;
+            else if (homeCurrency === 'USD' && ccy === 'CAD') cashHome += amt / rate;
+            else cashHome += amt;
+          }
+        });
+        groups[acctId].totalBook += cashHome;
+        groups[acctId].totalMarket += cashHome;
+      }
+    }
+
+    // Filter out groups with 0 holdings AND 0 cash
+    const activeGroups: typeof groups = {};
+    for (const [acctId, g] of Object.entries(groups)) {
+      const hasHoldings = g.rows.length > 0;
+      let hasCash = false;
+      if (g.account?.balances) {
+        hasCash = Object.values(g.account.balances).some(bal => Math.abs(Number(bal)) > 0.001);
+      }
+      if (hasHoldings || hasCash) {
+        activeGroups[acctId] = g;
+      }
+    }
+
+    return activeGroups;
+  }, [sortedRows, filteredAccounts, consolidated, homeCurrency, usdCadRate]);
 
   const toggleAccountCollapse = (acctId: string) => {
     setCollapsedAccounts(prev => ({ ...prev, [acctId]: !prev[acctId] }));
@@ -1396,6 +1472,26 @@ export default function Holdings() {
             )}>{formatCurrency(totalMarket, homeCurrency)}</p>
           </div>
           <div>
+            <p className="text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1">Cash Balance</p>
+            <p className={cn(
+              "text-2xl font-extrabold tracking-tight num transition-all duration-300",
+              isBlurred && "filter blur-md select-none pointer-events-none"
+            )}>{formatCurrency(holdingsCash.totalHome, homeCurrency)}</p>
+            {!isBlurred && (holdingsCash.totalCAD !== 0 || holdingsCash.totalUSD !== 0) && (
+              <div className="flex gap-2 text-[9px] text-muted-foreground font-normal mt-0.5">
+                {holdingsCash.totalCAD !== 0 && <span>CAD: {formatCurrency(holdingsCash.totalCAD)}</span>}
+                {holdingsCash.totalUSD !== 0 && <span>USD: {formatCurrency(holdingsCash.totalUSD, 'USD')}</span>}
+              </div>
+            )}
+          </div>
+          <div>
+            <p className="text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1">Total Value</p>
+            <p className={cn(
+              "text-2xl font-extrabold tracking-tight num transition-all duration-300",
+              isBlurred && "filter blur-md select-none pointer-events-none"
+            )}>{formatCurrency(totalMarket + holdingsCash.totalHome, homeCurrency)}</p>
+          </div>
+          <div>
             <p className="text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1 flex items-center gap-1">Capital Invested <span className="text-[9px] lowercase opacity-70">(net deposits)</span></p>
             <div className="flex items-baseline gap-2">
               <p className={cn(
@@ -1405,9 +1501,9 @@ export default function Holdings() {
               {!isBlurred && (
                 <span className={cn(
                   "text-xs font-bold px-1.5 py-0.5 rounded-sm font-mono",
-                  (totalCapitalInvested > 0 ? ((totalMarket - totalCapitalInvested) / totalCapitalInvested) * 100 : 0) >= 0 ? "bg-emerald-500/10 text-emerald-500" : "bg-rose-500/10 text-rose-500"
+                  (totalCapitalInvested > 0 ? (((totalMarket + holdingsCash.totalHome) - totalCapitalInvested) / totalCapitalInvested) * 100 : 0) >= 0 ? "bg-emerald-500/10 text-emerald-500" : "bg-rose-500/10 text-rose-500"
                 )}>
-                  {(totalCapitalInvested > 0 ? ((totalMarket - totalCapitalInvested) / totalCapitalInvested) * 100 : 0) >= 0 ? '+' : ''}{(totalCapitalInvested > 0 ? ((totalMarket - totalCapitalInvested) / totalCapitalInvested) * 100 : 0).toFixed(2)}%
+                  {(totalCapitalInvested > 0 ? (((totalMarket + holdingsCash.totalHome) - totalCapitalInvested) / totalCapitalInvested) * 100 : 0) >= 0 ? '+' : ''}{(totalCapitalInvested > 0 ? (((totalMarket + holdingsCash.totalHome) - totalCapitalInvested) / totalCapitalInvested) * 100 : 0).toFixed(2)}%
                 </span>
               )}
             </div>
@@ -1971,6 +2067,71 @@ export default function Holdings() {
                           </td>
                         </tr>
                       ))}
+                      
+                      {/* Cash Row for the Account */}
+                      {!isCollapsed && (() => {
+                        const acct = group.account;
+                        if (!acct || !acct.balances) return null;
+                        
+                        const ccyBalances = Object.entries(acct.balances).filter(([_, bal]) => Math.abs(Number(bal)) > 0.001);
+                        if (ccyBalances.length === 0) return null;
+                        
+                        return ccyBalances.map(([ccy, bal]) => {
+                          const cashAmt = Number(bal);
+                          let homeCashAmt = cashAmt;
+                          const rate = usdCadRate || 1;
+                          if (homeCurrency === 'CAD' && ccy === 'USD') homeCashAmt *= rate;
+                          else if (homeCurrency === 'USD' && ccy === 'CAD') homeCashAmt /= rate;
+                          
+                          return (
+                            <tr key={`cash-${acct.id}-${ccy}`} className="border-b border-border last:border-0 hover:bg-muted/10 transition-colors">
+                              <td className="px-3 py-2">
+                                <div className="flex items-center pl-4 text-xs text-muted-foreground/30 font-mono">└─</div>
+                              </td>
+                              <td className="px-3 py-2">
+                                <div className="flex items-center gap-1.5">
+                                  <Coins className="h-3.5 w-3.5 text-muted-foreground" />
+                                  <span className="text-xs font-semibold text-foreground">Cash Balance ({ccy})</span>
+                                </div>
+                              </td>
+                              <td className="px-3 py-2">
+                                <span className="font-mono text-[10px] bg-muted px-1.5 py-0.5 rounded text-muted-foreground font-semibold">CASH</span>
+                              </td>
+                              <td className="px-3 py-2">
+                                <Badge variant="outline" className="text-[9px] uppercase font-mono py-0">{ccy}</Badge>
+                              </td>
+                              <td className="px-3 py-2 text-right font-mono text-xs">—</td>
+                              <td className="px-3 py-2 text-right font-mono text-xs">—</td>
+                              <td className="px-3 py-2 text-right font-mono text-xs">
+                                <div className={cn("transition-all duration-300", isBlurred && "filter blur-md select-none pointer-events-none")}>
+                                  <div>{formatCurrency(cashAmt, ccy as any)}</div>
+                                </div>
+                              </td>
+                              <td className="px-3 py-2 text-right font-mono text-xs">—</td>
+                              <td className="px-3 py-2 text-right font-mono text-xs font-medium">
+                                <div className={cn("transition-all duration-300", isBlurred && "filter blur-md select-none pointer-events-none")}>
+                                  <div>{formatCurrency(cashAmt, ccy as any)}</div>
+                                  {ccy !== homeCurrency && (
+                                    <div className="text-[9px] text-muted-foreground font-normal">{formatCurrency(homeCashAmt, homeCurrency)}</div>
+                                  )}
+                                </div>
+                              </td>
+                              <td className="px-3 py-2 text-right font-mono text-xs font-semibold">—</td>
+                              <td className="px-3 py-2 text-right font-mono text-xs font-semibold">—</td>
+                              <td className="px-3 py-2 text-right font-mono text-xs">—</td>
+                              <td className="px-3 py-2 text-center">
+                                <div className="flex items-center justify-center gap-1">
+                                  <Button variant="ghost" size="icon" className="h-7 w-7" asChild title="View Transactions">
+                                    <Link href={`/transactions?account=${acct.id}`}>
+                                      <History className="h-3.5 w-3.5" />
+                                    </Link>
+                                  </Button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        });
+                      })()}
                     </React.Fragment>
                   );
                 })

@@ -28,7 +28,7 @@ interface Props {
 
 type PeriodKey = '1mo' | '3mo' | '6mo' | '1y' | '3y' | '5y' | '10y' | '20y';
 
-const BENCH_SYMBOLS = ['^GSPTSE', '^GSPC', 'VXUS', 'BND', 'VNQ', 'BTC-USD'];
+const BENCH_SYMBOLS = ['^GSPTSE', '^GSPC', 'VXUS', 'BND', 'VNQ', 'BTC-USD', 'VWO'];
 const BENCH_LABELS: Record<string, string> = {
   '^GSPTSE': 'TSX Composite',
   '^GSPC': 'S&P 500',
@@ -108,10 +108,11 @@ export function BenchmarkChart({ positions, cashTotal, allocationData }: Props) 
         const W_can = totalVal > 0 ? (categoryValues['canadian equity'] || 0) / totalVal : 0;
         const W_us = totalVal > 0 ? (categoryValues['us equity'] || 0) / totalVal : 0;
         const W_int = totalVal > 0 ? (categoryValues['international equity'] || 0) / totalVal : 0;
+        const W_em = totalVal > 0 ? ((categoryValues['emerging markets'] || 0) + (categoryValues['emerging markets equity'] || 0)) / totalVal : 0;
         const W_fi = totalVal > 0 ? (categoryValues['fixed income'] || 0) / totalVal : 0;
         const W_re = totalVal > 0 ? (categoryValues['real estate'] || 0) / totalVal : 0;
         const W_crypto = totalVal > 0 ? (categoryValues['crypto'] || 0) / totalVal : 0;
-        const W_flat = Math.max(0, 1.0 - (W_can + W_us + W_int + W_fi + W_re + W_crypto));
+        const W_flat = Math.max(0, 1.0 - (W_can + W_us + W_int + W_em + W_fi + W_re + W_crypto));
 
         const firstPort = portValues[0] ?? 1;
         const firstTsx = closestClose(series['^GSPTSE'] ?? [], dates[0]!) ?? 1;
@@ -120,6 +121,7 @@ export function BenchmarkChart({ positions, cashTotal, allocationData }: Props) 
         const firstBnd = closestClose(series['BND'] ?? [], dates[0]!) ?? 1;
         const firstVnq = closestClose(series['VNQ'] ?? [], dates[0]!) ?? 1;
         const firstBtc = closestClose(series['BTC-USD'] ?? [], dates[0]!) ?? 1;
+        const firstVwo = closestClose(series['VWO'] ?? [], dates[0]!) ?? 1;
 
         const rows = dates.map((date, i) => {
           const row: Record<string, number | string> = { date: date.slice(0, 7) };
@@ -139,6 +141,7 @@ export function BenchmarkChart({ positions, cashTotal, allocationData }: Props) 
             const bndVal = closestClose(series['BND'] ?? [], date);
             const vnqVal = closestClose(series['VNQ'] ?? [], date);
             const btcVal = closestClose(series['BTC-USD'] ?? [], date);
+            const vwoVal = closestClose(series['VWO'] ?? [], date);
 
             const tsxNorm = tsxVal !== null ? (tsxVal / (firstTsx || 1)) * 100 : 100;
             const spNorm = spVal !== null ? (spVal / (firstSp || 1)) * 100 : 100;
@@ -146,11 +149,13 @@ export function BenchmarkChart({ positions, cashTotal, allocationData }: Props) 
             const bndNorm = bndVal !== null ? (bndVal / (firstBnd || 1)) * 100 : 100;
             const vnqNorm = vnqVal !== null ? (vnqVal / (firstVnq || 1)) * 100 : 100;
             const btcNorm = btcVal !== null ? (btcVal / (firstBtc || 1)) * 100 : 100;
+            const vwoNorm = vwoVal !== null ? (vwoVal / (firstVwo || 1)) * 100 : 100;
 
             const customBench = (
               W_can * tsxNorm +
               W_us * spNorm +
               W_int * vxusNorm +
+              W_em * vwoNorm +
               W_fi * bndNorm +
               W_re * vnqNorm +
               W_crypto * btcNorm +

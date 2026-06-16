@@ -15,14 +15,20 @@ export interface Position {
   shares: number;
 }
 
+export interface AllocationItem {
+  name: string;
+  value: number;
+}
+
 interface Props {
   positions: Position[];
   cashTotal: number;
+  allocationData?: AllocationItem[];
 }
 
 type PeriodKey = '1mo' | '3mo' | '6mo' | '1y' | '3y' | '5y' | '10y' | '20y';
 
-const BENCH_SYMBOLS = ['^GSPTSE', '^GSPC'];
+const BENCH_SYMBOLS = ['^GSPTSE', '^GSPC', 'VXUS', 'BND', 'VNQ', 'BTC-USD'];
 const BENCH_LABELS: Record<string, string> = {
   '^GSPTSE': 'TSX Composite',
   '^GSPC': 'S&P 500',
@@ -46,7 +52,7 @@ function getIntervalForPeriod(p: PeriodKey): '1d' | '1wk' | '1mo' {
   return '1mo';
 }
 
-export function BenchmarkChart({ positions, cashTotal }: Props) {
+export function BenchmarkChart({ positions, cashTotal, allocationData }: Props) {
   const [period, setPeriod] = useState<PeriodKey>('1y');
   const [chartRows, setChartRows] = useState<Array<Record<string, number | string>>>([]);
   const [loading, setLoading] = useState(false);
@@ -60,7 +66,7 @@ export function BenchmarkChart({ positions, cashTotal }: Props) {
 
     async function load() {
       const symbols = [...new Set(positions.map(p => p.symbol).filter(Boolean))];
-      const allSymbols = [...BENCH_SYMBOLS, ...symbols];
+      const allSymbols = [...new Set([...BENCH_SYMBOLS, ...symbols])];
 
       setLoading(true);
       try {
@@ -88,9 +94,32 @@ export function BenchmarkChart({ positions, cashTotal }: Props) {
           return v;
         });
 
+        // Calculate category weights from allocationData and cashTotal
+        let totalVal = cashTotal;
+        const categoryValues: Record<string, number> = {};
+        if (allocationData) {
+          for (const item of allocationData) {
+            const lowerName = item.name.toLowerCase();
+            categoryValues[lowerName] = (categoryValues[lowerName] || 0) + item.value;
+            totalVal += item.value;
+          }
+        }
+
+        const W_can = totalVal > 0 ? (categoryValues['canadian equity'] || 0) / totalVal : 0;
+        const W_us = totalVal > 0 ? (categoryValues['us equity'] || 0) / totalVal : 0;
+        const W_int = totalVal > 0 ? (categoryValues['international equity'] || 0) / totalVal : 0;
+        const W_fi = totalVal > 0 ? (categoryValues['fixed income'] || 0) / totalVal : 0;
+        const W_re = totalVal > 0 ? (categoryValues['real estate'] || 0) / totalVal : 0;
+        const W_crypto = totalVal > 0 ? (categoryValues['crypto'] || 0) / totalVal : 0;
+        const W_flat = Math.max(0, 1.0 - (W_can + W_us + W_int + W_fi + W_re + W_crypto));
+
         const firstPort = portValues[0] ?? 1;
         const firstTsx = closestClose(series['^GSPTSE'] ?? [], dates[0]!) ?? 1;
         const firstSp = closestClose(series['^GSPC'] ?? [], dates[0]!) ?? 1;
+        const firstVxus = closestClose(series['VXUS'] ?? [], dates[0]!) ?? 1;
+        const firstBnd = closestClose(series['BND'] ?? [], dates[0]!) ?? 1;
+        const firstVnq = closestClose(series['VNQ'] ?? [], dates[0]!) ?? 1;
+        const firstBtc = closestClose(series['BTC-USD'] ?? [], dates[0]!) ?? 1;
 
         const rows = dates.map((date, i) => {
           const row: Record<string, number | string> = { date: date.slice(0, 7) };
@@ -98,9 +127,38 @@ export function BenchmarkChart({ positions, cashTotal }: Props) {
           const sp = closestClose(series['^GSPC'] ?? [], date);
           const port = portValues[i]!;
 
-          if (tsx) row['TSX Composite'] = parseFloat(((tsx / firstTsx) * 100).toFixed(2));
-          if (sp) row['S&P 500'] = parseFloat(((sp / firstSp) * 100).toFixed(2));
+          if (tsx !== null) row['TSX Composite'] = parseFloat(((tsx / firstTsx) * 100).toFixed(2));
+          if (sp !== null) row['S&P 500'] = parseFloat(((sp / firstSp) * 100).toFixed(2));
           row['Portfolio'] = parseFloat(((port / firstPort) * 100).toFixed(2));
+
+          // Calculate Custom Benchmark normalized value
+          if (allocationData) {
+            const tsxVal = closestClose(series['^GSPTSE'] ?? [], date);
+            const spVal = closestClose(series['^GSPC'] ?? [], date);
+            const vxusVal = closestClose(series['VXUS'] ?? [], date);
+            const bndVal = closestClose(series['BND'] ?? [], date);
+            const vnqVal = closestClose(series['VNQ'] ?? [], date);
+            const btcVal = closestClose(series['BTC-USD'] ?? [], date);
+
+            const tsxNorm = tsxVal !== null ? (tsxVal / (firstTsx || 1)) * 100 : 100;
+            const spNorm = spVal !== null ? (spVal / (firstSp || 1)) * 100 : 100;
+            const vxusNorm = vxusVal !== null ? (vxusVal / (firstVxus || 1)) * 100 : 100;
+            const bndNorm = bndVal !== null ? (bndVal / (firstBnd || 1)) * 100 : 100;
+            const vnqNorm = vnqVal !== null ? (vnqVal / (firstVnq || 1)) * 100 : 100;
+            const btcNorm = btcVal !== null ? (btcVal / (firstBtc || 1)) * 100 : 100;
+
+            const customBench = (
+              W_can * tsxNorm +
+              W_us * spNorm +
+              W_int * vxusNorm +
+              W_fi * bndNorm +
+              W_re * vnqNorm +
+              W_crypto * btcNorm +
+              W_flat * 100
+            );
+            row['Asset Mix Benchmark'] = parseFloat(customBench.toFixed(2));
+          }
+
           return row;
         });
 
@@ -108,9 +166,12 @@ export function BenchmarkChart({ positions, cashTotal }: Props) {
         const lastRow = rows[rows.length - 1];
         const newReturns: Record<string, number> = {};
         if (lastRow) {
-          if (lastRow['TSX Composite']) newReturns['TSX Composite'] = (lastRow['TSX Composite'] as number) - 100;
-          if (lastRow['S&P 500']) newReturns['S&P 500'] = (lastRow['S&P 500'] as number) - 100;
-          if (lastRow['Portfolio']) newReturns['Portfolio'] = (lastRow['Portfolio'] as number) - 100;
+          if (lastRow['TSX Composite'] !== undefined) newReturns['TSX Composite'] = (lastRow['TSX Composite'] as number) - 100;
+          if (lastRow['S&P 500'] !== undefined) newReturns['S&P 500'] = (lastRow['S&P 500'] as number) - 100;
+          if (lastRow['Portfolio'] !== undefined) newReturns['Portfolio'] = (lastRow['Portfolio'] as number) - 100;
+          if (allocationData && lastRow['Asset Mix Benchmark'] !== undefined) {
+            newReturns['Asset Mix Benchmark'] = (lastRow['Asset Mix Benchmark'] as number) - 100;
+          }
         }
 
         setChartRows(rows);
@@ -124,7 +185,7 @@ export function BenchmarkChart({ positions, cashTotal }: Props) {
 
     void load();
     return () => ctrl.abort();
-  }, [period, positions, cashTotal]);
+  }, [period, positions, cashTotal, allocationData]);
 
   const periodLabels: Record<PeriodKey, string> = {
     '1mo': '1M',
@@ -173,6 +234,7 @@ export function BenchmarkChart({ positions, cashTotal }: Props) {
           <div className="flex flex-wrap gap-2 mb-3">
             {[
               { key: 'Portfolio', color: 'text-amber-600 bg-amber-50 border-amber-200' },
+              { key: 'Asset Mix Benchmark', color: 'text-violet-700 bg-violet-50 border-violet-200' },
               { key: 'TSX Composite', color: 'text-emerald-700 bg-emerald-50 border-emerald-200' },
               { key: 'S&P 500', color: 'text-blue-700 bg-blue-50 border-blue-200' },
             ].map(({ key, color }) => {
@@ -210,6 +272,9 @@ export function BenchmarkChart({ positions, cashTotal }: Props) {
               />
               <Legend iconType="circle" iconSize={7} wrapperStyle={{ fontSize: 10 }} />
               <Line type="monotone" dataKey="Portfolio" stroke="#f59e0b" strokeWidth={2.5} dot={false} activeDot={{ r: 3 }} />
+              {allocationData && (
+                <Line type="monotone" dataKey="Asset Mix Benchmark" stroke="#8b5cf6" strokeWidth={2} dot={false} activeDot={{ r: 3 }} strokeDasharray="4 2" />
+              )}
               <Line type="monotone" dataKey="TSX Composite" stroke="#10b981" strokeWidth={1.5} dot={false} activeDot={{ r: 3 }} strokeDasharray="4 2" />
               <Line type="monotone" dataKey="S&P 500" stroke="#3b82f6" strokeWidth={1.5} dot={false} activeDot={{ r: 3 }} strokeDasharray="4 2" />
             </LineChart>

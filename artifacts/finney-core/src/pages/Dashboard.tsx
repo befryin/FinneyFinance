@@ -730,7 +730,7 @@ export default function Dashboard() {
 
 
       {/* Benchmark Comparison Chart */}
-      <BenchmarkChart positions={positions} cashTotal={cashTotal} />
+      <BenchmarkChart positions={positions} cashTotal={cashTotal} allocationData={allocationData} />
 
       {/* Middle row: allocation + contributions */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">

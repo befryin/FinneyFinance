@@ -74,6 +74,19 @@ const CustomTooltip = ({ active, payload, label }: any) => {
   return null;
 };
 
+function formatDonutTotal(val: number): string {
+  if (val >= 1_000_000) {
+    return `$${(val / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+  }
+  if (val >= 10_000) {
+    return `$${(val / 1000).toFixed(0)}k`;
+  }
+  if (val >= 1_000) {
+    return `$${(val / 1000).toFixed(1).replace(/\.0$/, '')}k`;
+  }
+  return formatCurrency(val);
+}
+
 export default function ExpenseReports() {
   const [timeFilter, setTimeFilter] = useState<'thisMonth' | 'lastMonth' | 'thisYear' | 'lastYear' | 'ytd' | 'all' | 'custom'>('ytd');
   const [customStartDate, setCustomStartDate] = useState<string>('');
@@ -86,6 +99,7 @@ export default function ExpenseReports() {
   const [trendsCategoryFilter, setTrendsCategoryFilter] = useState<string>('all');
   const [trendsCategoryOpen, setTrendsCategoryOpen] = useState(false);
   const [activeExpenseGroup, setActiveExpenseGroup] = useState<string | null>(null);
+  const [activeExcludedGroup, setActiveExcludedGroup] = useState<string | null>(null);
   const [categoryOpen, setCategoryOpen] = useState(false);
   const [activeIncomeGroup, setActiveIncomeGroup] = useState<string | null>(null);
   const [expandedIncomeGroups, setExpandedIncomeGroups] = useState<Set<string>>(new Set());
@@ -128,7 +142,15 @@ export default function ExpenseReports() {
     return allAccounts.filter(a => a.type === 'Non-Registered').map(a => a.id);
   }, [allAccounts, user]);
 
-  const { expenseGroups, expenseSubcatsMap, incomeGroups, incSubcatMap, transfers } = useMemo(() => {
+  const {
+    expenseGroups,
+    expenseSubcatsMap,
+    excludedGroups,
+    excludedSubcatsMap,
+    incomeGroups,
+    incSubcatMap,
+    transfers
+  } = useMemo(() => {
     const allTxs = transactions || [];
     // Expenses are filtered by selectedAccountId; income uses all transactions
     let txs = selectedAccountId !== 'all'
@@ -163,6 +185,8 @@ export default function ExpenseReports() {
 
     const expGroupMap = new Map<string, number>();
     const expSubcatsMap = new Map<string, Map<string, number>>();
+    const excludedGroupMap = new Map<string, number>();
+    const excludedSubcatsMap = new Map<string, Map<string, number>>();
     const incGroupMap = new Map<string, number>();
     const incSubcatMap = new Map<string, Map<string, number>>();
     let totalTransfers = 0;
@@ -199,7 +223,17 @@ export default function ExpenseReports() {
           if (cat?.type === 'Transfer') {
             totalTransfers += Math.abs(s.amount);
           } else if (cat?.excludeFromExpenses) {
-            continue;
+            if (s.amount < 0) {
+              if (isMatched(s.categoryId)) {
+                const group = cat?.group || 'Uncategorized';
+                const name = cat?.name || 'Uncategorized';
+                excludedGroupMap.set(group, (excludedGroupMap.get(group) || 0) + Math.abs(s.amount));
+
+                if (!excludedSubcatsMap.has(group)) excludedSubcatsMap.set(group, new Map());
+                const sub = excludedSubcatsMap.get(group)!;
+                sub.set(name, (sub.get(name) || 0) + Math.abs(s.amount));
+              }
+            }
           } else if (s.amount < 0) {
             if (isMatched(s.categoryId)) {
               const group = cat?.group || 'Uncategorized';
@@ -217,7 +251,17 @@ export default function ExpenseReports() {
         if (cat?.type === 'Transfer') {
           totalTransfers += Math.abs(t.amount);
         } else if (cat?.excludeFromExpenses) {
-          continue;
+          if (t.amount < 0) {
+            if (isMatched(t.categoryId)) {
+              const group = cat?.group || 'Uncategorized';
+              const name = cat?.name || 'Uncategorized';
+              excludedGroupMap.set(group, (excludedGroupMap.get(group) || 0) + Math.abs(t.amount));
+
+              if (!excludedSubcatsMap.has(group)) excludedSubcatsMap.set(group, new Map());
+              const sub = excludedSubcatsMap.get(group)!;
+              sub.set(name, (sub.get(name) || 0) + Math.abs(t.amount));
+            }
+          }
         } else if (t.amount < 0) {
           if (isMatched(t.categoryId)) {
             const group = cat?.group || 'Uncategorized';
@@ -331,6 +375,10 @@ export default function ExpenseReports() {
     return {
       expenseGroups: Array.from(expGroupMap.entries()).map(([name, value]) => ({ name, value })).sort((a,b) => b.value - a.value),
       expenseSubcatsMap: new Map(Array.from(expSubcatsMap.entries()).map(([group, subMap]) => {
+        return [group, Array.from(subMap.entries()).map(([name, value]) => ({ name, value })).sort((a,b) => b.value - a.value)];
+      })),
+      excludedGroups: Array.from(excludedGroupMap.entries()).map(([name, value]) => ({ name, value })).sort((a,b) => b.value - a.value),
+      excludedSubcatsMap: new Map(Array.from(excludedSubcatsMap.entries()).map(([group, subMap]) => {
         return [group, Array.from(subMap.entries()).map(([name, value]) => ({ name, value })).sort((a,b) => b.value - a.value)];
       })),
       incomeGroups: Array.from(incGroupMap.entries()).map(([name, value]) => ({ name, value })).sort((a,b) => b.value - a.value),
@@ -635,6 +683,13 @@ export default function ExpenseReports() {
     return expenseSubcatsMap.get(activeExpenseGroup) || [];
   }, [activeExpenseGroup, expenseGroups, expenseSubcatsMap]);
 
+  const activeExcludedExpenses = useMemo(() => {
+    if (activeExcludedGroup === null) {
+      return excludedGroups;
+    }
+    return excludedSubcatsMap.get(activeExcludedGroup) || [];
+  }, [activeExcludedGroup, excludedGroups, excludedSubcatsMap]);
+
   const chartIncomeData = useMemo(() => {
     const validInvTypes = ['Dividend', 'Interest', 'Distribution', 'Other Income', 'Foreign Income', 'Capital Gain Distribution'];
     
@@ -660,6 +715,10 @@ export default function ExpenseReports() {
   const totalExpense = useMemo(() => {
     return expenseGroups.reduce((s, e) => s + e.value, 0);
   }, [expenseGroups]);
+
+  const totalExcludedExpense = useMemo(() => {
+    return excludedGroups.reduce((s, e) => s + e.value, 0);
+  }, [excludedGroups]);
 
   const totalIncome = useMemo(() => {
     return incomeGroups.reduce((s, i) => s + i.value, 0);
@@ -711,15 +770,9 @@ export default function ExpenseReports() {
           <CardHeader className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pb-2 border-b">
             <CardTitle className="text-lg flex items-center gap-2 flex-wrap">
               <BarChart3 className="h-5 w-5 text-rose-500" />
-              {activeExpenseGroup ? `Expenses: ${activeExpenseGroup}` : 'Expenses by Category'}
+              Expenses Overview
             </CardTitle>
             <div className="flex flex-wrap items-center gap-2">
-              {activeExpenseGroup !== null && (
-                <Button variant="outline" size="sm" className="h-9 px-2 text-xs" onClick={() => setActiveExpenseGroup(null)}>
-                  ← Back
-                </Button>
-              )}
-              
               <Popover open={categoryOpen} onOpenChange={setCategoryOpen}>
                 <PopoverTrigger asChild>
                   <Button
@@ -756,6 +809,7 @@ export default function ExpenseReports() {
                               setCategoryFilter(opt.value);
                               setCategoryOpen(false);
                               setActiveExpenseGroup(null);
+                              setActiveExcludedGroup(null);
                             }}
                           >
                             <Check
@@ -839,69 +893,181 @@ export default function ExpenseReports() {
             </div>
           </CardHeader>
           <CardContent className="pt-4">
-            {activeExpenses.length > 0 ? (
-              <div>
-                <div className="h-[280px]">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <PieChart>
-                      <Pie 
-                        data={activeExpenses} 
-                        cx="50%" cy="50%" 
-                        innerRadius={65} outerRadius={85} 
-                        dataKey="value" stroke="none"
-                        label={({ percent }) => percent > 0.03 ? `${(percent * 100).toFixed(0)}%` : ''}
-                        onClick={(state) => {
-                          if (activeExpenseGroup === null && state && state.name) {
-                            setActiveExpenseGroup(state.name);
-                          }
-                        }}
-                        className={cn(activeExpenseGroup === null && "cursor-pointer outline-hidden")}
-                      >
-                        {activeExpenses.map((_, i) => (
-                          <Cell key={i} fill={CHART_COLORS[i % CHART_COLORS.length]} />
-                        ))}
-                      </Pie>
-                      <RechartsTooltip 
-                        formatter={(value: number, name: string) => {
-                          const total = activeExpenses.reduce((s, e) => s + e.value, 0);
-                          const pct = total > 0 ? (value / total) * 100 : 0;
-                          return [`${formatCurrency(value)} (${pct.toFixed(1)}%)`, name];
-                        }} 
-                        contentStyle={{ borderRadius: 8 }} 
-                      />
-                    </PieChart>
-                  </ResponsiveContainer>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 divide-y md:divide-y-0 md:divide-x divide-border">
+              {/* 1. Active Expenses Donut */}
+              <div className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-semibold text-foreground">
+                    Active Expenses: {activeExpenseGroup || 'All Groups'}
+                  </h3>
+                  {activeExpenseGroup !== null && (
+                    <Button variant="ghost" size="sm" className="h-7 px-2 text-[11px]" onClick={() => setActiveExpenseGroup(null)}>
+                      ← Back
+                    </Button>
+                  )}
                 </div>
-                {/* Custom compact scrollable legend */}
-                <div className="flex flex-wrap gap-x-2.5 gap-y-1.5 justify-center mt-2 px-2 max-h-[80px] overflow-y-auto hover-scrollbar text-xs border-t pt-3">
-                  {activeExpenses.map((e, idx) => {
-                    const color = CHART_COLORS[idx % CHART_COLORS.length];
-                    return (
-                      <div
-                        key={e.name}
-                        className={cn(
-                          "flex items-center gap-1 text-[11px] font-medium text-muted-foreground whitespace-nowrap cursor-pointer hover:text-foreground transition-colors",
-                          activeExpenseGroup === null && "hover:underline"
-                        )}
-                        onClick={() => {
-                          if (activeExpenseGroup === null) {
-                            setActiveExpenseGroup(e.name);
-                          }
-                        }}
-                      >
-                        <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: color }} />
-                        <span>{e.name}</span>
-                        <span className="text-muted-foreground/50 font-mono">({formatCurrency(e.value)})</span>
+
+                {activeExpenses.length > 0 ? (
+                  <div>
+                    <div className="h-[240px] relative">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <PieChart>
+                          <Pie 
+                            data={activeExpenses} 
+                            cx="50%" cy="50%" 
+                            innerRadius={55} outerRadius={75} 
+                            dataKey="value" stroke="none"
+                            label={({ percent }) => percent > 0.04 ? `${(percent * 100).toFixed(0)}%` : ''}
+                            onClick={(state) => {
+                              if (activeExpenseGroup === null && state && state.name) {
+                                setActiveExpenseGroup(state.name);
+                              }
+                            }}
+                            className={cn(activeExpenseGroup === null && "cursor-pointer outline-hidden")}
+                          >
+                            {activeExpenses.map((_, i) => (
+                              <Cell key={i} fill={CHART_COLORS[i % CHART_COLORS.length]} />
+                            ))}
+                          </Pie>
+                          <RechartsTooltip 
+                            formatter={(value: number, name: string) => {
+                              const total = activeExpenses.reduce((s, e) => s + e.value, 0);
+                              const pct = total > 0 ? (value / total) * 100 : 0;
+                              return [`${formatCurrency(value)} (${pct.toFixed(1)}%)`, name];
+                            }} 
+                            contentStyle={{ borderRadius: 8 }} 
+                          />
+                        </PieChart>
+                      </ResponsiveContainer>
+                      
+                      {/* Center Donut text overlay */}
+                      <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+                        <span className="text-[10px] uppercase font-bold text-muted-foreground tracking-wider leading-none">Active Total</span>
+                        <span className="text-base font-extrabold text-foreground num leading-none mt-1">
+                          {formatDonutTotal(activeExpenses.reduce((s, e) => s + e.value, 0))}
+                        </span>
                       </div>
-                    );
-                  })}
+                    </div>
+                    
+                    {/* Custom compact scrollable legend */}
+                    <div className="flex flex-wrap gap-x-2 gap-y-1 justify-center mt-2 px-1 max-h-[80px] overflow-y-auto hover-scrollbar text-xs pt-2 border-t">
+                      {activeExpenses.map((e, idx) => {
+                        const color = CHART_COLORS[idx % CHART_COLORS.length];
+                        return (
+                          <div
+                            key={e.name}
+                            className={cn(
+                              "flex items-center gap-1 text-[11px] font-medium text-muted-foreground whitespace-nowrap cursor-pointer hover:text-foreground transition-colors",
+                              activeExpenseGroup === null && "hover:underline"
+                            )}
+                            onClick={() => {
+                              if (activeExpenseGroup === null) {
+                                setActiveExpenseGroup(e.name);
+                              }
+                            }}
+                          >
+                            <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: color }} />
+                            <span>{e.name}</span>
+                            <span className="text-muted-foreground/50 font-mono">({formatCurrency(e.value)})</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="h-[240px] flex items-center justify-center text-muted-foreground text-xs">
+                    No active expenses for this period
+                  </div>
+                )}
+              </div>
+
+              {/* 2. Excluded Expenses Donut */}
+              <div className="space-y-4 pt-6 md:pt-0 md:pl-6">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-semibold text-foreground">
+                    Excluded Expenses: {activeExcludedGroup || 'All Groups'}
+                  </h3>
+                  {activeExcludedGroup !== null && (
+                    <Button variant="ghost" size="sm" className="h-7 px-2 text-[11px]" onClick={() => setActiveExcludedGroup(null)}>
+                      ← Back
+                    </Button>
+                  )}
                 </div>
+
+                {activeExcludedExpenses.length > 0 ? (
+                  <div>
+                    <div className="h-[240px] relative">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <PieChart>
+                          <Pie 
+                            data={activeExcludedExpenses} 
+                            cx="50%" cy="50%" 
+                            innerRadius={55} outerRadius={75} 
+                            dataKey="value" stroke="none"
+                            label={({ percent }) => percent > 0.04 ? `${(percent * 100).toFixed(0)}%` : ''}
+                            onClick={(state) => {
+                              if (activeExcludedGroup === null && state && state.name) {
+                                setActiveExcludedGroup(state.name);
+                              }
+                            }}
+                            className={cn(activeExcludedGroup === null && "cursor-pointer outline-hidden")}
+                          >
+                            {activeExcludedExpenses.map((_, i) => (
+                              <Cell key={i} fill={CHART_COLORS[(i + 3) % CHART_COLORS.length]} />
+                            ))}
+                          </Pie>
+                          <RechartsTooltip 
+                            formatter={(value: number, name: string) => {
+                              const total = activeExcludedExpenses.reduce((s, e) => s + e.value, 0);
+                              const pct = total > 0 ? (value / total) * 100 : 0;
+                              return [`${formatCurrency(value)} (${pct.toFixed(1)}%)`, name];
+                            }} 
+                            contentStyle={{ borderRadius: 8 }} 
+                          />
+                        </PieChart>
+                      </ResponsiveContainer>
+                      
+                      {/* Center Donut text overlay */}
+                      <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+                        <span className="text-[10px] uppercase font-bold text-muted-foreground tracking-wider leading-none">Excluded Total</span>
+                        <span className="text-base font-extrabold text-foreground num leading-none mt-1">
+                          {formatDonutTotal(activeExcludedExpenses.reduce((s, e) => s + e.value, 0))}
+                        </span>
+                      </div>
+                    </div>
+                    
+                    {/* Custom compact scrollable legend */}
+                    <div className="flex flex-wrap gap-x-2 gap-y-1 justify-center mt-2 px-1 max-h-[80px] overflow-y-auto hover-scrollbar text-xs pt-2 border-t">
+                      {activeExcludedExpenses.map((e, idx) => {
+                        const color = CHART_COLORS[(idx + 3) % CHART_COLORS.length];
+                        return (
+                          <div
+                            key={e.name}
+                            className={cn(
+                              "flex items-center gap-1 text-[11px] font-medium text-muted-foreground whitespace-nowrap cursor-pointer hover:text-foreground transition-colors",
+                              activeExcludedGroup === null && "hover:underline"
+                            )}
+                            onClick={() => {
+                              if (activeExcludedGroup === null) {
+                                setActiveExcludedGroup(e.name);
+                              }
+                            }}
+                          >
+                            <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: color }} />
+                            <span>{e.name}</span>
+                            <span className="text-muted-foreground/50 font-mono">({formatCurrency(e.value)})</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="h-[240px] flex items-center justify-center text-muted-foreground text-xs">
+                    No excluded expenses for this period
+                  </div>
+                )}
               </div>
-            ) : (
-              <div className="h-[300px] flex items-center justify-center text-muted-foreground">
-                No expense data for this period
-              </div>
-            )}
+            </div>
           </CardContent>
         </Card>
 

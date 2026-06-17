@@ -654,6 +654,11 @@ export default function OverviewDashboard() {
 
   const totalNetWorth = investmentData.totalMarketValue + bankingData.totalCash;
 
+  const todayChangeNetWorth = investmentOverviewData.totals.today.dollar;
+  const todayChangeNetWorthPct = (totalNetWorth - todayChangeNetWorth) > 0
+    ? (todayChangeNetWorth / (totalNetWorth - todayChangeNetWorth)) * 100
+    : 0;
+
   const accMap = new Map((accounts || []).map(a => [a.id, a]));
   
   const drillDownDetails = useMemo(() => {
@@ -767,12 +772,35 @@ export default function OverviewDashboard() {
                 </button>
               </div>
             </div>
-            <p className={cn(
-              "text-2xl sm:text-3xl font-extrabold tracking-tight num transition-all duration-300",
-              isNetWorthBlurred && "filter blur-md select-none pointer-events-none"
-            )}>
-              {formatCurrency(totalNetWorth, homeCurrency)}
-            </p>
+            <div className="flex items-center gap-2 flex-wrap mt-1">
+              <span className={cn(
+                "text-2xl sm:text-3xl font-extrabold tracking-tight num transition-all duration-300",
+                isNetWorthBlurred && "filter blur-md select-none pointer-events-none"
+              )}>
+                {formatCurrency(totalNetWorth, homeCurrency)}
+              </span>
+              {Math.abs(todayChangeNetWorth) >= 0.01 && (
+                <span className={cn(
+                  "text-xs font-bold px-2 py-0.5 rounded-full flex items-center gap-0.5 backdrop-blur-md",
+                  isNetWorthBlurred && "filter blur-md select-none pointer-events-none",
+                  todayChangeNetWorth >= 0
+                    ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
+                    : "bg-rose-500/20 text-rose-300 border border-rose-500/30"
+                )}>
+                  {todayChangeNetWorth >= 0 ? (
+                    <TrendingUp className="h-3 w-3 shrink-0 text-emerald-300" />
+                  ) : (
+                    <TrendingDown className="h-3 w-3 shrink-0 text-rose-300" />
+                  )}
+                  <span>
+                    {todayChangeNetWorth >= 0 ? '+' : ''}
+                    {formatCurrency(todayChangeNetWorth, homeCurrency)}
+                    {' '}
+                    ({formatPercent(todayChangeNetWorthPct)})
+                  </span>
+                </span>
+              )}
+            </div>
             <p className="text-xs text-white/70 mt-2 font-medium flex items-center justify-between">
               <span>Investments + Bank Balances · {homeCurrency}{usdCadRate ? ` · 1 USD = ${usdCadRate.toFixed(4)} CAD` : ''}</span>
               {timeAgo && <span className="opacity-80 text-[10px]">Refreshed {timeAgo}</span>}

@@ -643,10 +643,35 @@ export default function Dashboard() {
         <Card className="glass-card hover:scale-[1.02] hover:-translate-y-1 transition-all duration-300">
           <CardContent className="p-4">
             <p className="text-[9px] sm:text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1">Market Value <span className="normal-case font-normal opacity-60">({homeCurrency})</span></p>
-            <p className={cn(
-              "text-lg sm:text-xl xl:text-2xl font-extrabold tracking-tight num transition-all duration-300",
-              isBlurred && "filter blur-md select-none pointer-events-none"
-            )}>{formatCurrency(totalPortfolioValue, homeCurrency as "CAD" | "USD")}</p>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className={cn(
+                "text-lg sm:text-xl xl:text-2xl font-extrabold tracking-tight num transition-all duration-300",
+                isBlurred && "filter blur-md select-none pointer-events-none"
+              )}>
+                {formatCurrency(totalPortfolioValue, homeCurrency as "CAD" | "USD")}
+              </span>
+              {Math.abs(todayChange) >= 0.01 && (
+                <span className={cn(
+                  "text-[10px] font-bold px-1.5 py-0.5 rounded flex items-center gap-0.5",
+                  isBlurred && "filter blur-md select-none pointer-events-none",
+                  todayChange >= 0
+                    ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                    : "bg-rose-500/10 text-rose-600 dark:text-rose-400"
+                )}>
+                  {todayChange >= 0 ? (
+                    <TrendingUp className="h-3 w-3 shrink-0" />
+                  ) : (
+                    <TrendingDown className="h-3 w-3 shrink-0" />
+                  )}
+                  <span>
+                    {todayChange >= 0 ? '+' : ''}
+                    {formatCurrency(todayChange, homeCurrency as "CAD" | "USD")}
+                    {' '}
+                    ({formatPercent(todayChangePct)})
+                  </span>
+                </span>
+              )}
+            </div>
             <p className="text-xs text-muted-foreground mt-1.5 font-medium leading-none">incl. {formatCurrency(cashTotal, homeCurrency as "CAD" | "USD")} cash</p>
             {(cashTotalCAD !== 0 || cashTotalUSD !== 0) && (
               <div className="flex flex-wrap gap-x-2 gap-y-0.5 mt-1 text-[9px] text-muted-foreground leading-none">

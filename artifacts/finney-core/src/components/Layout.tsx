@@ -145,12 +145,12 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           >
             <Menu className="h-6 w-6" />
           </button>
-          <div className="flex items-center gap-2">
+          <Link href="/" className="flex items-center gap-2 cursor-pointer hover:opacity-90 transition-opacity">
             <div className="w-8 h-8 rounded-lg overflow-hidden border border-sidebar-border/50 bg-background flex items-center justify-center">
               <img src="/logo.png" alt="Finney" className="w-full h-full object-cover scale-[1.35]" />
             </div>
             <span className="text-sidebar-foreground font-extrabold text-xl tracking-tight">{APP_NAME}</span>
-          </div>
+          </Link>
         </div>
         <div className="text-xs font-medium text-sidebar-foreground/60">
           {user?.username}
@@ -169,12 +169,12 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           {/* Drawer Sidebar */}
           <aside className="relative flex flex-col w-64 max-w-[80vw] h-full bg-sidebar border-r border-sidebar-border shadow-2xl z-10 transition-transform duration-300">
             <div className="p-4 border-b border-sidebar-border/50 h-[72px] flex items-center justify-between">
-              <div className="flex items-center gap-2">
+              <Link href="/" onClick={() => setIsMobileOpen(false)} className="flex items-center gap-2 cursor-pointer hover:opacity-90 transition-opacity">
                 <div className="w-9 h-9 rounded-xl overflow-hidden shadow bg-background flex items-center justify-center">
                   <img src="/logo.png" alt="Finney" className="w-full h-full object-cover scale-[1.35]" />
                 </div>
                 <span className="text-sidebar-foreground font-extrabold text-[22px] tracking-tight">{APP_NAME}</span>
-              </div>
+              </Link>
               <button
                 onClick={() => setIsMobileOpen(false)}
                 className="p-1.5 rounded-md hover:bg-sidebar-accent/55 text-sidebar-foreground/60 hover:text-sidebar-foreground transition-colors"

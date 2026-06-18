@@ -5,7 +5,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useState, useMemo, useEffect, useCallback } from 'react';
 import { db, type LedgerTransaction, type LedgerSplit, type LedgerRecurringTransaction } from '@/lib/db';
 import { formatCurrency } from '@/lib/csvUtils';
-import { Plus, Pencil, Trash2, ReceiptText, ArrowRightLeft, Search, Filter, ChevronDown, ChevronUp, ArrowUpDown, SlidersHorizontal, X, Check, ChevronsUpDown, Copy, Undo2, Download, Tags, Clock } from 'lucide-react';
+import { Plus, Pencil, Trash2, ReceiptText, ArrowRightLeft, Search, Filter, ChevronDown, ChevronUp, ArrowUpDown, SlidersHorizontal, X, Check, ChevronsUpDown, Copy, Undo2, Download, Tags, Clock, PieChart, Table, LayoutGrid } from 'lucide-react';
 import { Link } from 'wouter';
 import { exportCSV } from '@/lib/exportUtils';
 import { Button } from '@/components/ui/button';
@@ -122,6 +122,23 @@ export default function Ledger() {
   const [categoryOpen, setCategoryOpen] = useState(false);
   const [payeeOpen, setPayeeOpen] = useState(false);
   const [addAnother, setAddAnother] = useState(false);
+  
+  // Mobile UI collapsible/toggle states
+  const [showMobileStats, setShowMobileStats] = useState(() => localStorage.getItem('finney_show_mobile_stats') !== 'false');
+  const [showMobileFilters, setShowMobileFilters] = useState(() => localStorage.getItem('finney_show_mobile_filters') !== 'false');
+  const [mobileViewMode, setMobileViewMode] = useState<'cards' | 'table'>(() => (localStorage.getItem('finney_mobile_view_mode') as 'cards' | 'table') || 'cards');
+
+  useEffect(() => {
+    localStorage.setItem('finney_show_mobile_stats', String(showMobileStats));
+  }, [showMobileStats]);
+
+  useEffect(() => {
+    localStorage.setItem('finney_show_mobile_filters', String(showMobileFilters));
+  }, [showMobileFilters]);
+
+  useEffect(() => {
+    localStorage.setItem('finney_mobile_view_mode', mobileViewMode);
+  }, [mobileViewMode]);
   
   // Undo state
   const [lastMutation, setLastMutation] = useState<{
@@ -1741,7 +1758,66 @@ export default function Ledger() {
               </Button>
             </div>
           )}
-          <div className="space-y-3 bg-card p-3 rounded-lg border shadow-sm">
+          
+          {/* Mobile view controls */}
+          <div className="flex md:hidden items-center justify-between bg-muted/40 p-2 rounded-lg border border-border/80 text-xs mb-3 shadow-xs">
+            <span className="font-semibold text-muted-foreground ml-1">View Options</span>
+            <div className="flex items-center gap-1.5">
+              <Button
+                variant="ghost"
+                size="sm"
+                className={cn(
+                  "h-8 px-2.5 gap-1 text-xs rounded-md transition-all",
+                  showMobileStats 
+                    ? "bg-primary/10 text-primary hover:bg-primary/20 dark:bg-primary/20 dark:text-primary-foreground" 
+                    : "text-muted-foreground hover:bg-muted"
+                )}
+                onClick={() => setShowMobileStats(!showMobileStats)}
+                title="Toggle summary cards"
+              >
+                <PieChart className="h-3.5 w-3.5" />
+                <span>Stats</span>
+              </Button>
+
+              <Button
+                variant="ghost"
+                size="sm"
+                className={cn(
+                  "h-8 px-2.5 gap-1 text-xs rounded-md transition-all",
+                  showMobileFilters 
+                    ? "bg-primary/10 text-primary hover:bg-primary/20 dark:bg-primary/20 dark:text-primary-foreground" 
+                    : "text-muted-foreground hover:bg-muted"
+                )}
+                onClick={() => setShowMobileFilters(!showMobileFilters)}
+                title="Toggle search and filters"
+              >
+                <Filter className="h-3.5 w-3.5" />
+                <span>Filters</span>
+              </Button>
+
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-8 px-2.5 gap-1 text-xs rounded-md transition-all text-muted-foreground hover:bg-muted"
+                onClick={() => setMobileViewMode(mobileViewMode === 'cards' ? 'table' : 'cards')}
+                title={mobileViewMode === 'cards' ? "Switch to Table view" : "Switch to Cards view"}
+              >
+                {mobileViewMode === 'cards' ? (
+                  <>
+                    <Table className="h-3.5 w-3.5" />
+                    <span>Table</span>
+                  </>
+                ) : (
+                  <>
+                    <LayoutGrid className="h-3.5 w-3.5" />
+                    <span>Cards</span>
+                  </>
+                )}
+              </Button>
+            </div>
+          </div>
+
+          <div className={cn("space-y-3 bg-card p-3 rounded-lg border shadow-sm", !showMobileFilters && "hidden md:block")}>
         <div className="flex flex-wrap gap-3 items-center">
           <div className="relative flex-1 min-w-[200px]">
             <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
@@ -2220,7 +2296,7 @@ export default function Ledger() {
       )}
 
       {/* Summary Stats Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div className={cn("grid grid-cols-1 md:grid-cols-3 gap-4 animate-in fade-in duration-200", !showMobileStats && "hidden md:grid")}>
         <Card className="shadow-xs bg-muted/20">
           <CardContent className="p-4 flex flex-col">
             <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest">Inflow</span>
@@ -2271,7 +2347,7 @@ export default function Ledger() {
       {/* Grid Container */}
       <div className="flex-1 rounded-lg border border-border overflow-hidden bg-card">
         <div className="overflow-auto custom-scrollbar max-h-[350px] md:max-h-[calc(100vh-380px)]">
-          <table className="w-full text-sm relative responsive-table ledger-table">
+          <table className={cn("w-full text-sm relative ledger-table", mobileViewMode === 'cards' && "responsive-table")}>
             <thead className="sticky top-0 bg-muted/95 backdrop-blur-xs z-10">
               <tr className="border-b border-border text-xs font-semibold text-muted-foreground text-left">
                 <th className="px-4 py-3 w-28">

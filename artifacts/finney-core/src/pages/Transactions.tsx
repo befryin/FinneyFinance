@@ -9,7 +9,7 @@ import { apiFetch } from '@/lib/api';
 import { calculateRunningBalances, getChronologicalOrder, sortTransactionsChronologically } from '@workspace/finance-logic';
 import { Link } from 'wouter';
 import { useAuth } from '../contexts/AuthContext';
-import { Plus, Pencil, Trash2, Search, Filter, ArrowUpDown, ChevronDown, ChevronUp, RefreshCw, Copy, Undo2, Check, Clock } from "lucide-react";
+import { Plus, Pencil, Trash2, Search, Filter, ArrowUpDown, ChevronDown, ChevronUp, RefreshCw, Copy, Undo2, Check, Clock, PieChart, Table, LayoutGrid } from "lucide-react";
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
@@ -80,6 +80,24 @@ export default function Transactions() {
   const [isSaving, setIsSaving] = useState(false);
   const [form, setForm, clearDraft] = useFormDraft<TxForm>('finney_tx_draft', blankForm());
   const [addAnother, setAddAnother] = useState(false);
+
+  // Mobile UI collapsible/toggle states
+  const [showMobileStats, setShowMobileStats] = useState(() => localStorage.getItem('finney_show_mobile_stats') !== 'false');
+  const [showMobileFilters, setShowMobileFilters] = useState(() => localStorage.getItem('finney_show_mobile_filters') !== 'false');
+  const [mobileViewMode, setMobileViewMode] = useState<'cards' | 'table'>(() => (localStorage.getItem('finney_mobile_view_mode') as 'cards' | 'table') || 'cards');
+
+  useEffect(() => {
+    localStorage.setItem('finney_show_mobile_stats', String(showMobileStats));
+  }, [showMobileStats]);
+
+  useEffect(() => {
+    localStorage.setItem('finney_show_mobile_filters', String(showMobileFilters));
+  }, [showMobileFilters]);
+
+  useEffect(() => {
+    localStorage.setItem('finney_mobile_view_mode', mobileViewMode);
+  }, [mobileViewMode]);
+
   const [lastMutation, setLastMutation] = useState<{
     type: 'add' | 'edit' | 'delete';
     tx: any;
@@ -852,7 +870,7 @@ export default function Transactions() {
             <p className="text-muted-foreground text-sm">{filtered.length} transactions</p>
           </div>
           {isFilteredBySingleAccount && selectedAccount && (
-            <div className="flex items-center gap-3 bg-muted/50 px-3 py-1.5 sm:px-4 sm:py-2 rounded-lg border text-xs sm:text-sm">
+            <div className={cn("flex items-center gap-3 bg-muted/50 px-3 py-1.5 sm:px-4 sm:py-2 rounded-lg border text-xs sm:text-sm animate-in fade-in duration-200", !showMobileStats && "hidden md:flex")}>
               <span className="font-semibold text-foreground">{selectedAccount.name}</span>
               <span className="text-muted-foreground/40">|</span>
               <span className="text-muted-foreground">Cash:</span>
@@ -887,8 +905,66 @@ export default function Transactions() {
         </div>
       </div>
 
+      {/* Mobile view controls */}
+      <div className="flex md:hidden items-center justify-between bg-muted/40 p-2 rounded-lg border border-border/80 text-xs mb-3 shadow-xs">
+        <span className="font-semibold text-muted-foreground ml-1">View Options</span>
+        <div className="flex items-center gap-1.5">
+          <Button
+            variant="ghost"
+            size="sm"
+            className={cn(
+              "h-8 px-2.5 gap-1 text-xs rounded-md transition-all",
+              showMobileStats 
+                ? "bg-primary/10 text-primary hover:bg-primary/20 dark:bg-primary/20 dark:text-primary-foreground" 
+                : "text-muted-foreground hover:bg-muted"
+            )}
+            onClick={() => setShowMobileStats(!showMobileStats)}
+            title="Toggle summary details"
+          >
+            <PieChart className="h-3.5 w-3.5" />
+            <span>Stats</span>
+          </Button>
+
+          <Button
+            variant="ghost"
+            size="sm"
+            className={cn(
+              "h-8 px-2.5 gap-1 text-xs rounded-md transition-all",
+              showMobileFilters 
+                ? "bg-primary/10 text-primary hover:bg-primary/20 dark:bg-primary/20 dark:text-primary-foreground" 
+                : "text-muted-foreground hover:bg-muted"
+            )}
+            onClick={() => setShowMobileFilters(!showMobileFilters)}
+            title="Toggle filters"
+          >
+            <Filter className="h-3.5 w-3.5" />
+            <span>Filters</span>
+          </Button>
+
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-8 px-2.5 gap-1 text-xs rounded-md transition-all text-muted-foreground hover:bg-muted"
+            onClick={() => setMobileViewMode(mobileViewMode === 'cards' ? 'table' : 'cards')}
+            title={mobileViewMode === 'cards' ? "Switch to Table view" : "Switch to Cards view"}
+          >
+            {mobileViewMode === 'cards' ? (
+              <>
+                <Table className="h-3.5 w-3.5" />
+                <span>Table</span>
+              </>
+            ) : (
+              <>
+                <LayoutGrid className="h-3.5 w-3.5" />
+                <span>Cards</span>
+              </>
+            )}
+          </Button>
+        </div>
+      </div>
+
       {/* Filters */}
-      <div className="flex flex-wrap gap-2.5 items-center">
+      <div className={cn("flex flex-wrap gap-2.5 items-center animate-in fade-in duration-200", !showMobileFilters && "hidden md:flex")}>
         <div className="relative">
           <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
           <Input className="pl-8 w-48 h-8 text-sm" placeholder="Search symbol, name..." data-testid="input-search-transactions" value={search} onChange={e => { setSearch(e.target.value); setPage(0); }} />
@@ -1051,11 +1127,11 @@ export default function Transactions() {
       {/* Table */}
       <div className="rounded-lg border border-border overflow-hidden bg-card">
         <div className="max-h-[350px] md:max-h-[calc(100vh-250px)] overflow-auto custom-scrollbar">
-          <table className="w-full text-sm relative responsive-table transactions-table">
+          <table className={cn("w-full text-sm relative transactions-table", mobileViewMode === 'cards' && "responsive-table")}>
             <thead className="sticky top-0 z-20 shadow-sm bg-muted/95 backdrop-blur-xs">
               <tr className="border-b border-border group">
                 <th className="text-center px-3 py-2.5 w-16">Actions</th>
-                <th className="px-3 py-2.5 w-10 hidden md:table-cell">
+                <th className={cn("px-3 py-2.5 w-10", mobileViewMode === 'cards' && "hidden md:table-cell")}>
                   <Checkbox 
                     checked={
                       (() => {
@@ -1075,22 +1151,22 @@ export default function Transactions() {
                 <th className="text-left px-3 py-2.5 text-xs font-medium text-muted-foreground cursor-pointer hover:text-foreground select-none" onClick={() => toggleSort('security')}>
                   <div className="flex items-center gap-1">Symbol {sortCol === 'security' ? (sortDir === 'asc' ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />) : <ArrowUpDown className="h-3 w-3 opacity-0 group-hover:opacity-50" />}</div>
                 </th>
-                <th className="text-left px-3 py-2.5 text-xs font-medium text-muted-foreground cursor-pointer hover:text-foreground select-none hidden md:table-cell" onClick={() => toggleSort('name')}>
+                <th className={cn("text-left px-3 py-2.5 text-xs font-medium text-muted-foreground cursor-pointer hover:text-foreground select-none", mobileViewMode === 'cards' && "hidden md:table-cell")} onClick={() => toggleSort('name')}>
                   <div className="flex items-center gap-1">Name {sortCol === 'name' ? (sortDir === 'asc' ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />) : <ArrowUpDown className="h-3 w-3 opacity-0 group-hover:opacity-50" />}</div>
                 </th>
                 <th className="text-left px-3 py-2.5 text-xs font-medium text-muted-foreground cursor-pointer hover:text-foreground select-none" onClick={() => toggleSort('type')}>
                   <div className="flex items-center gap-1">Type {sortCol === 'type' ? (sortDir === 'asc' ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />) : <ArrowUpDown className="h-3 w-3 opacity-0 group-hover:opacity-50" />}</div>
                 </th>
-                <th className="text-right px-3 py-2.5 text-xs font-medium text-muted-foreground cursor-pointer hover:text-foreground select-none hidden md:table-cell" onClick={() => toggleSort('shares')}>
+                <th className={cn("text-right px-3 py-2.5 text-xs font-medium text-muted-foreground cursor-pointer hover:text-foreground select-none", mobileViewMode === 'cards' && "hidden md:table-cell")} onClick={() => toggleSort('shares')}>
                   <div className="flex items-center justify-end gap-1">Shares {sortCol === 'shares' ? (sortDir === 'asc' ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />) : <ArrowUpDown className="h-3 w-3 opacity-0 group-hover:opacity-50" />}</div>
                 </th>
-                <th className="text-right px-3 py-2.5 text-xs font-medium text-muted-foreground cursor-pointer hover:text-foreground select-none hidden md:table-cell" onClick={() => toggleSort('price')}>
+                <th className={cn("text-right px-3 py-2.5 text-xs font-medium text-muted-foreground cursor-pointer hover:text-foreground select-none", mobileViewMode === 'cards' && "hidden md:table-cell")} onClick={() => toggleSort('price')}>
                   <div className="flex items-center justify-end gap-1">Price {sortCol === 'price' ? (sortDir === 'asc' ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />) : <ArrowUpDown className="h-3 w-3 opacity-0 group-hover:opacity-50" />}</div>
                 </th>
-                <th className="text-right px-3 py-2.5 text-xs font-medium text-muted-foreground cursor-pointer hover:text-foreground select-none hidden md:table-cell" onClick={() => toggleSort('amount')}>
+                <th className={cn("text-right px-3 py-2.5 text-xs font-medium text-muted-foreground cursor-pointer hover:text-foreground select-none", mobileViewMode === 'cards' && "hidden md:table-cell")} onClick={() => toggleSort('amount')}>
                   <div className="flex items-center justify-end gap-1">Gross Amount {sortCol === 'amount' ? (sortDir === 'asc' ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />) : <ArrowUpDown className="h-3 w-3 opacity-0 group-hover:opacity-50" />}</div>
                 </th>
-                <th className="text-right px-3 py-2.5 text-xs font-medium text-muted-foreground hidden md:table-cell">Commission</th>
+                <th className={cn("text-right px-3 py-2.5 text-xs font-medium text-muted-foreground", mobileViewMode === 'cards' && "hidden md:table-cell")}>Commission</th>
                 <th className="text-right px-3 py-2.5 text-xs font-medium text-muted-foreground">Net Amount</th>
                 {isFilteredBySingleAccount && !selectedAccount?.isMultiCurrency && <th className="text-right px-3 py-2.5 text-xs font-medium text-muted-foreground">Balance</th>}
                 {isFilteredBySingleAccount && selectedAccount?.isMultiCurrency && (
@@ -1099,7 +1175,7 @@ export default function Transactions() {
                     <th className="text-right px-3 py-2.5 text-xs font-medium text-muted-foreground">Balance ({selectedAccount.secondaryCurrency})</th>
                   </>
                 )}
-                <th className="text-left px-3 py-2.5 text-xs font-medium text-muted-foreground hidden md:table-cell">Classification</th>
+                <th className={cn("text-left px-3 py-2.5 text-xs font-medium text-muted-foreground", mobileViewMode === 'cards' && "hidden md:table-cell")}>Classification</th>
                 <th className="text-center px-3 py-2.5 w-16 text-xs font-medium text-muted-foreground">Delete</th>
               </tr>
             </thead>
@@ -1164,7 +1240,7 @@ export default function Transactions() {
                         <span className="text-xs text-muted-foreground">View Only</span>
                       )}
                     </td>
-                    <td className="px-3 py-2 hidden md:table-cell tx-col-checkbox">
+                    <td className={cn("px-3 py-2 tx-col-checkbox", mobileViewMode === 'cards' && "hidden md:table-cell")}>
                       {hasEditAccessForAccount(t.accountId) ? (
                         <Checkbox 
                           checked={selectedIds.has(t.id)} 
@@ -1190,15 +1266,15 @@ export default function Transactions() {
                     <td className="px-3 py-2 text-xs tx-col-symbol">
                       {sec ? <span className="font-mono font-semibold bg-muted px-1.5 py-0.5 rounded">{(sec as any).symbol || sec.symbol}</span> : <span className="text-muted-foreground">—</span>}
                     </td>
-                    <td className="px-3 py-2 text-xs truncate max-w-[150px] hidden md:table-cell tx-col-name" title={sec?.name || ''}>
+                    <td className={cn("px-3 py-2 text-xs truncate max-w-[150px] tx-col-name", mobileViewMode === 'cards' && "hidden md:table-cell")} title={sec?.name || ''}>
                       {sec ? sec.name : <span className="text-muted-foreground">—</span>}
                     </td>
                     <td className="px-3 py-2 tx-col-type">
                       <Badge className={cn('text-xs border-0 px-1.5 py-0', TYPE_COLORS[t.type] || 'bg-gray-100 text-gray-700')}>{(t.type === 'currency_conversion' || (t.type as string) === 'Currency Conversion') ? 'Currency Conversion' : t.type}</Badge>
                     </td>
-                    <td className="px-3 py-2 text-right text-xs font-mono hidden md:table-cell tx-col-shares">{(t.type === 'currency_conversion' || (t.type as string) === 'Currency Conversion') ? '—' : (t.shares != null ? t.shares : '—')}</td>
-                    <td className="px-3 py-2 text-right text-xs font-mono hidden md:table-cell tx-col-price">{(t.type === 'currency_conversion' || (t.type as string) === 'Currency Conversion') ? (t.targetAmount && t.amount ? `${(Math.abs(t.targetAmount) / Math.abs(t.amount)).toFixed(4)} ${t.targetCurrency}/${t.currency}` : '—') : (((t as any).pricePerShare ?? t.price) != null ? formatCurrency(((t as any).pricePerShare ?? t.price), t.currency as "CAD" | "USD") : '—')}</td>
-                    <td className="px-3 py-2 text-right text-xs font-mono hidden md:table-cell tx-col-gross">{(t.type === 'currency_conversion' || (t.type as string) === 'Currency Conversion') ? (
+                    <td className={cn("px-3 py-2 text-right text-xs font-mono tx-col-shares", mobileViewMode === 'cards' && "hidden md:table-cell")}>{(t.type === 'currency_conversion' || (t.type as string) === 'Currency Conversion') ? '—' : (t.shares != null ? t.shares : '—')}</td>
+                    <td className={cn("px-3 py-2 text-right text-xs font-mono tx-col-price", mobileViewMode === 'cards' && "hidden md:table-cell")}>{(t.type === 'currency_conversion' || (t.type as string) === 'Currency Conversion') ? (t.targetAmount && t.amount ? `${(Math.abs(t.targetAmount) / Math.abs(t.amount)).toFixed(4)} ${t.targetCurrency}/${t.currency}` : '—') : (((t as any).pricePerShare ?? t.price) != null ? formatCurrency(((t as any).pricePerShare ?? t.price), t.currency as "CAD" | "USD") : '—')}</td>
+                    <td className={cn("px-3 py-2 text-right text-xs font-mono tx-col-gross", mobileViewMode === 'cards' && "hidden md:table-cell")}>{(t.type === 'currency_conversion' || (t.type as string) === 'Currency Conversion') ? (
                       <span className="flex flex-col items-end">
                         <span className="text-muted-foreground text-[10px]">{formatCurrency(-Math.abs(t.amount), t.currency as "CAD" | "USD")} ➔</span>
                         <span>{formatCurrency(Math.abs(t.targetAmount || 0), t.targetCurrency as "CAD" | "USD" || 'USD')}</span>
@@ -1209,7 +1285,7 @@ export default function Transactions() {
                         : t.amount,
                       t.currency as "CAD" | "USD"
                     )}</td>
-                    <td className="px-3 py-2 text-right text-xs font-mono hidden md:table-cell tx-col-commission">{t.commission ? formatCurrency(t.commission, t.currency as "CAD" | "USD") : '—'}</td>
+                    <td className={cn("px-3 py-2 text-right text-xs font-mono tx-col-commission", mobileViewMode === 'cards' && "hidden md:table-cell")}>{t.commission ? formatCurrency(t.commission, t.currency as "CAD" | "USD") : '—'}</td>
                     <td className={cn("px-3 py-2 text-right text-xs font-mono font-semibold tx-col-net", netVal < 0 ? "text-rose-600 dark:text-rose-400" : "text-emerald-600 dark:text-emerald-400")}>
                       {(t.type === 'currency_conversion' || (t.type as string) === 'Currency Conversion') ? '—' : formatCurrency(netVal, t.currency as "CAD" | "USD")}
                     </td>
@@ -1239,7 +1315,7 @@ export default function Transactions() {
                         </td>
                       </>
                     )}
-                    <td className="px-3 py-2 text-xs text-muted-foreground hidden md:table-cell tx-col-classification">{t.distributionClassification || '—'}</td>
+                    <td className={cn("px-3 py-2 text-xs text-muted-foreground tx-col-classification", mobileViewMode === 'cards' && "hidden md:table-cell")}>{t.distributionClassification || '—'}</td>
                     <td className="px-3 py-2 text-center tx-col-delete">
                       {hasEditAccessForAccount(t.accountId) ? (
                         <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive hover:bg-destructive/10" onClick={() => deleteTx(t.id)} data-testid={`button-delete-tx-${t.id}`} title="Delete Transaction">

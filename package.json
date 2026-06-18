@@ -1,6 +1,6 @@
 {
   "name": "finney",
-  "version": "1.3.72",
+  "version": "1.3.73",
   "license": "MIT",
   "scripts": {
     "preinstall": "npx only-allow pnpm",

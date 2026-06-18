@@ -27,6 +27,15 @@ async function logAudit(req: AuthRequest, action: string, tableName: string, rec
   }
 }
 
+const ADMIN_ONLY_TABLES = ['users', 'accountPermissions', 'portfolioPermissions', 'auditTrail'];
+
+function checkTableRestrictions(req: AuthRequest, tableName: string): boolean {
+  if (req.user?.role !== 'admin' && ADMIN_ONLY_TABLES.includes(tableName)) {
+    return false;
+  }
+  return true;
+}
+
 function getTable(tableName: string) {
   const table = (schema as any)[tableName];
   if (!table) throw new Error(`Table ${tableName} not found`);
@@ -90,6 +99,10 @@ async function getAllowedPortfolioIds(userId: string): Promise<string[]> {
 router.get("/:table", async (req: AuthRequest, res) => {
   try {
     const tableParam = req.params.table as string;
+    if (!checkTableRestrictions(req, tableParam)) {
+      res.status(403).json({ error: "Access denied" });
+      return;
+    }
     const table = getTable(tableParam);
     let query = db.select().from(table);
     
@@ -185,6 +198,17 @@ router.get("/:table", async (req: AuthRequest, res) => {
       results = results.slice(0, parseInt(req.query.limit as string));
     }
 
+    // Censorship/sanitization of sensitive fields in appSettings for non-admin users
+    if (req.user?.role !== 'admin' && tableParam === 'appSettings') {
+      results = results.map((row: any) => {
+        const sanitized = { ...row };
+        if ('fmpApiKey' in sanitized) {
+          sanitized.fmpApiKey = sanitized.fmpApiKey ? "********" : null;
+        }
+        return sanitized;
+      });
+    }
+
     res.json(results);
     return;
   } catch (err: any) {
@@ -255,6 +279,10 @@ async function checkEditAccess(req: any, table: any, bodyOrId: any) {
 router.post("/:table", async (req: AuthRequest, res) => {
   try {
     const tableParam = req.params.table as string;
+    if (!checkTableRestrictions(req, tableParam)) {
+      res.status(403).json({ error: "Access denied" });
+      return;
+    }
     const table = getTable(tableParam);
     if (!(await checkEditAccess(req, table, req.body))) {
       res.status(403).json({ error: "You do not have edit permission for this account or portfolio" });
@@ -279,11 +307,18 @@ router.post("/:table", async (req: AuthRequest, res) => {
 router.post("/:table/bulk", async (req: AuthRequest, res) => {
   try {
     const tableParam = req.params.table as string;
+    if (!checkTableRestrictions(req, tableParam)) {
+      res.status(403).json({ error: "Access denied" });
+      return;
+    }
     const table = getTable(tableParam);
     if (Array.isArray(req.body) && req.body.length > 0) {
-      if (!(await checkEditAccess(req, table, req.body[0]))) {
-        res.status(403).json({ error: "You do not have edit permission for this account or portfolio" });
-        return;
+      // Security fix: Validate edit permissions for EVERY item in the bulk request
+      for (const item of req.body) {
+        if (!(await checkEditAccess(req, table, item))) {
+          res.status(403).json({ error: "You do not have edit permission for one or more items in the batch" });
+          return;
+        }
       }
       const normalizedPayload = normalizeBulkPayload(table, req.body);
       await db.insert(table).values(normalizedPayload);
@@ -303,11 +338,18 @@ router.post("/:table/bulk", async (req: AuthRequest, res) => {
 router.put("/:table/bulk", async (req: AuthRequest, res) => {
   try {
     const tableParam = req.params.table as string;
+    if (!checkTableRestrictions(req, tableParam)) {
+      res.status(403).json({ error: "Access denied" });
+      return;
+    }
     const table = getTable(tableParam);
     if (Array.isArray(req.body) && req.body.length > 0) {
-      if (!(await checkEditAccess(req, table, req.body[0]))) {
-        res.status(403).json({ error: "You do not have edit permission for this account or portfolio" });
-        return;
+      // Security fix: Validate edit permissions for EVERY item in the bulk request
+      for (const item of req.body) {
+        if (!(await checkEditAccess(req, table, item))) {
+          res.status(403).json({ error: "You do not have edit permission for one or more items in the batch" });
+          return;
+        }
       }
       const ids = req.body.map(item => item.id).filter(Boolean);
       let oldItems: any[] = [];
@@ -333,6 +375,10 @@ router.put("/:table/bulk", async (req: AuthRequest, res) => {
 router.patch("/:table/:id", async (req: AuthRequest, res) => {
   try {
     const tableParam = req.params.table as string;
+    if (!checkTableRestrictions(req, tableParam)) {
+      res.status(403).json({ error: "Access denied" });
+      return;
+    }
     const table = getTable(tableParam);
     if (!(await checkEditAccess(req, table, { id: req.params.id }))) {
       res.status(403).json({ error: "You do not have edit permission for this account or portfolio" });
@@ -364,6 +410,10 @@ router.patch("/:table/:id", async (req: AuthRequest, res) => {
 router.delete("/:table/:id", async (req: AuthRequest, res) => {
   try {
     const tableParam = req.params.table as string;
+    if (!checkTableRestrictions(req, tableParam)) {
+      res.status(403).json({ error: "Access denied" });
+      return;
+    }
     const table = getTable(tableParam);
     if (!(await checkEditAccess(req, table, { id: req.params.id }))) {
       res.status(403).json({ error: "You do not have edit permission for this account or portfolio" });
@@ -394,7 +444,18 @@ router.delete("/:table/:id", async (req: AuthRequest, res) => {
 router.delete("/:table", async (req: AuthRequest, res) => {
   try {
     const tableParam = req.params.table as string;
+    if (!checkTableRestrictions(req, tableParam)) {
+      res.status(403).json({ error: "Access denied" });
+      return;
+    }
     const table = getTable(tableParam);
+
+    // Security fix: Non-admins cannot perform bulk deletes on global tables
+    if (req.user?.role !== 'admin' && !table.accountId && !table.portfolioId && tableParam !== 'portfolios') {
+      res.status(403).json({ error: "Bulk delete on global tables is not allowed for non-admin users" });
+      return;
+    }
+
     // Rough check: if they try to clear the table, require admin unless they filter by accountId
     if (req.user?.role !== 'admin' && 
         !req.query.accountId && 

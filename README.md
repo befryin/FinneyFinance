@@ -33,12 +33,27 @@ pnpm install
 
 ### 2. Environment Configuration
 
-If the application requires environment variables, create a `.env` file in `artifacts/finney-api/`. By default, the API server will run on a local port (`3030`), and the frontend will proxy API requests to it.
+The API server requires environment variables to run. Create a `.env` file in `artifacts/finney-api/` to specify them:
 
 ```bash
-# Example: artifacts/finney-api/.env
+# artifacts/finney-api/.env
 PORT=3030
+
+# Mandatory: A secure random key to sign JWT tokens. 
+# The server will refuse to start if this is missing.
+JWT_SECRET=specify_a_strong_random_secret_here
+
+# Optional: Comma-separated list of additional allowed CORS origins.
+# (Localhost and home network IPs are allowed automatically for dev/local access)
+# ALLOWED_ORIGINS=https://my-production-domain.com
 ```
+
+### 3. Proxy Allowed Domains (Security Allowlist)
+
+For security, the server's file proxy (`/api/proxy-file`) only allows fetching data (like custom ETF XLS files or RSS news feeds) from domains that are trusted. 
+- **Auto-Allowed Domains**: Common domains (like Yahoo Finance, Google Finance, Stooq, Financial Modeling Prep, and any configured RSS feeds) are allowed automatically.
+- **Custom Domains**: If you configure a new RSS feed or custom ETF spreadsheet URL, the server will automatically authorize the domain. If you want to allow a domain manually, go to **Settings > Integrations** in the app and add it to the **Proxy Security Allowlist**.
+
 
 ### 3. Run the Development Servers
 

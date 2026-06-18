@@ -1,14 +1,94 @@
 import { Router, type IRouter } from "express";
+import { requireAuth } from "../middlewares/auth";
+import { db, appSettings } from "@workspace/db";
 
 const router: IRouter = Router();
 
-router.get("/proxy-file", async (req, res) => {
+router.get("/proxy-file", requireAuth, async (req, res) => {
   const target = req.query["url"] as string | undefined;
   if (!target) {
     res.status(400).json({ error: "url parameter required" });
     return;
   }
   try {
+    const targetUrl = new URL(target);
+    const targetHost = targetUrl.hostname.toLowerCase();
+
+    // Fetch appSettings to build dynamically allowed domains list
+    const [settings] = await db.select().from(appSettings).limit(1);
+    const allowedSet = new Set<string>();
+
+    if (settings) {
+      // 1. Add hosts from built-in config URLs
+      const builtInUrls = [
+        settings.yahooFinanceUrl,
+        settings.stooqUrl,
+        settings.googleFinanceUrl,
+        settings.fmpBaseUrl,
+        settings.tradingViewWidgetUrl,
+        settings.tradingViewChartUrl
+      ];
+
+      for (const urlStr of builtInUrls) {
+        if (urlStr) {
+          try {
+            const u = new URL(urlStr);
+            allowedSet.add(u.hostname.toLowerCase());
+          } catch (e) {}
+        }
+      }
+
+      // 2. Add hosts from custom RSS feeds JSON array
+      if (settings.rssFeeds) {
+        try {
+          const feeds = typeof settings.rssFeeds === "string" 
+            ? JSON.parse(settings.rssFeeds) 
+            : settings.rssFeeds;
+          if (Array.isArray(feeds)) {
+            for (const feed of feeds) {
+              if (feed.url) {
+                try {
+                  const u = new URL(feed.url);
+                  allowedSet.add(u.hostname.toLowerCase());
+                } catch (e) {}
+              }
+            }
+          }
+        } catch (e) {}
+      }
+
+      // 3. Add hosts from custom allowedDomains string
+      if (settings.allowedDomains) {
+        // Split by comma, whitespace, semi-colon or newline
+        const domains = settings.allowedDomains.split(/[,;\s\n]+/);
+        for (const dom of domains) {
+          const trimmed = dom.trim().toLowerCase();
+          if (trimmed) {
+            allowedSet.add(trimmed);
+          }
+        }
+      }
+    }
+
+    // Check if the target host is allowed (exact match or subdomain match)
+    let isAllowed = false;
+    for (const allowedDomain of allowedSet) {
+      if (targetHost === allowedDomain || targetHost.endsWith("." + allowedDomain)) {
+        isAllowed = true;
+        break;
+      }
+    }
+
+    if (!isAllowed) {
+      res.status(403).json({
+        error: `Access to domain '${targetHost}' is restricted for security. ` +
+               `If you are configuring a custom ETF data source, news publisher, or RSS feed, ` +
+               `you must authorize its domain by adding it to the 'Proxy Allowed Domains' list ` +
+               `in Settings -> App Settings.`
+      });
+      return;
+    }
+
     const r = await fetch(target, {
       headers: { "user-agent": "Mozilla/5.0 (compatible; FinneyBot/1.0)" },
     });

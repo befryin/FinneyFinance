@@ -196,6 +196,7 @@ export const appSettings = sqliteTable("app_settings", {
   rssFeeds: text("rss_feeds"), // JSON array of RSS feeds { url, publisher }
   defaultExpenseAccountId: text("default_expense_account_id"),
   menuConfig: text("menu_config"),
+  allowedDomains: text("allowed_domains"), // Comma or space separated allowed domains
 });
 
 export const transactionTypes = sqliteTable("transaction_types", {

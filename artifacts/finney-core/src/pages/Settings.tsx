@@ -1110,6 +1110,23 @@ export default function SettingsPage() {
                           </div>
                         </div>
                       </div>
+                      
+                      <div className="space-y-1.5 border-t border-border/50 pt-3">
+                        <h4 className="text-xs font-semibold text-primary mb-1">Proxy Security Allowlist</h4>
+                        <div className="space-y-1.5">
+                          <Label className="text-xs">Allowed Domains (comma or newline separated)</Label>
+                          <textarea
+                            value={appSettingsState.allowedDomains || ''}
+                            onChange={e => setAppSettingsState({ ...appSettingsState, allowedDomains: e.target.value })}
+                            placeholder="e.g. fund-docs.vanguard.com, www.bmo.com, www.blackrock.com"
+                            className="flex min-h-[80px] w-full rounded-md border border-input bg-background px-3 py-2 text-xs ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 text-foreground font-mono"
+                          />
+                          <p className="text-[10px] text-muted-foreground leading-normal">
+                            Only authenticated proxy requests to domains listed here or automatically allowed domains (like configured RSS feeds, Yahoo Finance, Google Finance, Stooq, and FMP) are permitted for security.
+                          </p>
+                        </div>
+                      </div>
+
                       <div className="flex justify-between items-center pt-2">
                         <Button variant="outline" size="sm" onClick={() => saveSettings({
                           yahooFinanceUrl: "https://query2.finance.yahoo.com/v8/finance/chart/",
@@ -1118,7 +1135,8 @@ export default function SettingsPage() {
                           tradingViewChartUrl: "https://www.tradingview.com/chart/",
                           googleFinanceUrl: "https://www.google.com/finance/beta/quote/",
                           fmpBaseUrl: "https://financialmodelingprep.com",
-                          fmpApiKey: ""
+                          fmpApiKey: "",
+                          allowedDomains: ""
                         })}>
                           Reset Defaults
                         </Button>

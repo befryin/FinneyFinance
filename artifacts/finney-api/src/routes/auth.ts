@@ -7,7 +7,10 @@ import crypto from "crypto";
 import { requireAuth } from "../middlewares/auth";
 
 const router = Router();
-const JWT_SECRET = process.env.JWT_SECRET || "fallback_super_secret_dev_key";
+const JWT_SECRET = process.env.JWT_SECRET as string;
+if (!JWT_SECRET) {
+  throw new Error("JWT_SECRET environment variable is required but was not provided.");
+}
 
 router.post("/register", async (req, res) => {
   const { username, password } = req.body;

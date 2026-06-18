@@ -1051,11 +1051,11 @@ export default function Transactions() {
       {/* Table */}
       <div className="rounded-lg border border-border overflow-hidden bg-card">
         <div className="max-h-[350px] md:max-h-[calc(100vh-250px)] overflow-auto custom-scrollbar">
-          <table className="w-full text-sm relative">
+          <table className="w-full text-sm relative responsive-table transactions-table">
             <thead className="sticky top-0 z-20 shadow-sm bg-muted/95 backdrop-blur-xs">
               <tr className="border-b border-border group">
                 <th className="text-center px-3 py-2.5 w-16">Actions</th>
-                <th className="px-3 py-2.5 w-10">
+                <th className="px-3 py-2.5 w-10 hidden md:table-cell">
                   <Checkbox 
                     checked={
                       (() => {
@@ -1075,22 +1075,22 @@ export default function Transactions() {
                 <th className="text-left px-3 py-2.5 text-xs font-medium text-muted-foreground cursor-pointer hover:text-foreground select-none" onClick={() => toggleSort('security')}>
                   <div className="flex items-center gap-1">Symbol {sortCol === 'security' ? (sortDir === 'asc' ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />) : <ArrowUpDown className="h-3 w-3 opacity-0 group-hover:opacity-50" />}</div>
                 </th>
-                <th className="text-left px-3 py-2.5 text-xs font-medium text-muted-foreground cursor-pointer hover:text-foreground select-none" onClick={() => toggleSort('name')}>
+                <th className="text-left px-3 py-2.5 text-xs font-medium text-muted-foreground cursor-pointer hover:text-foreground select-none hidden md:table-cell" onClick={() => toggleSort('name')}>
                   <div className="flex items-center gap-1">Name {sortCol === 'name' ? (sortDir === 'asc' ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />) : <ArrowUpDown className="h-3 w-3 opacity-0 group-hover:opacity-50" />}</div>
                 </th>
                 <th className="text-left px-3 py-2.5 text-xs font-medium text-muted-foreground cursor-pointer hover:text-foreground select-none" onClick={() => toggleSort('type')}>
                   <div className="flex items-center gap-1">Type {sortCol === 'type' ? (sortDir === 'asc' ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />) : <ArrowUpDown className="h-3 w-3 opacity-0 group-hover:opacity-50" />}</div>
                 </th>
-                <th className="text-right px-3 py-2.5 text-xs font-medium text-muted-foreground cursor-pointer hover:text-foreground select-none" onClick={() => toggleSort('shares')}>
+                <th className="text-right px-3 py-2.5 text-xs font-medium text-muted-foreground cursor-pointer hover:text-foreground select-none hidden md:table-cell" onClick={() => toggleSort('shares')}>
                   <div className="flex items-center justify-end gap-1">Shares {sortCol === 'shares' ? (sortDir === 'asc' ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />) : <ArrowUpDown className="h-3 w-3 opacity-0 group-hover:opacity-50" />}</div>
                 </th>
-                <th className="text-right px-3 py-2.5 text-xs font-medium text-muted-foreground cursor-pointer hover:text-foreground select-none" onClick={() => toggleSort('price')}>
+                <th className="text-right px-3 py-2.5 text-xs font-medium text-muted-foreground cursor-pointer hover:text-foreground select-none hidden md:table-cell" onClick={() => toggleSort('price')}>
                   <div className="flex items-center justify-end gap-1">Price {sortCol === 'price' ? (sortDir === 'asc' ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />) : <ArrowUpDown className="h-3 w-3 opacity-0 group-hover:opacity-50" />}</div>
                 </th>
-                <th className="text-right px-3 py-2.5 text-xs font-medium text-muted-foreground cursor-pointer hover:text-foreground select-none" onClick={() => toggleSort('amount')}>
+                <th className="text-right px-3 py-2.5 text-xs font-medium text-muted-foreground cursor-pointer hover:text-foreground select-none hidden md:table-cell" onClick={() => toggleSort('amount')}>
                   <div className="flex items-center justify-end gap-1">Gross Amount {sortCol === 'amount' ? (sortDir === 'asc' ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />) : <ArrowUpDown className="h-3 w-3 opacity-0 group-hover:opacity-50" />}</div>
                 </th>
-                <th className="text-right px-3 py-2.5 text-xs font-medium text-muted-foreground">Commission</th>
+                <th className="text-right px-3 py-2.5 text-xs font-medium text-muted-foreground hidden md:table-cell">Commission</th>
                 <th className="text-right px-3 py-2.5 text-xs font-medium text-muted-foreground">Net Amount</th>
                 {isFilteredBySingleAccount && !selectedAccount?.isMultiCurrency && <th className="text-right px-3 py-2.5 text-xs font-medium text-muted-foreground">Balance</th>}
                 {isFilteredBySingleAccount && selectedAccount?.isMultiCurrency && (
@@ -1099,7 +1099,7 @@ export default function Transactions() {
                     <th className="text-right px-3 py-2.5 text-xs font-medium text-muted-foreground">Balance ({selectedAccount.secondaryCurrency})</th>
                   </>
                 )}
-                <th className="text-left px-3 py-2.5 text-xs font-medium text-muted-foreground">Classification</th>
+                <th className="text-left px-3 py-2.5 text-xs font-medium text-muted-foreground hidden md:table-cell">Classification</th>
                 <th className="text-center px-3 py-2.5 w-16 text-xs font-medium text-muted-foreground">Delete</th>
               </tr>
             </thead>
@@ -1139,7 +1139,7 @@ export default function Transactions() {
                     t.status === 'imported' && "bg-cyan-50/50 hover:bg-cyan-100/50 dark:bg-cyan-950/10 dark:hover:bg-cyan-900/20",
                     isFuture && "bg-amber-500/5 hover:bg-amber-500/10 dark:bg-amber-500/10 dark:hover:bg-amber-500/15"
                   )}>
-                    <td className={cn("px-2 py-2 text-center", isFuture && "border-l-2 border-l-amber-500")}>
+                    <td className={cn("px-2 py-2 text-center tx-col-actions", isFuture && "border-l-2 border-l-amber-500")}>
                       {hasEditAccessForAccount(t.accountId) ? (
                         <div className="flex items-center justify-center gap-0.5">
                           {t.status === 'imported' && (
@@ -1164,7 +1164,7 @@ export default function Transactions() {
                         <span className="text-xs text-muted-foreground">View Only</span>
                       )}
                     </td>
-                    <td className="px-3 py-2">
+                    <td className="px-3 py-2 hidden md:table-cell tx-col-checkbox">
                       {hasEditAccessForAccount(t.accountId) ? (
                         <Checkbox 
                           checked={selectedIds.has(t.id)} 
@@ -1175,7 +1175,7 @@ export default function Transactions() {
                         <div className="w-4 h-4" />
                       )}
                     </td>
-                    <td className="px-3 py-2 text-xs font-mono">
+                    <td className="px-3 py-2 text-xs font-mono tx-col-date">
                       <div className="flex items-center gap-1.5">
                         {isFuture && (
                           <Badge variant="outline" className="bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20 px-1 py-0 text-[9px] font-semibold flex items-center gap-0.5">
@@ -1186,19 +1186,19 @@ export default function Transactions() {
                         <span className={cn(isFuture && "text-amber-600 dark:text-amber-400 font-semibold")}>{t.date.split('T')[0]}</span>
                       </div>
                     </td>
-                    <td className="px-3 py-2 text-xs">{acct?.name || '—'}</td>
-                    <td className="px-3 py-2 text-xs">
+                    <td className="px-3 py-2 text-xs tx-col-account">{acct?.name || '—'}</td>
+                    <td className="px-3 py-2 text-xs tx-col-symbol">
                       {sec ? <span className="font-mono font-semibold bg-muted px-1.5 py-0.5 rounded">{(sec as any).symbol || sec.symbol}</span> : <span className="text-muted-foreground">—</span>}
                     </td>
-                    <td className="px-3 py-2 text-xs truncate max-w-[150px]" title={sec?.name || ''}>
+                    <td className="px-3 py-2 text-xs truncate max-w-[150px] hidden md:table-cell tx-col-name" title={sec?.name || ''}>
                       {sec ? sec.name : <span className="text-muted-foreground">—</span>}
                     </td>
-                    <td className="px-3 py-2">
+                    <td className="px-3 py-2 tx-col-type">
                       <Badge className={cn('text-xs border-0 px-1.5 py-0', TYPE_COLORS[t.type] || 'bg-gray-100 text-gray-700')}>{(t.type === 'currency_conversion' || (t.type as string) === 'Currency Conversion') ? 'Currency Conversion' : t.type}</Badge>
                     </td>
-                    <td className="px-3 py-2 text-right text-xs font-mono">{(t.type === 'currency_conversion' || (t.type as string) === 'Currency Conversion') ? '—' : (t.shares != null ? t.shares : '—')}</td>
-                    <td className="px-3 py-2 text-right text-xs font-mono">{(t.type === 'currency_conversion' || (t.type as string) === 'Currency Conversion') ? (t.targetAmount && t.amount ? `${(Math.abs(t.targetAmount) / Math.abs(t.amount)).toFixed(4)} ${t.targetCurrency}/${t.currency}` : '—') : (((t as any).pricePerShare ?? t.price) != null ? formatCurrency(((t as any).pricePerShare ?? t.price), t.currency as "CAD" | "USD") : '—')}</td>
-                    <td className="px-3 py-2 text-right text-xs font-mono">{(t.type === 'currency_conversion' || (t.type as string) === 'Currency Conversion') ? (
+                    <td className="px-3 py-2 text-right text-xs font-mono hidden md:table-cell tx-col-shares">{(t.type === 'currency_conversion' || (t.type as string) === 'Currency Conversion') ? '—' : (t.shares != null ? t.shares : '—')}</td>
+                    <td className="px-3 py-2 text-right text-xs font-mono hidden md:table-cell tx-col-price">{(t.type === 'currency_conversion' || (t.type as string) === 'Currency Conversion') ? (t.targetAmount && t.amount ? `${(Math.abs(t.targetAmount) / Math.abs(t.amount)).toFixed(4)} ${t.targetCurrency}/${t.currency}` : '—') : (((t as any).pricePerShare ?? t.price) != null ? formatCurrency(((t as any).pricePerShare ?? t.price), t.currency as "CAD" | "USD") : '—')}</td>
+                    <td className="px-3 py-2 text-right text-xs font-mono hidden md:table-cell tx-col-gross">{(t.type === 'currency_conversion' || (t.type as string) === 'Currency Conversion') ? (
                       <span className="flex flex-col items-end">
                         <span className="text-muted-foreground text-[10px]">{formatCurrency(-Math.abs(t.amount), t.currency as "CAD" | "USD")} ➔</span>
                         <span>{formatCurrency(Math.abs(t.targetAmount || 0), t.targetCurrency as "CAD" | "USD" || 'USD')}</span>
@@ -1209,12 +1209,12 @@ export default function Transactions() {
                         : t.amount,
                       t.currency as "CAD" | "USD"
                     )}</td>
-                    <td className="px-3 py-2 text-right text-xs font-mono">{t.commission ? formatCurrency(t.commission, t.currency as "CAD" | "USD") : '—'}</td>
-                    <td className={cn("px-3 py-2 text-right text-xs font-mono font-semibold", netVal < 0 ? "text-rose-600 dark:text-rose-400" : "text-emerald-600 dark:text-emerald-400")}>
+                    <td className="px-3 py-2 text-right text-xs font-mono hidden md:table-cell tx-col-commission">{t.commission ? formatCurrency(t.commission, t.currency as "CAD" | "USD") : '—'}</td>
+                    <td className={cn("px-3 py-2 text-right text-xs font-mono font-semibold tx-col-net", netVal < 0 ? "text-rose-600 dark:text-rose-400" : "text-emerald-600 dark:text-emerald-400")}>
                       {(t.type === 'currency_conversion' || (t.type as string) === 'Currency Conversion') ? '—' : formatCurrency(netVal, t.currency as "CAD" | "USD")}
                     </td>
                     {isFilteredBySingleAccount && !selectedAccount?.isMultiCurrency && (
-                      <td className="px-3 py-2 text-right text-xs font-mono text-muted-foreground">
+                      <td className="px-3 py-2 text-right text-xs font-mono text-muted-foreground tx-col-balance">
                         {txBalances.has(t.id) ? (
                           <div className="flex flex-col items-end">
                             {(t.type === 'currency_conversion' || (t.type as string) === 'Currency Conversion') && t.targetCurrency ? (
@@ -1231,16 +1231,16 @@ export default function Transactions() {
                     )}
                     {isFilteredBySingleAccount && selectedAccount?.isMultiCurrency && (
                       <>
-                        <td className="px-3 py-2 text-right text-xs font-mono text-muted-foreground">
+                        <td className="px-3 py-2 text-right text-xs font-mono text-muted-foreground tx-col-balance">
                           {txBalances.has(t.id) ? formatCurrency(txBalances.get(t.id)![selectedAccount.currency] || 0, selectedAccount.currency) : '—'}
                         </td>
-                        <td className="px-3 py-2 text-right text-xs font-mono text-muted-foreground">
+                        <td className="px-3 py-2 text-right text-xs font-mono text-muted-foreground tx-col-balance">
                           {txBalances.has(t.id) ? formatCurrency(txBalances.get(t.id)![selectedAccount.secondaryCurrency!] || 0, selectedAccount.secondaryCurrency!) : '—'}
                         </td>
                       </>
                     )}
-                    <td className="px-3 py-2 text-xs text-muted-foreground">{t.distributionClassification || '—'}</td>
-                    <td className="px-3 py-2 text-center">
+                    <td className="px-3 py-2 text-xs text-muted-foreground hidden md:table-cell tx-col-classification">{t.distributionClassification || '—'}</td>
+                    <td className="px-3 py-2 text-center tx-col-delete">
                       {hasEditAccessForAccount(t.accountId) ? (
                         <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive hover:bg-destructive/10" onClick={() => deleteTx(t.id)} data-testid={`button-delete-tx-${t.id}`} title="Delete Transaction">
                           <Trash2 className="h-3.5 w-3.5" />
@@ -1286,7 +1286,7 @@ export default function Transactions() {
 
       {/* Bulk Edit Dialog */}
       <Dialog open={bulkEditOpen} onOpenChange={setBulkEditOpen}>
-        <DialogContent>
+        <DialogContent className="max-w-[450px] max-h-[90vh] overflow-y-auto">
           <DialogHeader><DialogTitle>Bulk Edit Transactions</DialogTitle></DialogHeader>
           <div className="space-y-4 py-2">
             <div className="space-y-1.5">
@@ -1358,7 +1358,7 @@ export default function Transactions() {
 
       {/* Add/Edit Dialog */}
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="sm:max-w-[500px]">
+        <DialogContent className="max-w-[500px] max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{form.id ? 'Edit Transaction' : 'New Transaction'}</DialogTitle>
           </DialogHeader>

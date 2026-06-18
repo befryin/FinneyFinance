@@ -1,0 +1,142 @@
+package com.finney
+
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.view.View
+import android.widget.ProgressBar
+import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.SwitchCompat
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.textfield.TextInputEditText
+import kotlinx.coroutines.*
+import java.net.HttpURLConnection
+import java.net.URL
+
+class SetupActivity : AppCompatActivity() {
+
+    private lateinit var ipEditText: TextInputEditText
+    private lateinit var portEditText: TextInputEditText
+    private lateinit var sslSwitch: SwitchCompat
+    private lateinit var connectButton: MaterialButton
+    private lateinit var progressBar: ProgressBar
+
+    private val activityScope = CoroutineScope(Dispatchers.Main + Job())
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        // Check if server URL is already saved
+        val sharedPref = getSharedPreferences("finney_prefs", Context.MODE_PRIVATE)
+        val savedUrl = sharedPref.getString("server_url", null)
+        if (savedUrl != null) {
+            startActivity(Intent(this, MainActivity::class.java))
+            finish()
+            return
+        }
+
+        setContentView(R.layout.activity_setup)
+
+        ipEditText = findViewById(R.id.ipEditText)
+        portEditText = findViewById(R.id.portEditText)
+        sslSwitch = findViewById(R.id.sslSwitch)
+        connectButton = findViewById(R.id.connectButton)
+        progressBar = findViewById(R.id.progressBar)
+
+        connectButton.setOnClickListener {
+            handleConnect()
+        }
+    }
+
+    private fun handleConnect() {
+        val host = ipEditText.text?.toString()?.trim() ?: ""
+        val port = portEditText.text?.toString()?.trim() ?: ""
+        val useSsl = sslSwitch.isChecked
+
+        if (host.isEmpty()) {
+            ipEditText.error = "Host address is required"
+            return
+        }
+
+        // Clean host input
+        val cleanHost = host.removePrefix("http://").removePrefix("https://").removeSuffix("/")
+
+        val protocol = if (useSsl) "https" else "http"
+        val formattedUrl = if (port.isNotEmpty()) {
+            "$protocol://$cleanHost:$port"
+        } else {
+            "$protocol://$cleanHost"
+        }
+
+        setLoading(true)
+
+        // Test the connection in a coroutine
+        activityScope.launch {
+            val isReachable = withContext(Dispatchers.IO) {
+                testUrlConnection(formattedUrl)
+            }
+
+            setLoading(false)
+
+            if (isReachable) {
+                // Save settings
+                val sharedPref = getSharedPreferences("finney_prefs", Context.MODE_PRIVATE)
+                sharedPref.edit().putString("server_url", formattedUrl).apply()
+
+                Toast.makeText(this@SetupActivity, "Connected successfully!", Toast.LENGTH_SHORT).show()
+                startActivity(Intent(this@SetupActivity, MainActivity::class.java))
+                finish()
+            } else {
+                showErrorDialog(formattedUrl)
+            }
+        }
+    }
+
+    private fun testUrlConnection(urlString: String): Boolean {
+        return try {
+            val url = URL(urlString)
+            val connection = url.openConnection() as HttpURLConnection
+            connection.connectTimeout = 3000
+            connection.readTimeout = 3000
+            connection.requestMethod = "GET"
+            
+            // Connect and check if response is valid (we accept any code back as a sign of life)
+            val responseCode = connection.responseCode
+            responseCode >= 100
+        } catch (e: Exception) {
+            e.printStackTrace()
+            false
+        }
+    }
+
+    private fun setLoading(loading: Boolean) {
+        if (loading) {
+            progressBar.visibility = View.VISIBLE
+            connectButton.isEnabled = false
+            ipEditText.isEnabled = false
+            portEditText.isEnabled = false
+            sslSwitch.isEnabled = false
+        } else {
+            progressBar.visibility = View.GONE
+            connectButton.isEnabled = true
+            ipEditText.isEnabled = true
+            portEditText.isEnabled = true
+            sslSwitch.isEnabled = true
+        }
+    }
+
+    private fun showErrorDialog(testedUrl: String) {
+        AlertDialog.Builder(this)
+            .setTitle("Connection Failed")
+            .setMessage("Could not connect to Finney server at:\n$testedUrl\n\nPlease check that the server is running, the URL and port are correct, and your device is on the same network.")
+            .setPositiveButton("OK", null)
+            .show()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        activityScope.cancel()
+    }
+}

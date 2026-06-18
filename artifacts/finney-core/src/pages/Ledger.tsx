@@ -2271,7 +2271,7 @@ export default function Ledger() {
       {/* Grid Container */}
       <div className="flex-1 rounded-lg border border-border overflow-hidden bg-card">
         <div className="overflow-auto custom-scrollbar max-h-[350px] md:max-h-[calc(100vh-380px)]">
-          <table className="w-full text-sm relative">
+          <table className="w-full text-sm relative responsive-table ledger-table">
             <thead className="sticky top-0 bg-muted/95 backdrop-blur-xs z-10">
               <tr className="border-b border-border text-xs font-semibold text-muted-foreground text-left">
                 <th className="px-4 py-3 w-28">
@@ -2379,7 +2379,7 @@ export default function Ledger() {
                     t.status === 'imported' && "bg-cyan-50/50 hover:bg-cyan-100/50 dark:bg-cyan-950/10 dark:hover:bg-cyan-900/20",
                     isFuture && "bg-amber-500/5 hover:bg-amber-500/10 dark:bg-amber-500/10 dark:hover:bg-amber-500/15"
                   )}>
-                    <td className={cn("px-4 py-3 text-center", isFuture && "border-l-4 border-l-amber-500")}>
+                    <td className={cn("px-4 py-3 text-center ledger-col-actions", isFuture && "border-l-4 border-l-amber-500")}>
                       {hasEditAccessForAccount(t.accountId) ? (
                         <div className="flex items-center justify-center gap-1">
                           <Checkbox 
@@ -2417,7 +2417,7 @@ export default function Ledger() {
                         <span className="text-xs text-muted-foreground">View Only</span>
                       )}
                     </td>
-                    <td className="px-4 py-3 text-center whitespace-nowrap">
+                    <td className="px-4 py-3 text-center whitespace-nowrap ledger-col-status">
                       {t.status === 'reconciled' ? (
                         <span className="inline-flex items-center justify-center h-5 w-5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-400" title="Reconciled">
                           <Check className="h-3 w-3" strokeWidth={3} />
@@ -2436,7 +2436,7 @@ export default function Ledger() {
                         </span>
                       )}
                     </td>
-                    <td className="px-4 py-3 whitespace-nowrap">
+                    <td className="px-4 py-3 whitespace-nowrap ledger-col-date">
                       <div className="flex items-center gap-1.5">
                         {isFuture && (
                           <Badge variant="outline" className="bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20 px-1 py-0 text-[10px] font-semibold flex items-center gap-0.5">
@@ -2447,12 +2447,12 @@ export default function Ledger() {
                         <span className={cn(isFuture && "text-amber-600 dark:text-amber-400 font-semibold")}>{t.date}</span>
                       </div>
                     </td>
-                    <td className="px-4 py-3">{acc?.name || 'Unknown'}</td>
-                    <td className="px-4 py-3 font-medium">
+                    <td className="px-4 py-3 ledger-col-account">{acc?.name || 'Unknown'}</td>
+                    <td className="px-4 py-3 font-medium ledger-col-payee">
                       {t.payee}
                       {t.memo && <div className="text-xs text-muted-foreground font-normal mt-0.5">{t.memo}</div>}
                     </td>
-                    <td className="px-4 py-3">
+                    <td className="px-4 py-3 ledger-col-category">
                       {t.isSplit ? (
                         <Badge variant="outline" className="font-normal text-xs bg-slate-100 dark:bg-slate-800">Split</Badge>
                       ) : t.transferAccountId ? (
@@ -2463,15 +2463,15 @@ export default function Ledger() {
                         <span className="text-muted-foreground">{catDisplay}</span>
                       )}
                     </td>
-                    <td className={cn("px-4 py-3 text-right font-mono font-semibold", isExpense ? "text-rose-600 dark:text-rose-400" : "text-emerald-600 dark:text-emerald-400")}>
+                    <td className={cn("px-4 py-3 text-right font-mono font-semibold ledger-col-amount", isExpense ? "text-rose-600 dark:text-rose-400" : "text-emerald-600 dark:text-emerald-400")}>
                       {isExpense ? '' : '+'}{formatCurrency(t.amount, acc?.currency || 'CAD')}
                     </td>
                     {accountFilter !== 'all' && (
-                      <td className="px-4 py-3 text-right font-mono text-muted-foreground whitespace-nowrap">
+                      <td className="px-4 py-3 text-right font-mono text-muted-foreground whitespace-nowrap ledger-col-balance">
                         {formatCurrency(runningBalances.get(t.id) || 0, acc?.currency || 'CAD')}
                       </td>
                     )}
-                    <td className="px-4 py-3 text-right">
+                    <td className="px-4 py-3 text-right ledger-col-delete">
                       {hasEditAccessForAccount(t.accountId) ? (
                         <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive opacity-0 group-hover:opacity-100 transition-opacity" onClick={() => remove(t)}>
                           <Trash2 className="h-3.5 w-3.5" />

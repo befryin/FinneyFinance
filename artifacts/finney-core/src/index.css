@@ -199,3 +199,69 @@
 .hover-scrollbar::-webkit-scrollbar-thumb { background: transparent; border-radius: 10px; }
 .hover-scrollbar:hover::-webkit-scrollbar-thumb { background: rgba(150, 150, 150, 0.3); }
 .dark .hover-scrollbar:hover::-webkit-scrollbar-thumb { background: rgba(150, 150, 150, 0.5); }
+
+/* Responsive Table to Cards styling for mobile views */
+@media (max-width: 768px) {
+  .responsive-table thead {
+    display: none;
+  }
+  
+  .responsive-table, 
+  .responsive-table tbody, 
+  .responsive-table tr, 
+  .responsive-table td {
+    display: block;
+    width: 100%;
+  }
+  
+  .responsive-table tr {
+    margin-bottom: 1rem;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-lg);
+    padding: 0.75rem;
+    background-color: var(--color-card);
+    box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.05);
+  }
+  
+  .responsive-table td {
+    text-align: right;
+    padding: 0.5rem 0.75rem;
+    position: relative;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-bottom: 1px dashed var(--color-border) !important;
+  }
+  
+  .responsive-table td:last-child {
+    border-bottom: none !important;
+  }
+
+  /* Inline labels for each cell in Ledger table */
+  .ledger-table td.ledger-col-actions:before { content: "Actions"; font-weight: bold; color: var(--color-muted-foreground); text-transform: uppercase; font-size: 0.75rem; }
+  .ledger-table td.ledger-col-status:before { content: "Status"; font-weight: bold; color: var(--color-muted-foreground); text-transform: uppercase; font-size: 0.75rem; }
+  .ledger-table td.ledger-col-date:before { content: "Date"; font-weight: bold; color: var(--color-muted-foreground); text-transform: uppercase; font-size: 0.75rem; }
+  .ledger-table td.ledger-col-account:before { content: "Account"; font-weight: bold; color: var(--color-muted-foreground); text-transform: uppercase; font-size: 0.75rem; }
+  .ledger-table td.ledger-col-payee:before { content: "Payee / Memo"; font-weight: bold; color: var(--color-muted-foreground); text-transform: uppercase; font-size: 0.75rem; }
+  .ledger-table td.ledger-col-category:before { content: "Category"; font-weight: bold; color: var(--color-muted-foreground); text-transform: uppercase; font-size: 0.75rem; }
+  .ledger-table td.ledger-col-amount:before { content: "Amount"; font-weight: bold; color: var(--color-muted-foreground); text-transform: uppercase; font-size: 0.75rem; }
+  .ledger-table td.ledger-col-balance:before { content: "Balance"; font-weight: bold; color: var(--color-muted-foreground); text-transform: uppercase; font-size: 0.75rem; }
+  .ledger-table td.ledger-col-delete:before { content: "Delete"; font-weight: bold; color: var(--color-muted-foreground); text-transform: uppercase; font-size: 0.75rem; }
+
+  /* Inline labels for each cell in Transactions table */
+  .transactions-table td.tx-col-actions:before { content: "Actions"; font-weight: bold; color: var(--color-muted-foreground); text-transform: uppercase; font-size: 0.75rem; }
+  .transactions-table td.tx-col-checkbox:before { content: "Select"; font-weight: bold; color: var(--color-muted-foreground); text-transform: uppercase; font-size: 0.75rem; }
+  .transactions-table td.tx-col-date:before { content: "Date"; font-weight: bold; color: var(--color-muted-foreground); text-transform: uppercase; font-size: 0.75rem; }
+  .transactions-table td.tx-col-account:before { content: "Account"; font-weight: bold; color: var(--color-muted-foreground); text-transform: uppercase; font-size: 0.75rem; }
+  .transactions-table td.tx-col-symbol:before { content: "Symbol"; font-weight: bold; color: var(--color-muted-foreground); text-transform: uppercase; font-size: 0.75rem; }
+  .transactions-table td.tx-col-name:before { content: "Name"; font-weight: bold; color: var(--color-muted-foreground); text-transform: uppercase; font-size: 0.75rem; }
+  .transactions-table td.tx-col-type:before { content: "Type"; font-weight: bold; color: var(--color-muted-foreground); text-transform: uppercase; font-size: 0.75rem; }
+  .transactions-table td.tx-col-shares:before { content: "Shares"; font-weight: bold; color: var(--color-muted-foreground); text-transform: uppercase; font-size: 0.75rem; }
+  .transactions-table td.tx-col-price:before { content: "Price"; font-weight: bold; color: var(--color-muted-foreground); text-transform: uppercase; font-size: 0.75rem; }
+  .transactions-table td.tx-col-gross:before { content: "Gross Amount"; font-weight: bold; color: var(--color-muted-foreground); text-transform: uppercase; font-size: 0.75rem; }
+  .transactions-table td.tx-col-commission:before { content: "Commission"; font-weight: bold; color: var(--color-muted-foreground); text-transform: uppercase; font-size: 0.75rem; }
+  .transactions-table td.tx-col-net:before { content: "Net Amount"; font-weight: bold; color: var(--color-muted-foreground); text-transform: uppercase; font-size: 0.75rem; }
+  .transactions-table td.tx-col-balance:before { content: "Balance"; font-weight: bold; color: var(--color-muted-foreground); text-transform: uppercase; font-size: 0.75rem; }
+  .transactions-table td.tx-col-classification:before { content: "Classification"; font-weight: bold; color: var(--color-muted-foreground); text-transform: uppercase; font-size: 0.75rem; }
+  .transactions-table td.tx-col-delete:before { content: "Delete"; font-weight: bold; color: var(--color-muted-foreground); text-transform: uppercase; font-size: 0.75rem; }
+}

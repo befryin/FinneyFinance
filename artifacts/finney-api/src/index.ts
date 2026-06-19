@@ -5,6 +5,7 @@ import { seedTransactionTypes, seedSecuritiesAndSettings } from "./lib/seed";
 import { runStartupProfileCaching } from "./routes/finance";
 import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
+import { syncAllowedDomainsInDb } from "./lib/domains";
 
 const rawPort = process.env["PORT"];
 
@@ -43,7 +44,8 @@ Promise.all([
       }
     }
   })()
-]).then(() => {
+]).then(async () => {
+  await syncAllowedDomainsInDb();
   app.listen(port, (err) => {
     if (err) {
       logger.error({ err }, "Error listening on port");

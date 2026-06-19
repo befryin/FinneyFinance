@@ -4,6 +4,7 @@ import { db } from "@workspace/db";
 import { eq, inArray, and, or, getTableColumns } from "drizzle-orm";
 import { requireAuth, AuthRequest } from "../middlewares/auth";
 import crypto from "crypto";
+import { computeAllowedDomains } from "../lib/domains";
 
 const router = Router();
 router.use(requireAuth);
@@ -393,6 +394,12 @@ router.patch("/:table/:id", async (req: AuthRequest, res) => {
     }
 
     const serializedBody = serializeStringColumns(table, req.body);
+    if (tableParam === "appSettings") {
+      serializedBody.allowedDomains = computeAllowedDomains({
+        ...oldRecord,
+        ...serializedBody
+      });
+    }
     await db.update(table).set(serializedBody).where(eq(table.id, req.params.id));
 
     // Audit Log

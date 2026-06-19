@@ -18,6 +18,24 @@ router.get("/proxy-file", requireAuth, async (req, res) => {
     const [settings] = await db.select().from(appSettings).limit(1);
     const allowedSet = new Set<string>();
 
+    const addHostAndRoot = (hostname: string) => {
+      const trimmed = hostname.trim().toLowerCase();
+      if (!trimmed) return;
+      allowedSet.add(trimmed);
+      
+      // Also extract and add root domain
+      const parts = trimmed.split(".");
+      if (parts.length > 2) {
+        const last2 = parts.slice(-2).join(".");
+        const tlds = ["co.uk", "com.br", "net.au", "org.uk", "gov.uk", "com.cn", "net.cn", "org.cn", "co.jp", "com.tw", "com.hk"];
+        if (tlds.some(tld => last2.endsWith(tld))) {
+          allowedSet.add(parts.slice(-3).join("."));
+        } else {
+          allowedSet.add(last2);
+        }
+      }
+    };
+
     if (settings) {
       // 1. Add hosts from built-in config URLs
       const builtInUrls = [
@@ -33,7 +51,7 @@ router.get("/proxy-file", requireAuth, async (req, res) => {
         if (urlStr) {
           try {
             const u = new URL(urlStr);
-            allowedSet.add(u.hostname.toLowerCase());
+            addHostAndRoot(u.hostname);
           } catch (e) {}
         }
       }
@@ -49,7 +67,7 @@ router.get("/proxy-file", requireAuth, async (req, res) => {
               if (feed.url) {
                 try {
                   const u = new URL(feed.url);
-                  allowedSet.add(u.hostname.toLowerCase());
+                  addHostAndRoot(u.hostname);
                 } catch (e) {}
               }
             }
@@ -62,11 +80,31 @@ router.get("/proxy-file", requireAuth, async (req, res) => {
         // Split by comma, whitespace, semi-colon or newline
         const domains = settings.allowedDomains.split(/[,;\s\n]+/);
         for (const dom of domains) {
-          const trimmed = dom.trim().toLowerCase();
-          if (trimmed) {
-            allowedSet.add(trimmed);
-          }
+          addHostAndRoot(dom);
         }
+      }
+
+      // 4. Add hosts from menuConfig custom iframe/URLs
+      if (settings.menuConfig) {
+        try {
+          const sections = typeof settings.menuConfig === "string"
+            ? JSON.parse(settings.menuConfig)
+            : settings.menuConfig;
+          if (Array.isArray(sections)) {
+            for (const section of sections) {
+              if (section && Array.isArray(section.items)) {
+                for (const item of section.items) {
+                  if (item && item.url) {
+                    try {
+                      const u = new URL(item.url);
+                      addHostAndRoot(u.hostname);
+                    } catch (e) {}
+                  }
+                }
+              }
+            }
+          }
+        } catch (e) {}
       }
     }
 

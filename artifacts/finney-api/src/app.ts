@@ -132,7 +132,9 @@ app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
 // Apply rate limits
 app.use("/api", globalRateLimiter);
-app.use("/api/auth", authRateLimiter);
+app.use("/api/auth/login", authRateLimiter);
+app.use("/api/auth/register", authRateLimiter);
+app.use("/api/auth/change-password", authRateLimiter);
 
 app.use("/api", router);
 

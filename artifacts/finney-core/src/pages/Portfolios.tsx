@@ -17,7 +17,8 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
 import { useShowFullNumbers } from '@/hooks/useShowFullNumbers';
-import { cn, generateId } from '@/lib/utils';
+import { cn, generateId, hasEditAccessForAccount as hasEditAccess } from '@/lib/utils';
+import { usePortfolioBlur } from '../hooks/usePortfolioBlur';
 
 const ACCOUNT_TYPE_COLORS: Record<string, string> = {
   RRSP: 'bg-blue-100 text-blue-700',
@@ -45,32 +46,7 @@ export default function Portfolios() {
   const { user } = useAuth();
   const [_, setLocation] = useLocation();
   const [showFullNumbers, setShowFullNumbers] = useShowFullNumbers();
-  const [isBlurred, setIsBlurred] = useState(true);
-
-  useEffect(() => {
-    if (!user) return;
-    const remember = localStorage.getItem(`finney_${user.id}_remember_blur_state`) === 'true';
-    if (remember) {
-      const saved = localStorage.getItem(`finney_${user.id}_hide_portfolios_values`);
-      setIsBlurred(saved !== 'false');
-    } else {
-      setIsBlurred(true);
-    }
-  }, [user]);
-
-  const toggleBlur = () => {
-    setIsBlurred(prev => {
-      const nextVal = !prev;
-      if (!user) return nextVal;
-      const remember = localStorage.getItem(`finney_${user.id}_remember_blur_state`) === 'true';
-      if (remember) {
-        localStorage.setItem(`finney_${user.id}_hide_portfolios_values`, String(nextVal));
-      } else {
-        localStorage.removeItem(`finney_${user.id}_hide_portfolios_values`);
-      }
-      return nextVal;
-    });
-  };
+  const { isBlurred, toggleBlur } = usePortfolioBlur(user);
 
   const queryClient = useQueryClient();
   const [expandedPortfolios, setExpandedPortfolios] = useState<Set<string>>(new Set());
@@ -162,9 +138,7 @@ export default function Portfolios() {
   const securities = useSecurities().data || [];
 
   const hasEditAccessForAccount = (accountId: string) => {
-    if (user?.role === 'admin') return true;
-    const perm = accountPermissions.find(p => p.accountId === accountId);
-    return perm?.permissionLevel === 'edit';
+    return hasEditAccess(accountId, user, accountPermissions);
   };
 
   const hasEditAccessForPortfolio = (portfolioId: string) => {

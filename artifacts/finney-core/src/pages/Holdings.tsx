@@ -3,6 +3,7 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import QueryErrorState from '@/components/QueryErrorState';
 import { useAuth } from '../contexts/AuthContext';
 import { useRefreshTimer } from '../hooks/useRefreshTimer';
+import { usePortfolioBlur } from '../hooks/usePortfolioBlur';
 import { useQueryClient } from '@tanstack/react-query';
 import { db } from '@/lib/db';
 import { formatCurrency, formatPercent, formatNumber } from '@/lib/csvUtils';
@@ -237,32 +238,7 @@ export default function Holdings() {
   const [consolidated, setConsolidated] = useState(false);
   const [collapsedAccounts, setCollapsedAccounts] = useState<Record<string, boolean>>({});
   const { user } = useAuth();
-  const [isBlurred, setIsBlurred] = useState(true);
-
-  useEffect(() => {
-    if (!user) return;
-    const remember = localStorage.getItem(`finney_${user.id}_remember_blur_state`) === 'true';
-    if (remember) {
-      const saved = localStorage.getItem(`finney_${user.id}_hide_holdings_values`);
-      setIsBlurred(saved !== 'false');
-    } else {
-      setIsBlurred(true);
-    }
-  }, [user]);
-
-  const toggleBlur = () => {
-    setIsBlurred(prev => {
-      const nextVal = !prev;
-      if (!user) return nextVal;
-      const remember = localStorage.getItem(`finney_${user.id}_remember_blur_state`) === 'true';
-      if (remember) {
-        localStorage.setItem(`finney_${user.id}_hide_holdings_values`, String(nextVal));
-      } else {
-        localStorage.removeItem(`finney_${user.id}_hide_holdings_values`);
-      }
-      return nextVal;
-    });
-  };
+  const { isBlurred, toggleBlur } = usePortfolioBlur(user);
   
   const [selectedSecurity, setSelectedSecurity] = useState<{ symbol: string, name: string } | null>(null);
   const [editSecurityOpen, setEditSecurityOpen] = useState(false);
@@ -322,10 +298,10 @@ export default function Holdings() {
 
   const isLoading = portfoliosQuery.isLoading || accountsQuery.isLoading || holdingsQuery.isLoading || securitiesQuery.isLoading || pricesQuery.isLoading || appSettingsQuery.isLoading || assetCategoriesQuery.isLoading || allTransactionsQuery.isLoading;
 
-  const priceMap = new Map((prices || []).map(p => [p.symbol, p]));
-  const securityMap = new Map((securities || []).map(s => [s.id, s]));
-  const accountMap = new Map((accounts || []).map(a => [a.id, a]));
-  const portfolioMap = new Map((portfolios || []).map(p => [p.id, p]));
+  const priceMap = useMemo(() => new Map((prices || []).map(p => [p.symbol, p])), [prices]);
+  const securityMap = useMemo(() => new Map((securities || []).map(s => [s.id, s])), [securities]);
+  const accountMap = useMemo(() => new Map((accounts || []).map(a => [a.id, a])), [accounts]);
+  const portfolioMap = useMemo(() => new Map((portfolios || []).map(p => [p.id, p])), [portfolios]);
 
   const filteredAccounts = (accounts || []).filter(a => {
     if (portfolioFilter !== 'all' && a.portfolioId !== portfolioFilter) return false;

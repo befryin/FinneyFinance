@@ -1,10 +1,11 @@
 import { Router } from "express";
 import * as schema from "@workspace/db";
 import { db } from "@workspace/db";
-import { eq, inArray, and, or, getTableColumns } from "drizzle-orm";
+import { eq, inArray, and, or, getTableColumns, desc, asc } from "drizzle-orm";
 import { requireAuth, AuthRequest } from "../middlewares/auth";
 import crypto from "crypto";
 import { computeAllowedDomains } from "../lib/domains";
+import { logger } from "../lib/logger";
 
 const router = Router();
 router.use(requireAuth);
@@ -180,24 +181,25 @@ router.get("/:table", async (req: AuthRequest, res) => {
       query = query.where(filters.length === 1 ? filters[0] : and(...filters));
     }
     
-    let results = await query;
-
-    // Naive sorting / limiting in memory for simplicity
     if (req.query.sort) {
       let sortField = req.query.sort as string;
-      const desc = sortField.startsWith('-');
-      if (desc) sortField = sortField.substring(1);
-      
-      results.sort((a: any, b: any) => {
-        if (a[sortField] < b[sortField]) return desc ? 1 : -1;
-        if (a[sortField] > b[sortField]) return desc ? -1 : 1;
-        return 0;
-      });
+      const isDescending = sortField.startsWith('-');
+      if (isDescending) sortField = sortField.substring(1);
+      if (table[sortField]) {
+        // @ts-ignore
+        query = query.orderBy(isDescending ? desc(table[sortField]) : asc(table[sortField]));
+      }
     }
 
     if (req.query.limit) {
-      results = results.slice(0, parseInt(req.query.limit as string));
+      const limitVal = parseInt(req.query.limit as string);
+      if (!isNaN(limitVal)) {
+        // @ts-ignore
+        query = query.limit(limitVal);
+      }
     }
+
+    let results = await query;
 
     // Censorship/sanitization of sensitive fields in appSettings for non-admin users
     if (req.user?.role !== 'admin' && tableParam === 'appSettings') {
@@ -213,16 +215,21 @@ router.get("/:table", async (req: AuthRequest, res) => {
     res.json(results);
     return;
   } catch (err: any) {
-    res.status(500).json({ error: err.message });
+    logger.error(err, `GET /db/${req.params.table} failed`);
+    res.status(500).json({ error: "Internal Server Error" });
     return;
   }
 });
 
 // Helper to check edit access
-async function checkEditAccess(req: any, table: any, bodyOrId: any) {
+async function checkEditAccess(
+  req: AuthRequest, 
+  table: any, 
+  bodyOrId: { id?: string; accountId?: string; portfolioId?: string }
+): Promise<boolean> {
   if (req.user?.role === 'admin') return true;
 
-  const tableName = req.params?.table;
+  const tableName = req.params?.table as string;
   // Block non-admins from modifying global config / auth tables
   if (['accountPermissions', 'portfolioPermissions', 'users', 'appSettings'].includes(tableName)) {
     return false;
@@ -276,6 +283,94 @@ async function checkEditAccess(req: any, table: any, bodyOrId: any) {
   return true;
 }
 
+async function checkEditAccessBulk(
+  req: AuthRequest,
+  table: any,
+  items: { id?: string; accountId?: string; portfolioId?: string }[]
+): Promise<boolean> {
+  if (req.user?.role === 'admin') return true;
+
+  const tableName = req.params?.table as string;
+  // Block non-admins from modifying global config / auth tables
+  if (['accountPermissions', 'portfolioPermissions', 'users', 'appSettings'].includes(tableName)) {
+    return false;
+  }
+  
+  if (!table.accountId && !table.portfolioId && tableName !== 'portfolios') return true; // Global tables allow edit by anyone for now
+
+  // Fetch records for any items that only have an ID but lack explicit accountId/portfolioId
+  const idsToFetch = items.filter(item => !item.accountId && !item.portfolioId && item.id).map(item => item.id as string);
+  const fetchedRecordsMap = new Map<string, any>();
+  if (idsToFetch.length > 0) {
+    const records = await db.select().from(table).where(inArray(table.id, idsToFetch));
+    for (const record of records) {
+      fetchedRecordsMap.set(record.id, record);
+    }
+  }
+
+  const accountIdsToCheck = new Set<string>();
+  const portfolioIdsToCheck = new Set<string>();
+
+  for (const item of items) {
+    let accountId = item.accountId;
+    let portfolioId = item.portfolioId;
+
+    if (tableName === 'accounts' && item.id) {
+      accountId = item.id;
+    }
+    if (tableName === 'portfolios' && item.id) {
+      portfolioId = item.id;
+    }
+
+    if (!accountId && !portfolioId && item.id) {
+      const record = fetchedRecordsMap.get(item.id);
+      if (record) {
+        accountId = record.accountId;
+        portfolioId = record.portfolioId;
+        if (tableName === 'portfolios') portfolioId = record.id;
+        if (tableName === 'accounts') accountId = record.id;
+      }
+    }
+
+    if (accountId) accountIdsToCheck.add(accountId);
+    if (portfolioId) portfolioIdsToCheck.add(portfolioId);
+  }
+
+  if (accountIdsToCheck.size > 0) {
+    const accountIds = Array.from(accountIdsToCheck);
+    const perms = await db.select().from(schema.accountPermissions).where(
+      and(
+        eq(schema.accountPermissions.userId, req.user!.id),
+        inArray(schema.accountPermissions.accountId, accountIds)
+      )
+    );
+    const allowedAccounts = new Set(
+      perms.filter(p => p.permissionLevel === 'edit').map(p => p.accountId)
+    );
+    for (const accId of accountIds) {
+      if (!allowedAccounts.has(accId)) return false;
+    }
+  }
+
+  if (portfolioIdsToCheck.size > 0) {
+    const portfolioIds = Array.from(portfolioIdsToCheck);
+    const perms = await db.select().from(schema.portfolioPermissions).where(
+      and(
+        eq(schema.portfolioPermissions.userId, req.user!.id),
+        inArray(schema.portfolioPermissions.portfolioId, portfolioIds)
+      )
+    );
+    const allowedPortfolios = new Set(
+      perms.filter(p => p.permissionLevel === 'edit').map(p => p.portfolioId)
+    );
+    for (const portId of portfolioIds) {
+      if (!allowedPortfolios.has(portId)) return false;
+    }
+  }
+
+  return true;
+}
+
 // POST /api/db/:table (Single Add)
 router.post("/:table", async (req: AuthRequest, res) => {
   try {
@@ -299,7 +394,8 @@ router.post("/:table", async (req: AuthRequest, res) => {
     res.json({ success: true });
     return;
   } catch (err: any) {
-    res.status(500).json({ error: err.message });
+    logger.error(err, `POST /db/${req.params.table} failed`);
+    res.status(500).json({ error: "Internal Server Error" });
     return;
   }
 });
@@ -315,11 +411,9 @@ router.post("/:table/bulk", async (req: AuthRequest, res) => {
     const table = getTable(tableParam);
     if (Array.isArray(req.body) && req.body.length > 0) {
       // Security fix: Validate edit permissions for EVERY item in the bulk request
-      for (const item of req.body) {
-        if (!(await checkEditAccess(req, table, item))) {
-          res.status(403).json({ error: "You do not have edit permission for one or more items in the batch" });
-          return;
-        }
+      if (!(await checkEditAccessBulk(req, table, req.body))) {
+        res.status(403).json({ error: "You do not have edit permission for one or more items in the batch" });
+        return;
       }
       const normalizedPayload = normalizeBulkPayload(table, req.body);
       await db.insert(table).values(normalizedPayload);
@@ -330,7 +424,8 @@ router.post("/:table/bulk", async (req: AuthRequest, res) => {
     res.json({ success: true });
     return;
   } catch (err: any) {
-    res.status(500).json({ error: err.message });
+    logger.error(err, `POST /db/${req.params.table}/bulk failed`);
+    res.status(500).json({ error: "Internal Server Error" });
     return;
   }
 });
@@ -346,11 +441,9 @@ router.put("/:table/bulk", async (req: AuthRequest, res) => {
     const table = getTable(tableParam);
     if (Array.isArray(req.body) && req.body.length > 0) {
       // Security fix: Validate edit permissions for EVERY item in the bulk request
-      for (const item of req.body) {
-        if (!(await checkEditAccess(req, table, item))) {
-          res.status(403).json({ error: "You do not have edit permission for one or more items in the batch" });
-          return;
-        }
+      if (!(await checkEditAccessBulk(req, table, req.body))) {
+        res.status(403).json({ error: "You do not have edit permission for one or more items in the batch" });
+        return;
       }
       const ids = req.body.map(item => item.id).filter(Boolean);
       let oldItems: any[] = [];
@@ -367,7 +460,8 @@ router.put("/:table/bulk", async (req: AuthRequest, res) => {
     res.json({ success: true });
     return;
   } catch (err: any) {
-    res.status(500).json({ error: err.message });
+    logger.error(err, `PUT /db/${req.params.table}/bulk failed`);
+    res.status(500).json({ error: "Internal Server Error" });
     return;
   }
 });
@@ -381,7 +475,7 @@ router.patch("/:table/:id", async (req: AuthRequest, res) => {
       return;
     }
     const table = getTable(tableParam);
-    if (!(await checkEditAccess(req, table, { id: req.params.id }))) {
+    if (!(await checkEditAccess(req, table, { id: req.params.id as string }))) {
       res.status(403).json({ error: "You do not have edit permission for this account or portfolio" });
       return;
     }
@@ -408,7 +502,8 @@ router.patch("/:table/:id", async (req: AuthRequest, res) => {
     res.json({ success: true });
     return;
   } catch (err: any) {
-    res.status(500).json({ error: err.message });
+    logger.error(err, `PATCH /db/${req.params.table}/${req.params.id} failed`);
+    res.status(500).json({ error: "Internal Server Error" });
     return;
   }
 });
@@ -422,7 +517,7 @@ router.delete("/:table/:id", async (req: AuthRequest, res) => {
       return;
     }
     const table = getTable(tableParam);
-    if (!(await checkEditAccess(req, table, { id: req.params.id }))) {
+    if (!(await checkEditAccess(req, table, { id: req.params.id as string }))) {
       res.status(403).json({ error: "You do not have edit permission for this account or portfolio" });
       return;
     }
@@ -442,7 +537,8 @@ router.delete("/:table/:id", async (req: AuthRequest, res) => {
     res.json({ success: true });
     return;
   } catch (err: any) {
-    res.status(500).json({ error: err.message });
+    logger.error(err, `DELETE /db/${req.params.table}/${req.params.id} failed`);
+    res.status(500).json({ error: "Internal Server Error" });
     return;
   }
 });
@@ -484,11 +580,10 @@ router.delete("/:table", async (req: AuthRequest, res) => {
           .where(inArray(schema.ledgerTransactions.id, txIds));
         
         const accountIds = Array.from(new Set(txs.map(t => t.accountId)));
-        for (const accountId of accountIds) {
-          if (!(await checkEditAccess(req, table, { accountId }))) {
-            res.status(403).json({ error: "You do not have edit permission for this account or portfolio" });
-            return;
-          }
+        const itemsToCheck = accountIds.map(accountId => ({ accountId }));
+        if (!(await checkEditAccessBulk(req, table, itemsToCheck))) {
+          res.status(403).json({ error: "You do not have edit permission for this account or portfolio" });
+          return;
         }
       }
     }
@@ -510,14 +605,14 @@ router.delete("/:table", async (req: AuthRequest, res) => {
     
     // Check access if accountId is passed
     if (req.query.accountId) {
-        if (!(await checkEditAccess(req, table, { accountId: req.query.accountId }))) {
+        if (!(await checkEditAccess(req, table, { accountId: req.query.accountId as string }))) {
           res.status(403).json({ error: "You do not have edit permission for this account or portfolio" });
           return;
         }
     }
     // Check access if portfolioId is passed
     if (req.query.portfolioId) {
-        if (!(await checkEditAccess(req, table, { portfolioId: req.query.portfolioId }))) {
+        if (!(await checkEditAccess(req, table, { portfolioId: req.query.portfolioId as string }))) {
           res.status(403).json({ error: "You do not have edit permission for this account or portfolio" });
           return;
         }
@@ -525,21 +620,19 @@ router.delete("/:table", async (req: AuthRequest, res) => {
     // Check access if accountId_in is passed
     if (req.query.accountId_in) {
         const accountIds = (req.query.accountId_in as string).split(',');
-        for (const accountId of accountIds) {
-            if (!(await checkEditAccess(req, table, { accountId }))) {
-              res.status(403).json({ error: "You do not have edit permission for this account or portfolio" });
-              return;
-            }
+        const itemsToCheck = accountIds.map(accountId => ({ accountId }));
+        if (!(await checkEditAccessBulk(req, table, itemsToCheck))) {
+          res.status(403).json({ error: "You do not have edit permission for this account or portfolio" });
+          return;
         }
     }
     // Check access if portfolioId_in is passed
     if (req.query.portfolioId_in) {
         const portfolioIds = (req.query.portfolioId_in as string).split(',');
-        for (const portfolioId of portfolioIds) {
-            if (!(await checkEditAccess(req, table, { portfolioId }))) {
-              res.status(403).json({ error: "You do not have edit permission for this account or portfolio" });
-              return;
-            }
+        const itemsToCheck = portfolioIds.map(portfolioId => ({ portfolioId }));
+        if (!(await checkEditAccessBulk(req, table, itemsToCheck))) {
+          res.status(403).json({ error: "You do not have edit permission for this account or portfolio" });
+          return;
         }
     }
 
@@ -582,8 +675,8 @@ router.delete("/:table", async (req: AuthRequest, res) => {
     res.json({ success: true });
     return;
   } catch (err: any) {
-    res.status(500).json({ error: err.message });
-    return;
+    logger.error(err, `DELETE /db/${req.params.table} failed`);
+    res.status(500).json({ error: "Internal Server Error" });
   }
 });
 

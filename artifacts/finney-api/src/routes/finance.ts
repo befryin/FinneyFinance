@@ -57,14 +57,19 @@ router.post("/portfolios", async (req: AuthRequest, res) => {
 
 // Accounts
 router.get("/accounts", async (req: AuthRequest, res) => {
-  const allAccts = await db.select().from(accounts);
-  
-  let filtered = allAccts;
-  if (req.user?.role !== "admin") {
-    const perms = await db.select().from(accountPermissions).where(eq(accountPermissions.userId, req.user!.id));
-    const allowedIds = perms.map(p => p.accountId);
-    filtered = allAccts.filter(a => allowedIds.includes(a.id));
-  }
+  try {
+    let filtered;
+    if (req.user?.role === "admin") {
+      filtered = await db.select().from(accounts);
+    } else {
+      const perms = await db.select().from(accountPermissions).where(eq(accountPermissions.userId, req.user!.id));
+      const allowedIds = perms.map(p => p.accountId);
+      if (allowedIds.length === 0) {
+        res.json([]);
+        return;
+      }
+      filtered = await db.select().from(accounts).where(inArray(accounts.id, allowedIds));
+    }
 
   const accountIds = filtered.map(a => a.id);
   if (accountIds.length === 0) {
@@ -149,6 +154,10 @@ router.get("/accounts", async (req: AuthRequest, res) => {
   }));
 
   res.json(enriched);
+  } catch (err: any) {
+    logger.error(err, "GET /accounts failed");
+    res.status(500).json({ error: "Internal Server Error" });
+  }
 });
 
 router.post("/accounts", async (req: AuthRequest, res) => {
@@ -329,9 +338,7 @@ router.post("/transaction-types/:id/reassign-and-delete", async (req: AuthReques
         .where(eq(transactions.type, typeToDelete.name));
         
       // Recalculate holdings for affected accounts
-      for (const accId of affectedAccountIds) {
-        await recalculateAccountHoldings(accId);
-      }
+      await Promise.all(affectedAccountIds.map(accId => recalculateAccountHoldings(accId)));
     } else {
       // Check if there are any transactions using this type
       const existingTxs = await db.select().from(transactions).where(eq(transactions.type, typeToDelete.name)).limit(1);
@@ -345,7 +352,8 @@ router.post("/transaction-types/:id/reassign-and-delete", async (req: AuthReques
     await db.delete(transactionTypes).where(eq(transactionTypes.id, typeId));
     res.json({ success: true });
   } catch (err: any) {
-    res.status(500).json({ error: err.message });
+    logger.error(err, "DELETE /transaction-types/:id failed");
+    res.status(500).json({ error: "Internal Server Error" });
   }
 });
 
@@ -691,7 +699,8 @@ router.post("/securities/:id/update-allocation", async (req: AuthRequest, res) =
       geographicWeightings: updatedSec?.geographicWeightings ? JSON.parse(updatedSec.geographicWeightings) : null
     });
   } catch (err: any) {
-    res.status(500).json({ error: err.message });
+    logger.error(err, "GET /securities/:id/historical-performance failed");
+    res.status(500).json({ error: "Internal Server Error" });
   }
 });
 
@@ -743,13 +752,10 @@ router.post("/securities/merge", async (req: AuthRequest, res) => {
     await db.delete(holdings).where(eq(holdings.securityId, sourceId));
     await db.delete(holdings).where(eq(holdings.securityId, destinationId));
 
-    for (const accountId of affectedAccounts) {
-      await recalculateAccountHoldings(accountId);
-    }
-
     res.json({ success: true });
   } catch (err: any) {
-    res.status(500).json({ error: err.message });
+    logger.error(err, "POST /securities/merge failed");
+    res.status(500).json({ error: "Internal Server Error" });
   }
 });
 
@@ -817,9 +823,7 @@ router.post("/securities/:id/update-security-info", async (req: AuthRequest, res
       }
 
       // Recalculate holdings for all affected accounts to ensure averages, shares etc. are updated
-      for (const accId of affectedAccountIds) {
-        await recalculateAccountHoldings(accId);
-      }
+      await Promise.all(affectedAccountIds.map(accId => recalculateAccountHoldings(accId)));
     } else {
       // STANDARD RENAME / UPDATE CASE
       const updateObj: any = {
@@ -836,9 +840,7 @@ router.post("/securities/:id/update-security-info", async (req: AuthRequest, res
       // Recalculate holdings for any accounts that hold this security to make sure names, symbols and totals sync up properly.
       const affectedTxs = await db.select({ accountId: transactions.accountId }).from(transactions).where(eq(transactions.securityId, id));
       const affectedAccountIds = [...new Set(affectedTxs.map(t => t.accountId))];
-      for (const accId of affectedAccountIds) {
-        await recalculateAccountHoldings(accId);
-      }
+      await Promise.all(affectedAccountIds.map(accId => recalculateAccountHoldings(accId)));
     }
 
     const finalSec = await db.select().from(securities).where(eq(securities.id, finalSecurityId)).get();
@@ -848,7 +850,8 @@ router.post("/securities/:id/update-security-info", async (req: AuthRequest, res
       security: finalSec
     });
   } catch (err: any) {
-    res.status(500).json({ error: err.message });
+    logger.error(err, "POST /securities/:id/update-security-info failed");
+    res.status(500).json({ error: "Internal Server Error" });
   }
 });
 

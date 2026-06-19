@@ -4,13 +4,9 @@ import { eq } from "drizzle-orm";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import crypto from "crypto";
-import { requireAuth } from "../middlewares/auth";
+import { requireAuth, JWT_SECRET } from "../middlewares/auth";
 
 const router = Router();
-const JWT_SECRET = process.env.JWT_SECRET as string;
-if (!JWT_SECRET) {
-  throw new Error("JWT_SECRET environment variable is required but was not provided.");
-}
 
 router.post("/register", async (req, res) => {
   const { username, password } = req.body;

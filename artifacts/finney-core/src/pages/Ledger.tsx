@@ -20,7 +20,7 @@ import { Badge } from '@/components/ui/badge';
 import { MathInput } from '@/components/MathInput';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Command, CommandInput, CommandList, CommandEmpty, CommandGroup, CommandItem } from '@/components/ui/command';
-import { cn } from '@/lib/utils';
+import { cn, isFutureDate, getDaysDiff as getDaysDiffUtils, hasEditAccessForAccount as hasEditAccess } from '@/lib/utils';
 import { Checkbox } from '@/components/ui/checkbox';
 import { SearchableSelect } from '@/components/SearchableSelect';
 import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet';
@@ -98,17 +98,7 @@ function getAccountBgColor(accountId: string): string {
   return `hsla(${hue}, 65%, 50%, 0.05)`;
 }
 
-function isFutureDate(dateStr: string): boolean {
-  if (!dateStr) return false;
-  const today = new Date();
-  const year = today.getFullYear();
-  const month = String(today.getMonth() + 1).padStart(2, '0');
-  const day = String(today.getDate()).padStart(2, '0');
-  const todayStr = `${year}-${month}-${day}`;
-  
-  const d = dateStr.split('T')[0];
-  return d > todayStr;
-}
+
 
 export default function Ledger() {
   const { toast } = useToast();
@@ -225,9 +215,7 @@ export default function Ledger() {
   const [filterInitialized, setFilterInitialized] = useState(false);
 
   const hasEditAccessForAccount = (accountId: string) => {
-    if (user?.role === 'admin') return true;
-    const perm = accountPermissions.find(p => p.accountId === accountId);
-    return perm?.permissionLevel === 'edit';
+    return hasEditAccess(accountId, user, accountPermissions);
   };
 
   const accounts = accountsQuery.data || [];
@@ -684,13 +672,7 @@ export default function Ledger() {
     setPage(0);
   }, [sortCol]);
 
-  const getDaysDiff = useCallback((d1Str: string, d2Str: string): number => {
-    const d1 = new Date(d1Str);
-    const d2 = new Date(d2Str);
-    if (isNaN(d1.getTime()) || isNaN(d2.getTime())) return 999;
-    const diffTime = Math.abs(d1.getTime() - d2.getTime());
-    return diffTime / (1000 * 60 * 60 * 24);
-  }, []);
+  const getDaysDiff = useCallback(getDaysDiffUtils, []);
 
   const isPayeeMatch = useCallback((p1: string, p2: string): boolean => {
     const s1 = p1.toLowerCase().trim();

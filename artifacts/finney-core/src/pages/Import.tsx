@@ -15,9 +15,8 @@ import { useToast } from '@/hooks/use-toast';
 import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useAssetCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useTransactionTypes, useAccountPermissions } from '../hooks/useFinanceData';
 import { useAuth } from '../contexts/AuthContext';
 import { useQueryClient } from '@tanstack/react-query';
-import { cn } from '@/lib/utils';
-import { searchSymbols, inferAssetAllocations, type SearchResult } from '@/lib/marketData';
-import { generateId } from '@/lib/utils';
+import { cn, generateId, getDaysDiff as getDaysDiffUtils, hasEditAccessForAccount as hasEditAccess } from '@/lib/utils';
+import { searchSymbols, inferAssetAllocations, type SearchResult } from '../lib/marketData';
 import { apiFetch } from '@/lib/api';
 import { Link, useLocation } from 'wouter';
 import { SearchableSelect } from '@/components/SearchableSelect';
@@ -185,9 +184,7 @@ export default function ImportPage() {
   const accountPermissions = accountPermissionsQuery.data || [];
 
   const hasEditAccessForAccount = (accountId: string) => {
-    if (user?.role === 'admin') return true;
-    const perm = accountPermissions.find(p => p.accountId === accountId);
-    return perm?.permissionLevel === 'edit';
+    return hasEditAccess(accountId, user, accountPermissions);
   };
 
   const accountsData = useAccounts().data || [];
@@ -228,13 +225,7 @@ export default function ImportPage() {
   const [selectedRowIndices, setSelectedRowIndices] = useState<Set<number>>(new Set());
   const [lastInitializedKey, setLastInitializedKey] = useState('');
 
-  const getDaysDiff = useCallback((d1Str: string, d2Str: string): number => {
-    const d1 = new Date(d1Str);
-    const d2 = new Date(d2Str);
-    if (isNaN(d1.getTime()) || isNaN(d2.getTime())) return 999;
-    const diffTime = Math.abs(d1.getTime() - d2.getTime());
-    return diffTime / (1000 * 60 * 60 * 24);
-  }, []);
+  const getDaysDiff = useCallback(getDaysDiffUtils, []);
 
   const processedRowsWithDuplicateStatus = useMemo(() => {
     if (!selectedAccountId || !accountTransactions.length) {

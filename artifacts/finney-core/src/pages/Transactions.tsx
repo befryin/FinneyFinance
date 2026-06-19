@@ -20,7 +20,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
-import { cn } from '@/lib/utils';
+import { cn, isFutureDate, hasEditAccessForAccount as hasEditAccess } from '@/lib/utils';
 import { SearchableSelect } from '@/components/SearchableSelect';
 import { MultiSelect } from '@/components/MultiSelect';
 
@@ -54,17 +54,7 @@ const blankForm = (): TxForm => ({
   transferAccountId: '', transferTransactionId: '',
 });
 
-function isFutureDate(dateStr: string): boolean {
-  if (!dateStr) return false;
-  const today = new Date();
-  const year = today.getFullYear();
-  const month = String(today.getMonth() + 1).padStart(2, '0');
-  const day = String(today.getDate()).padStart(2, '0');
-  const todayStr = `${year}-${month}-${day}`;
-  
-  const d = dateStr.split('T')[0];
-  return d > todayStr;
-}
+
 
 export default function Transactions() {
   const { toast } = useToast();
@@ -140,9 +130,7 @@ export default function Transactions() {
   const accountPermissions = accountPermissionsQuery.data || [];
 
   const hasEditAccessForAccount = (accountId: string) => {
-    if (user?.role === 'admin') return true;
-    const perm = accountPermissions.find(p => p.accountId === accountId);
-    return perm?.permissionLevel === 'edit';
+    return hasEditAccess(accountId, user, accountPermissions);
   };
 
   const accounts = accountsQuery.data || [];

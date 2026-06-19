@@ -15,6 +15,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
+import { hasEditAccessForAccount as hasEditAccess } from '@/lib/utils';
 
 const FINANCE_ACCOUNT_TYPES = ['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit', 'Expenses'] as const;
 
@@ -38,9 +39,7 @@ export default function BankingAccounts() {
   const accountPermissions = accountPermissionsQuery.data || [];
 
   const hasEditAccessForAccount = (accountId: string) => {
-    if (user?.role === 'admin') return true;
-    const perm = accountPermissions.find(p => p.accountId === accountId);
-    return perm?.permissionLevel === 'edit';
+    return hasEditAccess(accountId, user, accountPermissions);
   };
 
   const allAccounts = useAccounts().data || [];

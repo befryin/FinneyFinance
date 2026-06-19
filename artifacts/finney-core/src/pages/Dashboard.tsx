@@ -15,7 +15,8 @@ import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { useQueryClient } from '@tanstack/react-query';
 import { refreshAllPrices, fetchQuotes, fetchHistoricalPrices } from '@/lib/marketData';
-import { cn } from '@/lib/utils';
+import { cn, isFutureDate } from '@/lib/utils';
+import { usePortfolioBlur } from '../hooks/usePortfolioBlur';
 import { useToast } from '@/hooks/use-toast';
 import { BenchmarkChart } from '@/components/BenchmarkChart';
 import {
@@ -32,18 +33,6 @@ import { useShowFullNumbers } from '@/hooks/useShowFullNumbers';
 
 const CHART_COLORS = ['#10b981', '#3b82f6', '#f59e0b', '#8b5cf6', '#ef4444', '#06b6d4', '#ec4899'];
 
-function isFutureDate(dateStr: string): boolean {
-  if (!dateStr) return false;
-  const today = new Date();
-  const year = today.getFullYear();
-  const month = String(today.getMonth() + 1).padStart(2, '0');
-  const day = String(today.getDate()).padStart(2, '0');
-  const todayStr = `${year}-${month}-${day}`;
-  
-  const d = dateStr.split('T')[0];
-  return d > todayStr;
-}
-
 export default function Dashboard() {
   const { timeAgo, updateRefreshTime } = useRefreshTimer();
   const { toast } = useToast();
@@ -53,32 +42,7 @@ export default function Dashboard() {
   const [selectedAccountIds, setSelectedAccountIds] = useState<string[]>([]);
   const [selectedOwnerships, setSelectedOwnerships] = useState<string[]>([]);
   const { user } = useAuth();
-  const [isBlurred, setIsBlurred] = useState(true);
-
-  useEffect(() => {
-    if (!user) return;
-    const remember = localStorage.getItem(`finney_${user.id}_remember_blur_state`) === 'true';
-    if (remember) {
-      const saved = localStorage.getItem(`finney_${user.id}_hide_portfolio_values`);
-      setIsBlurred(saved !== 'false');
-    } else {
-      setIsBlurred(true);
-    }
-  }, [user]);
-
-  const toggleBlur = () => {
-    setIsBlurred(prev => {
-      const nextVal = !prev;
-      if (!user) return nextVal;
-      const remember = localStorage.getItem(`finney_${user.id}_remember_blur_state`) === 'true';
-      if (remember) {
-        localStorage.setItem(`finney_${user.id}_hide_portfolio_values`, String(nextVal));
-      } else {
-        localStorage.removeItem(`finney_${user.id}_hide_portfolio_values`);
-      }
-      return nextVal;
-    });
-  };
+  const { isBlurred, toggleBlur } = usePortfolioBlur(user);
 
   // FX state
   const [usdCadRate, setUsdCadRate] = useState<number | null>(null);

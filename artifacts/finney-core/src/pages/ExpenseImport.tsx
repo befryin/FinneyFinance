@@ -15,7 +15,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useQueryClient } from '@tanstack/react-query';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { cn } from '@/lib/utils';
+import { cn, getDaysDiff as getDaysDiffUtils, hasEditAccessForAccount as hasEditAccess } from '@/lib/utils';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useLocation } from 'wouter';
 import { SearchableSelect } from '@/components/SearchableSelect';
@@ -95,9 +95,7 @@ export default function ExpenseImport() {
   const { user } = useAuth();
 
   const hasEditAccessForAccount = (accountId: string) => {
-    if (user?.role === 'admin') return true;
-    const perm = accountPermissions.find(p => p.accountId === accountId);
-    return perm?.permissionLevel === 'edit';
+    return hasEditAccess(accountId, user, accountPermissions);
   };
 
   const accounts = useAccounts().data || [];
@@ -325,13 +323,7 @@ export default function ExpenseImport() {
   const [lastInitializedKey, setLastInitializedKey] = useState('');
 
   // Days difference helper
-  const getDaysDiff = useCallback((d1Str: string, d2Str: string): number => {
-    const d1 = new Date(d1Str);
-    const d2 = new Date(d2Str);
-    if (isNaN(d1.getTime()) || isNaN(d2.getTime())) return 999;
-    const diffTime = Math.abs(d1.getTime() - d2.getTime());
-    return diffTime / (1000 * 60 * 60 * 24);
-  }, []);
+  const getDaysDiff = useCallback(getDaysDiffUtils, []);
 
   // Payee match helper
   const isPayeeMatch = useCallback((p1: string, p2: string): boolean => {

@@ -125,7 +125,10 @@ function getPublisherScore(publisher: string) {
 }
 
 async function fetchNewsData(customFeeds?: { url: string, publisher: string }[]): Promise<any[]> {
-  const rssParser = new Parser({ timeout: 5000 });
+  const rssParser = new Parser({
+    headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36' },
+    timeout: 5000
+  });
   const allNews: any[] = [];
   const feedsToUse = (customFeeds && customFeeds.length > 0) ? customFeeds : RSS_FEEDS;
 

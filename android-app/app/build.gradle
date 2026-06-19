@@ -14,10 +14,22 @@ android {
         versionName "1.0"
     }
 
+    signingConfigs {
+        release {
+            // Path relative to the app/ directory
+            storeFile file("../finney-release.jks")
+            storePassword System.getenv("FINNEY_RELEASE_STORE_PASSWORD") ?: ""
+            keyAlias System.getenv("FINNEY_RELEASE_KEY_ALIAS") ?: "finney-alias"
+            keyPassword System.getenv("FINNEY_RELEASE_KEY_PASSWORD") ?: ""
+        }
+    }
+
     buildTypes {
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            // Apply signing configuration automatically
+            signingConfig signingConfigs.release
         }
     }
     compileOptions {

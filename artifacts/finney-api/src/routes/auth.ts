@@ -4,7 +4,8 @@ import { eq } from "drizzle-orm";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import crypto from "crypto";
-import { requireAuth, JWT_SECRET } from "../middlewares/auth";
+import { requireAuth } from "../middlewares/auth";
+import { JWT_SECRET } from "../lib/config";
 
 const router = Router();
 

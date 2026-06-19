@@ -25,6 +25,12 @@ RUN pnpm install
 COPY . .
 RUN pnpm --filter @workspace/finney-api... run build
 
+# Create data directory and change ownership of the application directory
+RUN mkdir -p /app/data && chown -R node:node /app
+
+# Run as non-root user
+USER node
+
 EXPOSE 3030
 ENV PORT=3030
 ENV NODE_ENV=production

@@ -302,7 +302,7 @@ router.post("/accounts/:accountId/clear-transactions", async (req: AuthRequest, 
     res.json({ success: true });
   } catch (err: any) {
     logger.error(`Failed to clear transactions for account ${accountId}: ${err.message}`);
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: "Internal Server Error" });
   }
 });
 
@@ -930,7 +930,8 @@ router.get("/securities/:id/fmp-raw-data", async (req: AuthRequest, res) => {
     }
     res.json(data);
   } catch (err: any) {
-    res.status(500).json({ error: err.message });
+    logger.error({ err }, "Error in GET /securities/fmp-data");
+    res.status(500).json({ error: "Internal Server Error" });
   }
 });
 
@@ -947,7 +948,8 @@ router.post("/securities/:id/refresh-profile-cache", async (req: AuthRequest, re
     await fetchAndSaveFmpData(id);
     res.json({ success: true });
   } catch (err: any) {
-    res.status(500).json({ error: err.message });
+    logger.error({ err, id }, "Error in POST /securities/:id/refresh-profile-cache");
+    res.status(500).json({ error: "Internal Server Error" });
   }
 });
 
@@ -958,7 +960,8 @@ router.post("/securities/:id/refresh-fmp-data", async (req: AuthRequest, res) =>
     await fetchAndSaveFmpData(id);
     res.json({ success: true });
   } catch (err: any) {
-    res.status(500).json({ error: err.message });
+    logger.error({ err, id }, "Error in POST /securities/:id/refresh-fmp-data");
+    res.status(500).json({ error: "Internal Server Error" });
   }
 });
 
@@ -987,7 +990,8 @@ router.get("/securities/:id/yahoo-raw-data", async (req: AuthRequest, res) => {
     });
     res.json(data);
   } catch (err: any) {
-    res.status(500).json({ error: err.message });
+    logger.error({ err, id }, "Error in GET /securities/:id/yahoo-raw-data");
+    res.status(500).json({ error: "Internal Server Error" });
   }
 });
 
@@ -998,7 +1002,8 @@ router.post("/securities/:id/refresh-yahoo-data", async (req: AuthRequest, res) 
     await fetchAndSaveYahooData(id);
     res.json({ success: true });
   } catch (err: any) {
-    res.status(500).json({ error: err.message });
+    logger.error({ err, id }, "Error in POST /securities/:id/refresh-yahoo-data");
+    res.status(500).json({ error: "Internal Server Error" });
   }
 });
 
@@ -1458,7 +1463,7 @@ router.post("/accounts/:accountId/apply-cds-ledger", async (req: AuthRequest, re
     });
   } catch (err: any) {
     logger.error(`Error applying CDS tax adjustments to ledger: ${err.message}`);
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: "Internal Server Error" });
   }
 });
 

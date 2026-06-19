@@ -2,6 +2,7 @@ import { Router, type IRouter } from "express";
 import { requireAuth } from "../middlewares/auth";
 import { db, appSettings } from "@workspace/db";
 import { computeAllowedDomains } from "../lib/domains";
+import { logger } from "../lib/logger";
 
 const router: IRouter = Router();
 
@@ -66,8 +67,9 @@ router.get("/proxy-file", requireAuth, async (req, res) => {
     const arrayBuffer = await r.arrayBuffer();
     const buffer = Buffer.from(arrayBuffer);
     res.send(buffer);
-  } catch (e) {
-    res.status(500).json({ error: (e as Error).message });
+  } catch (err: any) {
+    logger.error({ err, target }, "Error in proxy-file endpoint");
+    res.status(500).json({ error: "Internal Server Error" });
   }
 });
 

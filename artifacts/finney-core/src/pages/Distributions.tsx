@@ -113,6 +113,7 @@ export default function Distributions() {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          'Authorization': `Bearer ${localStorage.getItem('finney_token')}`
         },
         body: JSON.stringify({ pdfDirectory: pdfDirectory.trim() }),
       });
@@ -179,6 +180,7 @@ export default function Distributions() {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          'Authorization': `Bearer ${localStorage.getItem('finney_token')}`
         },
         body: JSON.stringify({ ticker, year }),
       });
@@ -376,7 +378,11 @@ export default function Distributions() {
     setFetching(true);
     setFetchedPreview([]);
     try {
-      const res = await fetch(`/api/proxy-file?url=${encodeURIComponent(url)}`);
+      const res = await fetch(`/api/proxy-file?url=${encodeURIComponent(url)}`, {
+        headers: {
+          'Authorization': `Bearer ${localStorage.getItem('finney_token')}`
+        }
+      });
       if (!res.ok) throw new Error(`Failed to fetch file (HTTP ${res.status})`);
       const blob = await res.blob();
       const file = new File([blob], "downloaded.xlsx", { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });

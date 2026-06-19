@@ -11,7 +11,11 @@ export type SearchResult = { symbol: string; shortname: string; exchange: string
 export async function searchSymbols(query: string): Promise<SearchResult[]> {
   if (!query.trim()) return [];
   try {
-    const res = await fetch(`/api/search?q=${encodeURIComponent(query)}`);
+    const res = await fetch(`/api/search?q=${encodeURIComponent(query)}`, {
+      headers: {
+        'Authorization': `Bearer ${localStorage.getItem('finney_token')}`
+      }
+    });
     if (!res.ok) return [];
     const data = await res.json();
     return data.results || [];
@@ -24,7 +28,11 @@ export async function fetchQuotes(symbols: string[], forceRefresh?: boolean): Pr
   if (symbols.length === 0) return [];
   try {
     const url = apiUrl(`quotes?symbols=${encodeURIComponent(symbols.join(','))}${forceRefresh ? '&refresh=true' : ''}`);
-    const res = await fetch(url);
+    const res = await fetch(url, {
+      headers: {
+        'Authorization': `Bearer ${localStorage.getItem('finney_token')}`
+      }
+    });
     if (!res.ok) throw new Error(`Quote fetch failed: ${res.status}`);
     const data = await res.json() as { quotes: Quote[] };
     return data.quotes;
@@ -121,6 +129,11 @@ export async function fetchHistoricalPrices(
   try {
     const res = await fetch(
       apiUrl(`history?symbols=${encodeURIComponent(symbols.join(','))}&period=${period}`),
+      {
+        headers: {
+          'Authorization': `Bearer ${localStorage.getItem('finney_token')}`
+        }
+      }
     );
     if (!res.ok) throw new Error(`History fetch failed: ${res.status}`);
     const data = await res.json() as { prices: HistoricalPrices };

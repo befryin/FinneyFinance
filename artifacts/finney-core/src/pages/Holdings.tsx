@@ -1051,7 +1051,11 @@ export default function Holdings() {
     setLoadingNews(true);
     try {
       const cleanSymbol = symbol.split('.')[0]; // remove .TO or .V for Google News
-      const res = await fetch(`/api/markets/news/${encodeURIComponent(cleanSymbol)}`);
+      const res = await fetch(`/api/markets/news/${encodeURIComponent(cleanSymbol)}`, {
+        headers: {
+          'Authorization': `Bearer ${localStorage.getItem('finney_token')}`
+        }
+      });
       const data = await res.json();
       setSymbolNews(data.news || []);
     } catch (err) {

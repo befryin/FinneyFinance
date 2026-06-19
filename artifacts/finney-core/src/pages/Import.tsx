@@ -412,6 +412,7 @@ export default function ImportPage() {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          'Authorization': `Bearer ${localStorage.getItem('finney_token')}`
         },
         body: JSON.stringify({ directory: pdfDirectory.trim() }),
       });

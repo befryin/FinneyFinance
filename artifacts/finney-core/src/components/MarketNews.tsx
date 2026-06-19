@@ -63,7 +63,11 @@ export function MarketNews({
         }
 
         const url = `/api/markets/news?${query.toString()}`;
-        const res = await fetch(url);
+        const res = await fetch(url, {
+          headers: {
+            'Authorization': `Bearer ${localStorage.getItem('finney_token')}`
+          }
+        });
         const data = await res.json();
         setNews(data.news || []);
         setLastFetched(new Date());
@@ -99,7 +103,11 @@ export function MarketNews({
           query.append('feeds', JSON.stringify([feed]));
           
           const url = `/api/markets/news?${query.toString()}`;
-          const res = await fetch(url);
+          const res = await fetch(url, {
+            headers: {
+              'Authorization': `Bearer ${localStorage.getItem('finney_token')}`
+            }
+          });
           const data = await res.json();
           
           if (data.news && data.news.length > 0) {

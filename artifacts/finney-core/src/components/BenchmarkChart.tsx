@@ -73,7 +73,12 @@ export function BenchmarkChart({ positions, cashTotal, allocationData }: Props) 
         const interval = getIntervalForPeriod(period);
         const res = await fetch(
           `/api/chart?symbols=${encodeURIComponent(allSymbols.join(','))}&period=${period}&interval=${interval}`,
-          { signal: ctrl.signal },
+          { 
+            signal: ctrl.signal,
+            headers: {
+              'Authorization': `Bearer ${localStorage.getItem('finney_token')}`
+            }
+          },
         );
         if (!res.ok) return;
         const data = await res.json() as ChartApiResponse;

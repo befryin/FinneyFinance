@@ -43,7 +43,11 @@ export function MarketOverview({ refreshTrigger = 0 }: { refreshTrigger?: number
         const url = refreshTrigger > 0
           ? '/api/markets/overview?refresh=true'
           : '/api/markets/overview';
-        const res = await fetch(url);
+        const res = await fetch(url, {
+          headers: {
+            'Authorization': `Bearer ${localStorage.getItem('finney_token')}`
+          }
+        });
         const data = await res.json();
         setMarkets(data.markets || []);
       } catch (err) {

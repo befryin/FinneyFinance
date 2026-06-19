@@ -1,5 +1,6 @@
 import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useAssetCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useAppSettings } from '../hooks/useFinanceData';
 import { useState, useEffect, useCallback, useMemo } from 'react';
+import QueryErrorState from '@/components/QueryErrorState';
 import { useAuth } from '../contexts/AuthContext';
 import { useRefreshTimer } from '../hooks/useRefreshTimer';
 import { db } from '@/lib/db';
@@ -464,6 +465,33 @@ export default function Dashboard() {
         <RefreshCw className="h-6 w-6 animate-spin text-primary" />
         <span>{loadingMsg}</span>
       </div>
+    );
+  }
+
+  const isError = portfoliosQuery.isError ||
+                  accountsQuery.isError ||
+                  holdingsQuery.isError ||
+                  securitiesQuery.isError ||
+                  assetCategoriesQuery.isError ||
+                  pricesQuery.isError ||
+                  allTransactionsQuery.isError;
+
+  const handleRetry = () => {
+    portfoliosQuery.refetch();
+    accountsQuery.refetch();
+    holdingsQuery.refetch();
+    securitiesQuery.refetch();
+    assetCategoriesQuery.refetch();
+    pricesQuery.refetch();
+    allTransactionsQuery.refetch();
+  };
+
+  if (isError) {
+    return (
+      <QueryErrorState
+        title="Failed to Load Dashboard Data"
+        onRetry={handleRetry}
+      />
     );
   }
 

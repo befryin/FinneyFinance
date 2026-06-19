@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { defaultRssFeeds } from './RssFeedSettings';
 import { useAppSettings } from '../hooks/useFinanceData';
+import DOMPurify from 'dompurify';
 
 export type NewsItem = {
   uuid: string;
@@ -240,7 +241,7 @@ export function MarketNews({
                       {item.title}
                     </div>
                     {item.snippet && (
-                      <div className="text-xs text-muted-foreground line-clamp-2 leading-relaxed" dangerouslySetInnerHTML={{ __html: item.snippet.substring(0, 150) + (item.snippet.length > 150 ? '...' : '') }} />
+                      <div className="text-xs text-muted-foreground line-clamp-2 leading-relaxed" dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(item.snippet.substring(0, 150) + (item.snippet.length > 150 ? '...' : '')) }} />
                     )}
                   </button>
                 );

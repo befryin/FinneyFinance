@@ -1,5 +1,6 @@
 import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useAssetCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useAppSettings } from '../hooks/useFinanceData';
 import { SearchableSelect } from '@/components/SearchableSelect';
+import QueryErrorState from '@/components/QueryErrorState';
 import { useState, useMemo, useEffect, Fragment } from 'react';
 import { useLocation } from 'wouter';
 import { useRefreshTimer } from '../hooks/useRefreshTimer';
@@ -680,6 +681,34 @@ export default function OverviewDashboard() {
     };
   }, [selectedCategory, bankingData, accMap]);
 
+  const isError = portfoliosQuery.isError ||
+                  accountsQuery.isError ||
+                  holdingsQuery.isError ||
+                  securitiesQuery.isError ||
+                  pricesQuery.isError ||
+                  contributionsQuery.isError ||
+                  categoriesQuery.isError ||
+                  ledgerTxQuery.isError ||
+                  ledgerSplitsQuery.isError ||
+                  allTransactionsQuery.isError ||
+                  appSettingsQuery.isError ||
+                  assetCategoriesQuery.isError;
+
+  const handleRetry = () => {
+    portfoliosQuery.refetch();
+    accountsQuery.refetch();
+    holdingsQuery.refetch();
+    securitiesQuery.refetch();
+    pricesQuery.refetch();
+    contributionsQuery.refetch();
+    categoriesQuery.refetch();
+    ledgerTxQuery.refetch();
+    ledgerSplitsQuery.refetch();
+    allTransactionsQuery.refetch();
+    appSettingsQuery.refetch();
+    assetCategoriesQuery.refetch();
+  };
+
   if (isLoading) {
     let loadingMsg = "Loading finance data...";
     if (portfoliosQuery.isLoading) loadingMsg = "Loading portfolios...";
@@ -697,6 +726,15 @@ export default function OverviewDashboard() {
         <RefreshCw className="h-6 w-6 animate-spin text-primary" />
         <span>{loadingMsg}</span>
       </div>
+    );
+  }
+
+  if (isError) {
+    return (
+      <QueryErrorState
+        title="Failed to Load Dashboard Data"
+        onRetry={handleRetry}
+      />
     );
   }
 

@@ -3,6 +3,7 @@ import { fetchQuotes, searchSymbols } from '../lib/marketData';
 import { useFormDraft } from '../hooks/useFormDraft';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState, useMemo, useEffect, useCallback } from 'react';
+import QueryErrorState from '@/components/QueryErrorState';
 import { db, type Transaction } from '@/lib/db';
 import { formatCurrency } from '@/lib/csvUtils';
 import { apiFetch } from '@/lib/api';
@@ -857,6 +858,31 @@ export default function Transactions() {
 
   if (isLoading) {
     return <div className="p-8 flex justify-center"><RefreshCw className="h-6 w-6 animate-spin text-muted-foreground" /></div>;
+  }
+
+  const isError = accountsQuery.isError ||
+                  securitiesQuery.isError ||
+                  allTxQuery.isError ||
+                  txTypesQuery.isError ||
+                  assetCategoriesQuery.isError ||
+                  accountPermissionsQuery.isError;
+
+  const handleRetry = () => {
+    accountsQuery.refetch();
+    securitiesQuery.refetch();
+    allTxQuery.refetch();
+    txTypesQuery.refetch();
+    assetCategoriesQuery.refetch();
+    accountPermissionsQuery.refetch();
+  };
+
+  if (isError) {
+    return (
+      <QueryErrorState
+        title="Failed to Load Transactions Data"
+        onRetry={handleRetry}
+      />
+    );
   }
 
   const isAnyFilterActive = accountFilter.length > 0 || securityFilter.length > 0 || typeFilter.length > 0 || yearFilter !== 'all' || minAmount || maxAmount || startDate || endDate || search || statusFilter !== 'all';

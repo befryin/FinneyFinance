@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import QueryErrorState from '@/components/QueryErrorState';
 import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useAssetCategories, useAppSettings } from '../hooks/useFinanceData';
 import { db, type Security, type Holding, type Account } from '@/lib/db';
 import { formatCurrency, formatPercent } from '@/lib/csvUtils';
@@ -734,6 +735,31 @@ export default function TargetAllocation() {
         <RefreshCw className="h-6 w-6 animate-spin text-primary" />
         <span>{loadingMsg}</span>
       </div>
+    );
+  }
+
+  const isError = portfoliosQuery.isError ||
+                  accountsQuery.isError ||
+                  holdingsQuery.isError ||
+                  securitiesQuery.isError ||
+                  pricesQuery.isError ||
+                  assetCategoriesQuery.isError;
+
+  const handleRetry = () => {
+    portfoliosQuery.refetch();
+    accountsQuery.refetch();
+    holdingsQuery.refetch();
+    securitiesQuery.refetch();
+    pricesQuery.refetch();
+    assetCategoriesQuery.refetch();
+  };
+
+  if (isError) {
+    return (
+      <QueryErrorState
+        title="Failed to Load Rebalancing Data"
+        onRetry={handleRetry}
+      />
     );
   }
 

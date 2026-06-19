@@ -1,5 +1,6 @@
 import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useAppSettings, useAssetCategories } from '../hooks/useFinanceData';
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import QueryErrorState from '@/components/QueryErrorState';
 import { useAuth } from '../contexts/AuthContext';
 import { useRefreshTimer } from '../hooks/useRefreshTimer';
 import { useQueryClient } from '@tanstack/react-query';
@@ -1340,6 +1341,35 @@ export default function Holdings() {
         <RefreshCw className="h-6 w-6 animate-spin text-primary" />
         <span>{loadingMsg}</span>
       </div>
+    );
+  }
+
+  const isError = portfoliosQuery.isError ||
+                  accountsQuery.isError ||
+                  holdingsQuery.isError ||
+                  securitiesQuery.isError ||
+                  pricesQuery.isError ||
+                  appSettingsQuery.isError ||
+                  assetCategoriesQuery.isError ||
+                  allTransactionsQuery.isError;
+
+  const handleRetry = () => {
+    portfoliosQuery.refetch();
+    accountsQuery.refetch();
+    holdingsQuery.refetch();
+    securitiesQuery.refetch();
+    pricesQuery.refetch();
+    appSettingsQuery.refetch();
+    assetCategoriesQuery.refetch();
+    allTransactionsQuery.refetch();
+  };
+
+  if (isError) {
+    return (
+      <QueryErrorState
+        title="Failed to Load Holdings Data"
+        onRetry={handleRetry}
+      />
     );
   }
 

@@ -1,11 +1,12 @@
 import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useAccountPermissions, useAppSettings, useLedgerRecurringTransactions } from '../hooks/useFinanceData';
 import { useFormDraft } from '../hooks/useFormDraft';
 import { useAuth } from '../contexts/AuthContext';
+import QueryErrorState from '@/components/QueryErrorState';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState, useMemo, useEffect, useCallback } from 'react';
 import { db, type LedgerTransaction, type LedgerSplit, type LedgerRecurringTransaction } from '@/lib/db';
 import { formatCurrency } from '@/lib/csvUtils';
-import { Plus, Pencil, Trash2, ReceiptText, ArrowRightLeft, Search, Filter, ChevronDown, ChevronUp, ArrowUpDown, SlidersHorizontal, X, Check, ChevronsUpDown, Copy, Undo2, Download, Tags, Clock, PieChart, Table, LayoutGrid } from 'lucide-react';
+import { Plus, Pencil, Trash2, ReceiptText, ArrowRightLeft, Search, Filter, ChevronDown, ChevronUp, ArrowUpDown, SlidersHorizontal, X, Check, ChevronsUpDown, Copy, Undo2, Download, Tags, Clock, PieChart, Table, LayoutGrid, RefreshCw } from 'lucide-react';
 import { Link } from 'wouter';
 import { exportCSV } from '@/lib/exportUtils';
 import { Button } from '@/components/ui/button';
@@ -186,6 +187,39 @@ export default function Ledger() {
   const accountPermissions = accountPermissionsQuery.data || [];
   const { user } = useAuth();
   const appSettingsQuery = useAppSettings();
+
+  const accountsQuery = useAccounts();
+  const categoriesQuery = useCategories();
+  const transactionsQuery = useLedgerTransactions();
+  const splitsQuery = useLedgerSplits();
+  const recurringTxsQuery = useLedgerRecurringTransactions();
+
+  const isLoading = accountPermissionsQuery.isLoading ||
+                    appSettingsQuery.isLoading ||
+                    accountsQuery.isLoading ||
+                    categoriesQuery.isLoading ||
+                    transactionsQuery.isLoading ||
+                    splitsQuery.isLoading ||
+                    recurringTxsQuery.isLoading;
+
+  const isError = accountPermissionsQuery.isError ||
+                  appSettingsQuery.isError ||
+                  accountsQuery.isError ||
+                  categoriesQuery.isError ||
+                  transactionsQuery.isError ||
+                  splitsQuery.isError ||
+                  recurringTxsQuery.isError;
+
+  const handleRetry = () => {
+    accountPermissionsQuery.refetch();
+    appSettingsQuery.refetch();
+    accountsQuery.refetch();
+    categoriesQuery.refetch();
+    transactionsQuery.refetch();
+    splitsQuery.refetch();
+    recurringTxsQuery.refetch();
+  };
+
   const localDefault = user ? (localStorage.getItem(`finney_${user.id}_default_expense_account_id`) || localStorage.getItem('finney_default_expense_account_id')) : null;
   const defaultExpenseAccountId = localDefault || appSettingsQuery.data?.defaultExpenseAccountId;
   const [filterInitialized, setFilterInitialized] = useState(false);
@@ -196,11 +230,29 @@ export default function Ledger() {
     return perm?.permissionLevel === 'edit';
   };
 
-  const accounts = useAccounts().data || [];
-  const categories = useCategories().data || [];
-  const transactions = useLedgerTransactions().data || [];
-  const splits = useLedgerSplits().data || [];
-  const recurringTxs = useLedgerRecurringTransactions().data || [];
+  const accounts = accountsQuery.data || [];
+  const categories = categoriesQuery.data || [];
+  const transactions = transactionsQuery.data || [];
+  const splits = splitsQuery.data || [];
+  const recurringTxs = recurringTxsQuery.data || [];
+
+  if (isLoading) {
+    return (
+      <div className="p-8 flex flex-col items-center justify-center gap-2 text-sm text-muted-foreground min-h-[400px] bg-[#000B18]">
+        <RefreshCw className="h-8 w-8 animate-spin text-primary" />
+        <span>Loading ledger data...</span>
+      </div>
+    );
+  }
+
+  if (isError) {
+    return (
+      <QueryErrorState
+        title="Failed to Load Ledger Data"
+        onRetry={handleRetry}
+      />
+    );
+  }
 
   const [viewMode, setViewMode] = useState<'transactions' | 'recurring'>('transactions');
   const [recurringDialog, setRecurringDialog] = useState<{ open: boolean; editing?: LedgerRecurringTransaction }>({ open: false });

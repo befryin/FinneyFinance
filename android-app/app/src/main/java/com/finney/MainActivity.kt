@@ -13,9 +13,13 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import com.google.android.material.button.MaterialButton
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
 
 class MainActivity : AppCompatActivity() {
 
@@ -25,8 +29,13 @@ class MainActivity : AppCompatActivity() {
     private lateinit var errorLayout: LinearLayout
     private lateinit var retryButton: MaterialButton
     private lateinit var settingsButton: MaterialButton
+    private lateinit var lockOverlay: LinearLayout
+    private lateinit var unlockButton: MaterialButton
 
     private var serverUrl: String = ""
+    private var useBiometric: Boolean = false
+    private var isAuthenticatedOfSession: Boolean = false
+    private var isPromptShowing: Boolean = false
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -50,6 +59,21 @@ class MainActivity : AppCompatActivity() {
         errorLayout = findViewById(R.id.errorLayout)
         retryButton = findViewById(R.id.retryButton)
         settingsButton = findViewById(R.id.settingsButton)
+        lockOverlay = findViewById(R.id.lockOverlay)
+        unlockButton = findViewById(R.id.unlockButton)
+
+        // Check if biometric authentication is available and enabled
+        val biometricManager = BiometricManager.from(this)
+        val canAuth = biometricManager.canAuthenticate(
+            BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        )
+        val isBiometricAvailable = canAuth == BiometricManager.BIOMETRIC_SUCCESS || canAuth == BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED
+        
+        useBiometric = sharedPref.getBoolean("use_biometric", true) && isBiometricAvailable
+
+        unlockButton.setOnClickListener {
+            showBiometricPrompt()
+        }
 
         // Configure WebView
         webView.settings.javaScriptEnabled = true
@@ -138,7 +162,80 @@ class MainActivity : AppCompatActivity() {
         pageProgressBar.visibility = View.GONE
     }
 
+    override fun onStart() {
+        super.onStart()
+        if (useBiometric && !isAuthenticatedOfSession) {
+            showLockOverlay()
+            showBiometricPrompt()
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (useBiometric) {
+            isAuthenticatedOfSession = false
+        }
+    }
+
+    private fun showLockOverlay() {
+        lockOverlay.visibility = View.VISIBLE
+        // Disable swipe refresh when locked
+        swipeRefreshLayout.isEnabled = false
+    }
+
+    private fun hideLockOverlay() {
+        lockOverlay.visibility = View.GONE
+        swipeRefreshLayout.isEnabled = true
+    }
+
+    private fun showBiometricPrompt() {
+        if (isPromptShowing) return
+        isPromptShowing = true
+
+        val executor = ContextCompat.getMainExecutor(this)
+        val biometricPrompt = BiometricPrompt(this, executor,
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    super.onAuthenticationError(errorCode, errString)
+                    isPromptShowing = false
+                    showLockOverlay()
+                    if (errorCode != BiometricPrompt.ERROR_USER_CANCELED && 
+                        errorCode != BiometricPrompt.ERROR_NEGATIVE_BUTTON) {
+                        Toast.makeText(this@MainActivity, errString, Toast.LENGTH_SHORT).show()
+                    }
+                }
+
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    super.onAuthenticationSucceeded(result)
+                    isPromptShowing = false
+                    isAuthenticatedOfSession = true
+                    hideLockOverlay()
+                }
+
+                override fun onAuthenticationFailed() {
+                    super.onAuthenticationFailed()
+                }
+            })
+
+        val promptInfo = BiometricPrompt.PromptInfo.Builder()
+            .setTitle("Unlock Finney")
+            .setSubtitle("Authenticate to access your portfolio")
+            .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+            .build()
+
+        try {
+            biometricPrompt.authenticate(promptInfo)
+        } catch (e: Exception) {
+            e.printStackTrace()
+            isPromptShowing = false
+            hideLockOverlay() // Bypass if it throws unexpectedly to avoid lockout
+        }
+    }
+
     override fun onBackPressed() {
+        if (useBiometric && !isAuthenticatedOfSession) {
+            return
+        }
         if (errorLayout.visibility != View.VISIBLE && webView.canGoBack()) {
             webView.goBack()
         } else {

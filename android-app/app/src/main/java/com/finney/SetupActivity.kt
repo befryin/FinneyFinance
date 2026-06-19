@@ -14,6 +14,7 @@ import com.google.android.material.textfield.TextInputEditText
 import kotlinx.coroutines.*
 import java.net.HttpURLConnection
 import java.net.URL
+import androidx.biometric.BiometricManager
 
 class SetupActivity : AppCompatActivity() {
 
@@ -22,6 +23,8 @@ class SetupActivity : AppCompatActivity() {
     private lateinit var sslSwitch: SwitchCompat
     private lateinit var connectButton: MaterialButton
     private lateinit var progressBar: ProgressBar
+    private lateinit var biometricLayout: View
+    private lateinit var biometricSwitch: SwitchCompat
 
     private val activityScope = CoroutineScope(Dispatchers.Main + Job())
 
@@ -44,6 +47,23 @@ class SetupActivity : AppCompatActivity() {
         sslSwitch = findViewById(R.id.sslSwitch)
         connectButton = findViewById(R.id.connectButton)
         progressBar = findViewById(R.id.progressBar)
+        biometricLayout = findViewById(R.id.biometricLayout)
+        biometricSwitch = findViewById(R.id.biometricSwitch)
+
+        // Check if biometric authentication is available
+        val biometricManager = BiometricManager.from(this)
+        val canAuth = biometricManager.canAuthenticate(
+            BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        )
+        val isBiometricAvailable = canAuth == BiometricManager.BIOMETRIC_SUCCESS || canAuth == BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED
+
+        if (!isBiometricAvailable) {
+            biometricLayout.visibility = View.GONE
+            biometricSwitch.isChecked = false
+        } else {
+            biometricLayout.visibility = View.VISIBLE
+            biometricSwitch.isChecked = sharedPref.getBoolean("use_biometric", true)
+        }
 
         connectButton.setOnClickListener {
             handleConnect()
@@ -83,7 +103,10 @@ class SetupActivity : AppCompatActivity() {
             if (isReachable) {
                 // Save settings
                 val sharedPref = getSharedPreferences("finney_prefs", Context.MODE_PRIVATE)
-                sharedPref.edit().putString("server_url", formattedUrl).apply()
+                sharedPref.edit()
+                    .putString("server_url", formattedUrl)
+                    .putBoolean("use_biometric", biometricSwitch.isChecked)
+                    .apply()
 
                 Toast.makeText(this@SetupActivity, "Connected successfully!", Toast.LENGTH_SHORT).show()
                 startActivity(Intent(this@SetupActivity, MainActivity::class.java))

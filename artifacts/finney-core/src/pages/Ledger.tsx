@@ -224,24 +224,6 @@ export default function Ledger() {
   const splits = splitsQuery.data || [];
   const recurringTxs = recurringTxsQuery.data || [];
 
-  if (isLoading) {
-    return (
-      <div className="p-8 flex flex-col items-center justify-center gap-2 text-sm text-muted-foreground min-h-[400px] bg-[#000B18]">
-        <RefreshCw className="h-8 w-8 animate-spin text-primary" />
-        <span>Loading ledger data...</span>
-      </div>
-    );
-  }
-
-  if (isError) {
-    return (
-      <QueryErrorState
-        title="Failed to Load Ledger Data"
-        onRetry={handleRetry}
-      />
-    );
-  }
-
   const [viewMode, setViewMode] = useState<'transactions' | 'recurring'>('transactions');
   const [recurringDialog, setRecurringDialog] = useState<{ open: boolean; editing?: LedgerRecurringTransaction }>({ open: false });
   const [recurringForm, setRecurringForm] = useState<RecurringTransactionForm>(defaultRecurringForm);
@@ -1501,6 +1483,24 @@ export default function Ledger() {
     const isAll = editable.length > 0 && editable.every(t => selectedTxIds.has(t.id));
     return !isAll && editable.some(t => selectedTxIds.has(t.id));
   }, [filteredTx, selectedTxIds, accountPermissions, user]);
+
+  if (isLoading) {
+    return (
+      <div className="p-8 flex flex-col items-center justify-center gap-2 text-sm text-muted-foreground min-h-[400px] bg-[#000B18]">
+        <RefreshCw className="h-8 w-8 animate-spin text-primary" />
+        <span>Loading ledger data...</span>
+      </div>
+    );
+  }
+
+  if (isError) {
+    return (
+      <QueryErrorState
+        title="Failed to Load Ledger Data"
+        onRetry={handleRetry}
+      />
+    );
+  }
 
   return (
     <div className="p-4 sm:p-6 space-y-4 sm:space-y-5 flex-1 min-h-0 flex flex-col">

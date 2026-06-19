@@ -36,6 +36,7 @@ export default function ExportPage() {
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [exporting, setExporting] = useState(false);
+  const [preview, setPreview] = useState<Record<string, unknown>[]>([]);
 
   const { user } = useAuth();
   const [columns, setColumns] = useState<{key: string, label: string, selected: boolean}[]>(DEFAULT_COLUMNS.map(c => ({...c, selected: true})));
@@ -215,7 +216,6 @@ export default function ExportPage() {
     }
   }
 
-  const [preview, setPreview] = useState<Record<string, unknown>[]>([]);
   async function loadPreview() {
     const rows = await getProcessedRows(5);
     setPreview(rows);

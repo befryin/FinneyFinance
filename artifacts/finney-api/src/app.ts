@@ -39,6 +39,13 @@ function createRateLimiter(options: { windowMs: number; max: number; message: st
       ? (Array.isArray(xForwardedFor) ? xForwardedFor[0] : xForwardedFor.split(',')[0].trim())
       : req.ip || req.socket.remoteAddress;
 
+    // Skip rate limiting for local loopback connections
+    const isLocal = ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1' || ip === 'localhost';
+    if (isLocal) {
+      next();
+      return;
+    }
+
     const now = Date.now();
     let info = rateLimitStore.get(ip);
     if (!info || now > info.resetTime) {

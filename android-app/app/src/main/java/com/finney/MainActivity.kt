@@ -11,6 +11,7 @@ import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.webkit.JavascriptInterface
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.Toast
@@ -36,6 +37,16 @@ class MainActivity : AppCompatActivity() {
     private var useBiometric: Boolean = false
     private var isAuthenticatedOfSession: Boolean = false
     private var isPromptShowing: Boolean = false
+    private var webViewScrollY: Int = 0
+
+    class WebAppInterface(private val activity: MainActivity) {
+        @JavascriptInterface
+        fun onScroll(scrollY: Int) {
+            activity.runOnUiThread {
+                activity.webViewScrollY = scrollY
+            }
+        }
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -81,6 +92,7 @@ class MainActivity : AppCompatActivity() {
         webView.settings.databaseEnabled = true
         webView.settings.useWideViewPort = true
         webView.settings.loadWithOverviewMode = true
+        webView.addJavascriptInterface(WebAppInterface(this), "AndroidInterface")
         
         webView.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
@@ -88,12 +100,30 @@ class MainActivity : AppCompatActivity() {
                 pageProgressBar.visibility = View.VISIBLE
                 errorLayout.visibility = View.GONE
                 webView.visibility = View.VISIBLE
+                webViewScrollY = 0
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 pageProgressBar.visibility = View.GONE
                 swipeRefreshLayout.isRefreshing = false
+                
+                // Inject scroll listener using capture phase to catch scroll events on any element (including nested divs)
+                view?.evaluateJavascript(
+                    """
+                    (function() {
+                        window.addEventListener('scroll', function(e) {
+                            var target = e.target;
+                            if (target && target.scrollTop !== undefined) {
+                                if (window.AndroidInterface && window.AndroidInterface.onScroll) {
+                                    window.AndroidInterface.onScroll(target.scrollTop);
+                                }
+                            }
+                        }, true);
+                    })();
+                    """.trimIndent(),
+                    null
+                )
             }
 
             override fun onReceivedError(
@@ -137,7 +167,7 @@ class MainActivity : AppCompatActivity() {
         }
         swipeRefreshLayout.setColorSchemeResources(R.color.accent, R.color.primary)
         swipeRefreshLayout.setOnChildScrollUpCallback { _, _ ->
-            webView.canScrollVertically(-1)
+            webViewScrollY > 0 || webView.canScrollVertically(-1)
         }
 
         // Configure Action Buttons

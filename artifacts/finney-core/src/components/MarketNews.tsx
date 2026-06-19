@@ -195,12 +195,27 @@ export function MarketNews({
       </CardHeader>
       <CardContent className="p-0 flex-1 relative h-full min-h-[400px]">
         {activeLink ? (
-          <iframe 
-            src={activeLink} 
-            className="w-full h-full absolute inset-0 border-none bg-white rounded-b-lg"
-            title="News Article"
-            sandbox="allow-same-origin allow-scripts allow-popups allow-forms"
-          />
+          <div className="w-full h-full flex flex-col absolute inset-0 bg-background rounded-b-lg">
+            <div className="p-3 bg-muted/40 border-b flex flex-col md:flex-row items-center justify-between gap-2 shrink-0">
+              <span className="text-[11px] text-muted-foreground text-center md:text-left leading-normal">
+                If the article below does not load, the publisher restricts display in frames.
+              </span>
+              <Button 
+                size="sm" 
+                onClick={() => window.open(activeLink, '_blank', 'noopener,noreferrer')}
+                className="h-7 px-2.5 text-xs flex items-center gap-1.5 cursor-pointer shrink-0"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                <span>Open in New Tab</span>
+              </Button>
+            </div>
+            <iframe 
+              src={activeLink} 
+              className="w-full flex-1 border-none bg-white"
+              title="News Article"
+              sandbox="allow-same-origin allow-scripts allow-popups allow-forms"
+            />
+          </div>
         ) : loading && news.length === 0 ? (
           <div className="absolute inset-0 flex items-center justify-center text-sm text-muted-foreground">
             Loading news...

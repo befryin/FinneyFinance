@@ -136,6 +136,9 @@ class MainActivity : AppCompatActivity() {
             webView.reload()
         }
         swipeRefreshLayout.setColorSchemeResources(R.color.accent, R.color.primary)
+        swipeRefreshLayout.setOnChildScrollUpCallback { _, _ ->
+            webView.canScrollVertically(-1)
+        }
 
         // Configure Action Buttons
         retryButton.setOnClickListener {

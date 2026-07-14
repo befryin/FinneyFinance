@@ -56,7 +56,18 @@
             android:textColor="@color/text_secondary"
             android:textSize="14sp"
             android:gravity="center"
-            android:layout_marginBottom="32dp" />
+            android:layout_marginBottom="12dp" />
+
+        <TextView
+            android:id="@+id/errorDetails"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:textColor="@color/error"
+            android:textSize="12sp"
+            android:fontFamily="sans-serif-monospace"
+            android:gravity="center"
+            android:layout_marginBottom="24dp"
+            android:visibility="gone" />
 
         <!-- Retry Button -->
         <com.google.android.material.button.MaterialButton
@@ -133,5 +144,19 @@
             app:cornerRadius="8dp" />
 
     </LinearLayout>
+
+    <com.google.android.material.floatingactionbutton.FloatingActionButton
+        android:id="@+id/fabSettings"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_margin="16dp"
+        android:src="@drawable/ic_settings"
+        app:backgroundTint="@color/primary"
+        app:tint="@color/white"
+        app:fabSize="mini"
+        android:alpha="0.6"
+        android:contentDescription="Server Settings"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent" />
 
 </androidx.constraintlayout.widget.ConstraintLayout>

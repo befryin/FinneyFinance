@@ -21,6 +21,8 @@ import com.google.android.material.button.MaterialButton
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
+import android.widget.TextView
+import com.google.android.material.floatingactionbutton.FloatingActionButton
 
 class MainActivity : AppCompatActivity() {
 
@@ -32,6 +34,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var settingsButton: MaterialButton
     private lateinit var lockOverlay: LinearLayout
     private lateinit var unlockButton: MaterialButton
+    private lateinit var fabSettings: FloatingActionButton
+    private lateinit var errorDetails: TextView
 
     private var serverUrl: String = ""
     private var useBiometric: Boolean = false
@@ -43,7 +47,17 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun onScroll(scrollY: Int) {
             activity.runOnUiThread {
+                val delta = scrollY - activity.webViewScrollY
                 activity.webViewScrollY = scrollY
+                // Only toggle FAB if we're not showing lock screen or error layout
+                if (activity.lockOverlay.visibility != View.VISIBLE && 
+                    activity.errorLayout.visibility != View.VISIBLE) {
+                    if (delta > 10) {
+                        activity.fabSettings.hide()
+                    } else if (delta < -10 || scrollY == 0) {
+                        activity.fabSettings.show()
+                    }
+                }
             }
         }
     }
@@ -72,6 +86,8 @@ class MainActivity : AppCompatActivity() {
         settingsButton = findViewById(R.id.settingsButton)
         lockOverlay = findViewById(R.id.lockOverlay)
         unlockButton = findViewById(R.id.unlockButton)
+        fabSettings = findViewById(R.id.fabSettings)
+        errorDetails = findViewById(R.id.errorDetails)
 
         // Check if biometric authentication is available and enabled
         val biometricManager = BiometricManager.from(this)
@@ -84,6 +100,13 @@ class MainActivity : AppCompatActivity() {
 
         unlockButton.setOnClickListener {
             showBiometricPrompt()
+        }
+
+        // Configure settings FAB click
+        fabSettings.setOnClickListener {
+            val intent = Intent(this, SetupActivity::class.java)
+            intent.putExtra("edit_mode", true)
+            startActivity(intent)
         }
 
         // Configure WebView
@@ -101,6 +124,10 @@ class MainActivity : AppCompatActivity() {
                 errorLayout.visibility = View.GONE
                 webView.visibility = View.VISIBLE
                 webViewScrollY = 0
+                // Show settings FAB when starting to load normally
+                if (!useBiometric || isAuthenticatedOfSession) {
+                    fabSettings.visibility = View.VISIBLE
+                }
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
@@ -134,7 +161,7 @@ class MainActivity : AppCompatActivity() {
                 super.onReceivedError(view, request, error)
                 // Show error layout only for main frame requests
                 if (request?.isForMainFrame == true) {
-                    showErrorView()
+                    showErrorView(error?.description?.toString())
                 }
             }
 
@@ -146,7 +173,7 @@ class MainActivity : AppCompatActivity() {
                 failingUrl: String?
             ) {
                 super.onReceivedError(view, errorCode, description, failingUrl)
-                showErrorView()
+                showErrorView(description ?: "Error Code: $errorCode")
             }
         }
 
@@ -178,21 +205,28 @@ class MainActivity : AppCompatActivity() {
         }
 
         settingsButton.setOnClickListener {
-            // Clear saved configuration and redirect to Setup
-            sharedPref.edit().remove("server_url").apply()
-            startActivity(Intent(this, SetupActivity::class.java))
-            finish()
+            // Open settings in edit mode
+            val intent = Intent(this, SetupActivity::class.java)
+            intent.putExtra("edit_mode", true)
+            startActivity(intent)
         }
 
         // Load the server URL
         webView.loadUrl(serverUrl)
     }
 
-    private fun showErrorView() {
+    private fun showErrorView(details: String? = null) {
         webView.visibility = View.GONE
         errorLayout.visibility = View.VISIBLE
         swipeRefreshLayout.isRefreshing = false
         pageProgressBar.visibility = View.GONE
+        fabSettings.visibility = View.GONE // Hide settings FAB when error screen is shown
+        if (!details.isNullOrEmpty()) {
+            errorDetails.text = "Details: $details"
+            errorDetails.visibility = View.VISIBLE
+        } else {
+            errorDetails.visibility = View.GONE
+        }
     }
 
     override fun onStart() {
@@ -200,6 +234,38 @@ class MainActivity : AppCompatActivity() {
         if (useBiometric && !isAuthenticatedOfSession) {
             showLockOverlay()
             showBiometricPrompt()
+        } else {
+            fabSettings.visibility = View.VISIBLE
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val sharedPref = getSharedPreferences("finney_prefs", Context.MODE_PRIVATE)
+        val savedUrl = sharedPref.getString("server_url", null)
+        
+        // Refresh biometric preferences in case they were updated in SetupActivity
+        val biometricManager = BiometricManager.from(this)
+        val canAuth = biometricManager.canAuthenticate(
+            BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        )
+        val isBiometricAvailable = canAuth == BiometricManager.BIOMETRIC_SUCCESS || canAuth == BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED
+        useBiometric = sharedPref.getBoolean("use_biometric", true) && isBiometricAvailable
+
+        if (savedUrl != null && savedUrl != serverUrl) {
+            serverUrl = savedUrl
+            errorLayout.visibility = View.GONE
+            webView.visibility = View.VISIBLE
+            webView.loadUrl(serverUrl)
+        }
+
+        // Ensure FAB visibility state is correct on resume
+        if (useBiometric && !isAuthenticatedOfSession) {
+            fabSettings.visibility = View.GONE
+        } else if (errorLayout.visibility == View.VISIBLE) {
+            fabSettings.visibility = View.GONE
+        } else {
+            fabSettings.visibility = View.VISIBLE
         }
     }
 
@@ -214,11 +280,13 @@ class MainActivity : AppCompatActivity() {
         lockOverlay.visibility = View.VISIBLE
         // Disable swipe refresh when locked
         swipeRefreshLayout.isEnabled = false
+        fabSettings.visibility = View.GONE
     }
 
     private fun hideLockOverlay() {
         lockOverlay.visibility = View.GONE
         swipeRefreshLayout.isEnabled = true
+        fabSettings.visibility = View.VISIBLE
     }
 
     private fun showBiometricPrompt() {

@@ -11,6 +11,20 @@
         android:layout_height="wrap_content"
         android:padding="24dp">
 
+        <!-- Back Button for Edit Mode -->
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/backButton"
+            style="@style/Widget.MaterialComponents.Button.TextButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Back"
+            android:textColor="@color/white"
+            android:visibility="gone"
+            app:icon="@drawable/ic_arrow_back"
+            app:iconTint="@color/white"
+            app:layout_constraintTop_toTopOf="parent"
+            app:layout_constraintStart_toStartOf="parent" />
+
         <!-- Header/Logo area -->
         <LinearLayout
             android:id="@+id/headerLayout"

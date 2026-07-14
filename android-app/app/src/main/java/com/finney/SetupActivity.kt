@@ -25,19 +25,24 @@ class SetupActivity : AppCompatActivity() {
     private lateinit var progressBar: ProgressBar
     private lateinit var biometricLayout: View
     private lateinit var biometricSwitch: SwitchCompat
+    private lateinit var backButton: MaterialButton
 
     private val activityScope = CoroutineScope(Dispatchers.Main + Job())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Check if server URL is already saved
+        val isEditMode = intent.getBooleanExtra("edit_mode", false)
         val sharedPref = getSharedPreferences("finney_prefs", Context.MODE_PRIVATE)
-        val savedUrl = sharedPref.getString("server_url", null)
-        if (savedUrl != null) {
-            startActivity(Intent(this, MainActivity::class.java))
-            finish()
-            return
+
+        // Check if server URL is already saved (only if not in edit mode)
+        if (!isEditMode) {
+            val savedUrl = sharedPref.getString("server_url", null)
+            if (savedUrl != null) {
+                startActivity(Intent(this, MainActivity::class.java))
+                finish()
+                return
+            }
         }
 
         setContentView(R.layout.activity_setup)
@@ -49,6 +54,17 @@ class SetupActivity : AppCompatActivity() {
         progressBar = findViewById(R.id.progressBar)
         biometricLayout = findViewById(R.id.biometricLayout)
         biometricSwitch = findViewById(R.id.biometricSwitch)
+        backButton = findViewById(R.id.backButton)
+
+        // Configure back button for edit mode
+        if (isEditMode) {
+            backButton.visibility = View.VISIBLE
+            backButton.setOnClickListener {
+                finish()
+            }
+        } else {
+            backButton.visibility = View.GONE
+        }
 
         // Check if biometric authentication is available
         val biometricManager = BiometricManager.from(this)
@@ -63,6 +79,35 @@ class SetupActivity : AppCompatActivity() {
         } else {
             biometricLayout.visibility = View.VISIBLE
             biometricSwitch.isChecked = sharedPref.getBoolean("use_biometric", true)
+        }
+
+        // Pre-populate settings
+        val savedHost = sharedPref.getString("server_host", null)
+        val savedPort = sharedPref.getString("server_port", null)
+        val savedUseSsl = sharedPref.getBoolean("server_use_ssl", false)
+
+        var host = savedHost
+        var port = savedPort
+        var useSsl = savedUseSsl
+
+        if (host == null) {
+            val savedUrl = sharedPref.getString("server_url", null)
+            if (savedUrl != null) {
+                try {
+                    val url = URL(savedUrl)
+                    useSsl = url.protocol == "https"
+                    host = url.host
+                    port = if (url.port != -1) url.port.toString() else ""
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                }
+            }
+        }
+
+        if (host != null) {
+            ipEditText.setText(host)
+            portEditText.setText(port ?: "")
+            sslSwitch.isChecked = useSsl
         }
 
         connectButton.setOnClickListener {
@@ -92,9 +137,10 @@ class SetupActivity : AppCompatActivity() {
 
         setLoading(true)
 
+        val isEditMode = intent.getBooleanExtra("edit_mode", false)
         // Test the connection in a coroutine
         activityScope.launch {
-            val isReachable = withContext(Dispatchers.IO) {
+            val (isReachable, errorMessage) = withContext(Dispatchers.IO) {
                 testUrlConnection(formattedUrl)
             }
 
@@ -105,32 +151,44 @@ class SetupActivity : AppCompatActivity() {
                 val sharedPref = getSharedPreferences("finney_prefs", Context.MODE_PRIVATE)
                 sharedPref.edit()
                     .putString("server_url", formattedUrl)
+                    .putString("server_host", cleanHost)
+                    .putString("server_port", port)
+                    .putBoolean("server_use_ssl", useSsl)
                     .putBoolean("use_biometric", biometricSwitch.isChecked)
                     .apply()
 
                 Toast.makeText(this@SetupActivity, "Connected successfully!", Toast.LENGTH_SHORT).show()
-                startActivity(Intent(this@SetupActivity, MainActivity::class.java))
+                if (!isEditMode) {
+                    startActivity(Intent(this@SetupActivity, MainActivity::class.java))
+                }
                 finish()
             } else {
-                showErrorDialog(formattedUrl)
+                showErrorDialog(formattedUrl, errorMessage)
             }
         }
     }
 
-    private fun testUrlConnection(urlString: String): Boolean {
+    private fun testUrlConnection(urlString: String): Pair<Boolean, String> {
+        var connection: HttpURLConnection? = null
         return try {
             val url = URL(urlString)
-            val connection = url.openConnection() as HttpURLConnection
+            connection = url.openConnection() as HttpURLConnection
             connection.connectTimeout = 3000
             connection.readTimeout = 3000
             connection.requestMethod = "GET"
             
             // Connect and check if response is valid (we accept any code back as a sign of life)
             val responseCode = connection.responseCode
-            responseCode >= 100
+            if (responseCode >= 100) {
+                Pair(true, "Success")
+            } else {
+                Pair(false, "HTTP Response Code: $responseCode")
+            }
         } catch (e: Exception) {
             e.printStackTrace()
-            false
+            Pair(false, e.localizedMessage ?: e.message ?: "Unknown network exception")
+        } finally {
+            connection?.disconnect()
         }
     }
 
@@ -150,10 +208,10 @@ class SetupActivity : AppCompatActivity() {
         }
     }
 
-    private fun showErrorDialog(testedUrl: String) {
+    private fun showErrorDialog(testedUrl: String, errorDetails: String) {
         AlertDialog.Builder(this)
             .setTitle("Connection Failed")
-            .setMessage("Could not connect to Finney server at:\n$testedUrl\n\nPlease check that the server is running, the URL and port are correct, and your device is on the same network.")
+            .setMessage("Could not connect to Finney server at:\n$testedUrl\n\nError details: $errorDetails\n\nPlease check that the server is running, the URL and port are correct, and your device is on the same network.")
             .setPositiveButton("OK", null)
             .show()
     }

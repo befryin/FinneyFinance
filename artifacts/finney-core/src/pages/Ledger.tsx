@@ -161,6 +161,9 @@ export default function Ledger() {
   const [statusFilter, setStatusFilter] = useState('all');
   const [memoSearch, setMemoSearch] = useState('');
   const [useFuzzySearch, setUseFuzzySearch] = useState(false);
+  // Sign toggle for expense/credit card accounts ('negative' = expense, 'positive' = refund/credit)
+  const [amountSign, setAmountSign] = useState<'negative' | 'positive'>('negative');
+  const [recurringAmountSign, setRecurringAmountSign] = useState<'negative' | 'positive'>('negative');
 
   // Sorting
   const [sortCol, setSortCol] = useState<'date' | 'account' | 'payee' | 'category' | 'amount'>('date');
@@ -1153,6 +1156,11 @@ export default function Ledger() {
       status: t.status as any,
       splits: txSplits.map(s => ({ categoryId: s.categoryId, amount: s.amount, memo: s.memo || '', accountId: s.accountId || undefined })),
     });
+    // Detect sign from existing amount for expense accounts
+    const txAcct = (accounts || []).find(a => a.id === t.accountId);
+    if (txAcct && (txAcct.type === 'Expenses' || txAcct.type === 'Credit Card')) {
+      setAmountSign(t.amount >= 0 ? 'positive' : 'negative');
+    }
     setDialog({ open: true, editing: t, editingSplits: txSplits });
   }
 
@@ -1431,6 +1439,11 @@ export default function Ledger() {
       isActive: item.isActive,
       splits: formSplits
     });
+    // Detect sign from existing amount for expense accounts
+    const rAcct = (accounts || []).find(a => a.id === item.accountId);
+    if (rAcct && (rAcct.type === 'Expenses' || rAcct.type === 'Credit Card')) {
+      setRecurringAmountSign(item.amount >= 0 ? 'positive' : 'negative');
+    }
     setRecurringDialog({ open: true, editing: item });
   }
 
@@ -2790,8 +2803,11 @@ export default function Ledger() {
                 value={form.accountId}
                 onValueChange={v => {
                   const acct = (accounts || []).find(a => a.id === v);
+                  const isExpense = acct && (acct.type === 'Expenses' || acct.type === 'Credit Card');
+                  if (isExpense) setAmountSign('negative');
                   let amt = form.amount;
-                  if (acct && (acct.type === 'Expenses' || acct.type === 'Credit Card') && amt && amt > 0) amt = -amt;
+                  if (isExpense && amt > 0) amt = -amt;
+                  else if (!isExpense && amt < 0) amt = Math.abs(amt);
                   setForm(f => ({ ...f, accountId: v, amount: amt }));
                 }}
                 placeholder="Select account"
@@ -2800,8 +2816,12 @@ export default function Ledger() {
             ) : (
               <Select value={form.accountId} onValueChange={v => {
                 const acct = (accounts || []).find(a => a.id === v);
+                const isExpense = acct && (acct.type === 'Expenses' || acct.type === 'Credit Card');
+                if (isExpense) setAmountSign('negative');
+                // Flip sign if switching to/from expense account
                 let amt = form.amount;
-                if (acct && (acct.type === 'Expenses' || acct.type === 'Credit Card') && amt && amt > 0) amt = -amt;
+                if (isExpense && amt > 0) amt = -amt;
+                else if (!isExpense && amt < 0) amt = Math.abs(amt);
                 setForm(f => ({ ...f, accountId: v, amount: amt }));
               }}>
                 <SelectTrigger className="font-semibold text-foreground bg-background border-purple-500/30">
@@ -2833,13 +2853,56 @@ export default function Ledger() {
             </div>
 
             <div className="space-y-2">
-              <Label>Amount (Negative for expenses)</Label>
-              <MathInput 
-                value={form.amount} 
-                onValueChange={(val) => setForm(f => ({ ...f, amount: val }))} 
-                placeholder="-50.00 or 10+15"
-              />
-              <p className="text-[10px] text-muted-foreground">Tip: You can use math operators like 10+15</p>
+              {(() => {
+                const selectedAcct = (accounts || []).find(a => a.id === form.accountId);
+                const isExpenseAcct = selectedAcct && (selectedAcct.type === 'Expenses' || selectedAcct.type === 'Credit Card');
+                if (isExpenseAcct) {
+                  return (
+                    <>
+                      <Label>Amount</Label>
+                      <div className="flex gap-1.5 items-center">
+                        <Button
+                          type="button"
+                          variant={amountSign === 'negative' ? 'default' : 'outline'}
+                          size="sm"
+                          className={cn('w-10 h-9 text-base font-bold shrink-0', amountSign === 'negative' ? 'bg-rose-600 hover:bg-rose-700 border-rose-600' : 'text-emerald-600 border-emerald-400 hover:bg-emerald-50')}
+                          onClick={() => {
+                            const newSign = amountSign === 'negative' ? 'positive' : 'negative';
+                            setAmountSign(newSign);
+                            setForm(f => ({ ...f, amount: newSign === 'negative' ? -Math.abs(f.amount) : Math.abs(f.amount) }));
+                          }}
+                          title={amountSign === 'negative' ? 'Expense (click for refund/credit)' : 'Refund/Credit (click for expense)'}
+                        >
+                          {amountSign === 'negative' ? '−' : '+'}
+                        </Button>
+                        <MathInput
+                          value={Math.abs(form.amount)}
+                          onValueChange={(val) => {
+                            const abs = Math.abs(val);
+                            setForm(f => ({ ...f, amount: amountSign === 'negative' ? -abs : abs }));
+                          }}
+                          placeholder="50.00"
+                          className="flex-1"
+                        />
+                      </div>
+                      <p className="text-[10px] text-muted-foreground">
+                        {amountSign === 'negative' ? '🔴 Expense — click − to mark as refund/credit' : '🟢 Refund/Credit — click + to mark as expense'}
+                      </p>
+                    </>
+                  );
+                }
+                return (
+                  <>
+                    <Label>Amount</Label>
+                    <MathInput
+                      value={form.amount}
+                      onValueChange={(val) => setForm(f => ({ ...f, amount: val }))}
+                      placeholder="-50.00 or 10+15"
+                    />
+                    <p className="text-[10px] text-muted-foreground">Tip: You can use math operators like 10+15</p>
+                  </>
+                );
+              })()}
             </div>
 
             <div className="space-y-2 col-span-2">
@@ -2963,8 +3026,11 @@ export default function Ledger() {
                 value={recurringForm.accountId}
                 onValueChange={v => {
                   const acct = (accounts || []).find(a => a.id === v);
+                  const isExpense = acct && (acct.type === 'Expenses' || acct.type === 'Credit Card');
+                  if (isExpense) setRecurringAmountSign('negative');
                   let amt = recurringForm.amount;
-                  if (acct && (acct.type === 'Expenses' || acct.type === 'Credit Card') && amt && amt > 0) amt = -amt;
+                  if (isExpense && amt > 0) amt = -amt;
+                  else if (!isExpense && amt < 0) amt = Math.abs(amt);
                   setRecurringForm(f => ({ ...f, accountId: v, amount: amt }));
                 }}
                 placeholder="Select account"
@@ -2973,8 +3039,11 @@ export default function Ledger() {
             ) : (
               <Select value={recurringForm.accountId} onValueChange={v => {
                 const acct = (accounts || []).find(a => a.id === v);
+                const isExpense = acct && (acct.type === 'Expenses' || acct.type === 'Credit Card');
+                if (isExpense) setRecurringAmountSign('negative');
                 let amt = recurringForm.amount;
-                if (acct && (acct.type === 'Expenses' || acct.type === 'Credit Card') && amt && amt > 0) amt = -amt;
+                if (isExpense && amt > 0) amt = -amt;
+                else if (!isExpense && amt < 0) amt = Math.abs(amt);
                 setRecurringForm(f => ({ ...f, accountId: v, amount: amt }));
               }}>
                 <SelectTrigger className="font-semibold text-foreground bg-background border-purple-500/30">
@@ -3011,13 +3080,56 @@ export default function Ledger() {
             </div>
 
             <div className="space-y-2">
-              <Label>Amount (Negative for expenses)</Label>
-              <MathInput 
-                value={recurringForm.amount} 
-                onValueChange={(val) => setRecurringForm(f => ({ ...f, amount: val }))} 
-                placeholder="-50.00 or 10+15"
-              />
-              <p className="text-[10px] text-muted-foreground">Tip: You can use math operators like 10+15</p>
+              {(() => {
+                const selectedAcct = (accounts || []).find(a => a.id === recurringForm.accountId);
+                const isExpenseAcct = selectedAcct && (selectedAcct.type === 'Expenses' || selectedAcct.type === 'Credit Card');
+                if (isExpenseAcct) {
+                  return (
+                    <>
+                      <Label>Amount</Label>
+                      <div className="flex gap-1.5 items-center">
+                        <Button
+                          type="button"
+                          variant={recurringAmountSign === 'negative' ? 'default' : 'outline'}
+                          size="sm"
+                          className={cn('w-10 h-9 text-base font-bold shrink-0', recurringAmountSign === 'negative' ? 'bg-rose-600 hover:bg-rose-700 border-rose-600' : 'text-emerald-600 border-emerald-400 hover:bg-emerald-50')}
+                          onClick={() => {
+                            const newSign = recurringAmountSign === 'negative' ? 'positive' : 'negative';
+                            setRecurringAmountSign(newSign);
+                            setRecurringForm(f => ({ ...f, amount: newSign === 'negative' ? -Math.abs(f.amount) : Math.abs(f.amount) }));
+                          }}
+                          title={recurringAmountSign === 'negative' ? 'Expense (click for refund/credit)' : 'Refund/Credit (click for expense)'}
+                        >
+                          {recurringAmountSign === 'negative' ? '−' : '+'}
+                        </Button>
+                        <MathInput
+                          value={Math.abs(recurringForm.amount)}
+                          onValueChange={(val) => {
+                            const abs = Math.abs(val);
+                            setRecurringForm(f => ({ ...f, amount: recurringAmountSign === 'negative' ? -abs : abs }));
+                          }}
+                          placeholder="50.00"
+                          className="flex-1"
+                        />
+                      </div>
+                      <p className="text-[10px] text-muted-foreground">
+                        {recurringAmountSign === 'negative' ? '🔴 Expense — click − to mark as refund/credit' : '🟢 Refund/Credit — click + to mark as expense'}
+                      </p>
+                    </>
+                  );
+                }
+                return (
+                  <>
+                    <Label>Amount</Label>
+                    <MathInput
+                      value={recurringForm.amount}
+                      onValueChange={(val) => setRecurringForm(f => ({ ...f, amount: val }))}
+                      placeholder="-50.00 or 10+15"
+                    />
+                    <p className="text-[10px] text-muted-foreground">Tip: You can use math operators like 10+15</p>
+                  </>
+                );
+              })()}
             </div>
 
             <div className="space-y-2">

@@ -2836,12 +2836,7 @@ export default function Ledger() {
               <Label>Amount (Negative for expenses)</Label>
               <MathInput 
                 value={form.amount} 
-                onValueChange={(val) => {
-                  let v = val;
-                  const acct = (accounts || []).find(a => a.id === form.accountId);
-                  if (acct && (acct.type === 'Expenses' || acct.type === 'Credit Card') && v && v > 0) v = -v;
-                  setForm(f => ({ ...f, amount: v }));
-                }} 
+                onValueChange={(val) => setForm(f => ({ ...f, amount: val }))} 
                 placeholder="-50.00 or 10+15"
               />
               <p className="text-[10px] text-muted-foreground">Tip: You can use math operators like 10+15</p>
@@ -2895,12 +2890,7 @@ export default function Ledger() {
                       <div className="w-24 space-y-1">
                         <MathInput 
                           value={split.amount} 
-                          onValueChange={v => {
-                            let val = v;
-                            const acct = (accounts || []).find(a => a.id === (split.accountId || form.accountId));
-                            if (acct && (acct.type === 'Expenses' || acct.type === 'Credit Card') && val && val > 0) val = -val;
-                            updateSplit(i, 'amount', val);
-                          }} 
+                          onValueChange={v => updateSplit(i, 'amount', v)} 
                           className="h-8 text-xs"
                         />
                       </div>
@@ -3024,12 +3014,7 @@ export default function Ledger() {
               <Label>Amount (Negative for expenses)</Label>
               <MathInput 
                 value={recurringForm.amount} 
-                onValueChange={(val) => {
-                  let v = val;
-                  const acct = (accounts || []).find(a => a.id === recurringForm.accountId);
-                  if (acct && (acct.type === 'Expenses' || acct.type === 'Credit Card') && v && v > 0) v = -v;
-                  setRecurringForm(f => ({ ...f, amount: v }));
-                }} 
+                onValueChange={(val) => setRecurringForm(f => ({ ...f, amount: val }))} 
                 placeholder="-50.00 or 10+15"
               />
               <p className="text-[10px] text-muted-foreground">Tip: You can use math operators like 10+15</p>
@@ -3099,12 +3084,7 @@ export default function Ledger() {
                       <div className="w-24 space-y-1">
                         <MathInput 
                           value={split.amount} 
-                          onValueChange={v => {
-                            let val = v;
-                            const acct = (accounts || []).find(a => a.id === (split.accountId || recurringForm.accountId));
-                            if (acct && (acct.type === 'Expenses' || acct.type === 'Credit Card') && val && val > 0) val = -val;
-                            updateRecurringSplit(i, 'amount', val);
-                          }} 
+                          onValueChange={v => updateRecurringSplit(i, 'amount', v)} 
                           className="h-8 text-xs"
                         />
                       </div>

@@ -2788,12 +2788,22 @@ export default function Ledger() {
               <SearchableSelect
                 options={dialogAccountOptions}
                 value={form.accountId}
-                onValueChange={v => setForm(f => ({ ...f, accountId: v }))}
+                onValueChange={v => {
+                  const acct = (accounts || []).find(a => a.id === v);
+                  let amt = form.amount;
+                  if (acct && (acct.type === 'Expenses' || acct.type === 'Credit Card') && amt && amt > 0) amt = -amt;
+                  setForm(f => ({ ...f, accountId: v, amount: amt }));
+                }}
                 placeholder="Select account"
                 className="font-semibold text-foreground bg-background border-purple-500/30"
               />
             ) : (
-              <Select value={form.accountId} onValueChange={v => setForm(f => ({ ...f, accountId: v }))}>
+              <Select value={form.accountId} onValueChange={v => {
+                const acct = (accounts || []).find(a => a.id === v);
+                let amt = form.amount;
+                if (acct && (acct.type === 'Expenses' || acct.type === 'Credit Card') && amt && amt > 0) amt = -amt;
+                setForm(f => ({ ...f, accountId: v, amount: amt }));
+              }}>
                 <SelectTrigger className="font-semibold text-foreground bg-background border-purple-500/30">
                   <SelectValue placeholder="Select account" />
                 </SelectTrigger>
@@ -2826,7 +2836,12 @@ export default function Ledger() {
               <Label>Amount (Negative for expenses)</Label>
               <MathInput 
                 value={form.amount} 
-                onValueChange={(val) => setForm(f => ({ ...f, amount: val }))} 
+                onValueChange={(val) => {
+                  let v = val;
+                  const acct = (accounts || []).find(a => a.id === form.accountId);
+                  if (acct && (acct.type === 'Expenses' || acct.type === 'Credit Card') && v && v > 0) v = -v;
+                  setForm(f => ({ ...f, amount: v }));
+                }} 
                 placeholder="-50.00 or 10+15"
               />
               <p className="text-[10px] text-muted-foreground">Tip: You can use math operators like 10+15</p>
@@ -2880,7 +2895,12 @@ export default function Ledger() {
                       <div className="w-24 space-y-1">
                         <MathInput 
                           value={split.amount} 
-                          onValueChange={v => updateSplit(i, 'amount', v)} 
+                          onValueChange={v => {
+                            let val = v;
+                            const acct = (accounts || []).find(a => a.id === (split.accountId || form.accountId));
+                            if (acct && (acct.type === 'Expenses' || acct.type === 'Credit Card') && val && val > 0) val = -val;
+                            updateSplit(i, 'amount', val);
+                          }} 
                           className="h-8 text-xs"
                         />
                       </div>
@@ -2951,12 +2971,22 @@ export default function Ledger() {
               <SearchableSelect
                 options={dialogAccountOptions}
                 value={recurringForm.accountId}
-                onValueChange={v => setRecurringForm(f => ({ ...f, accountId: v }))}
+                onValueChange={v => {
+                  const acct = (accounts || []).find(a => a.id === v);
+                  let amt = recurringForm.amount;
+                  if (acct && (acct.type === 'Expenses' || acct.type === 'Credit Card') && amt && amt > 0) amt = -amt;
+                  setRecurringForm(f => ({ ...f, accountId: v, amount: amt }));
+                }}
                 placeholder="Select account"
                 className="font-semibold text-foreground bg-background border-purple-500/30"
               />
             ) : (
-              <Select value={recurringForm.accountId} onValueChange={v => setRecurringForm(f => ({ ...f, accountId: v }))}>
+              <Select value={recurringForm.accountId} onValueChange={v => {
+                const acct = (accounts || []).find(a => a.id === v);
+                let amt = recurringForm.amount;
+                if (acct && (acct.type === 'Expenses' || acct.type === 'Credit Card') && amt && amt > 0) amt = -amt;
+                setRecurringForm(f => ({ ...f, accountId: v, amount: amt }));
+              }}>
                 <SelectTrigger className="font-semibold text-foreground bg-background border-purple-500/30">
                   <SelectValue placeholder="Select account" />
                 </SelectTrigger>
@@ -2994,7 +3024,12 @@ export default function Ledger() {
               <Label>Amount (Negative for expenses)</Label>
               <MathInput 
                 value={recurringForm.amount} 
-                onValueChange={(val) => setRecurringForm(f => ({ ...f, amount: val }))} 
+                onValueChange={(val) => {
+                  let v = val;
+                  const acct = (accounts || []).find(a => a.id === recurringForm.accountId);
+                  if (acct && (acct.type === 'Expenses' || acct.type === 'Credit Card') && v && v > 0) v = -v;
+                  setRecurringForm(f => ({ ...f, amount: v }));
+                }} 
                 placeholder="-50.00 or 10+15"
               />
               <p className="text-[10px] text-muted-foreground">Tip: You can use math operators like 10+15</p>
@@ -3064,7 +3099,12 @@ export default function Ledger() {
                       <div className="w-24 space-y-1">
                         <MathInput 
                           value={split.amount} 
-                          onValueChange={v => updateRecurringSplit(i, 'amount', v)} 
+                          onValueChange={v => {
+                            let val = v;
+                            const acct = (accounts || []).find(a => a.id === (split.accountId || recurringForm.accountId));
+                            if (acct && (acct.type === 'Expenses' || acct.type === 'Credit Card') && val && val > 0) val = -val;
+                            updateRecurringSplit(i, 'amount', val);
+                          }} 
                           className="h-8 text-xs"
                         />
                       </div>

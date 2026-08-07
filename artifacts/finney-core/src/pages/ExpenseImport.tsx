@@ -63,6 +63,7 @@ type ProcessedRow = ParsedTransaction & {
   valid: boolean;
   error?: string;
   assignedCategoryId?: string;
+  assignedAccountId?: string;
   isNewCategory?: boolean;
   autoCategorizedFromDb?: boolean;
   isDuplicate?: boolean;
@@ -800,7 +801,7 @@ export default function ExpenseImport() {
       const validRows = processedRows.filter((r) => r.valid && selectedRowIndices.has(r.originalIndex));
       const txs: LedgerTransaction[] = validRows.map(r => ({
           id: crypto.randomUUID(),
-          accountId: selectedAccountId,
+          accountId: r.assignedAccountId || selectedAccountId,
           date: r.date,
           payee: r.payee,
           amount: r.amount,
@@ -1121,6 +1122,7 @@ export default function ExpenseImport() {
                     <th className="text-left px-3 py-2 font-medium text-muted-foreground cursor-pointer hover:bg-muted/50" onClick={() => handleSort('date')}>Date <SortIcon column="date"/></th>
                     <th className="text-left px-3 py-2 font-medium text-muted-foreground cursor-pointer hover:bg-muted/50" onClick={() => handleSort('payee')}>Payee <SortIcon column="payee"/></th>
                     <th className="text-left px-3 py-2 font-medium text-muted-foreground w-64 cursor-pointer hover:bg-muted/50" onClick={() => handleSort('category')}>Category <SortIcon column="category"/></th>
+                    <th className="text-left px-3 py-2 font-medium text-muted-foreground w-48">Account</th>
                     <th className="text-right px-3 py-2 font-medium text-muted-foreground cursor-pointer hover:bg-muted/50" onClick={() => handleSort('amount')}>Amount <SortIcon column="amount"/></th>
                     <th className="px-3 py-2"></th>
                   </tr>
@@ -1222,6 +1224,28 @@ export default function ExpenseImport() {
                             <Wand2 className="h-3 w-3" /> Auto-categorized (History)
                           </div>
                         )}
+                      </td>
+                      <td className="px-3 py-2">
+                        <Select 
+                          value={r.assignedAccountId || selectedAccountId} 
+                          onValueChange={(val) => {
+                            const newParsed = [...parsed];
+                            const targetIdx = newParsed.findIndex(x => x.originalIndex === r.originalIndex);
+                            if (targetIdx !== -1) {
+                              newParsed[targetIdx].assignedAccountId = val;
+                              setParsed(newParsed);
+                            }
+                          }}
+                        >
+                          <SelectTrigger className="h-8 text-xs bg-muted/40 w-full">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {bankingAccounts.map(a => (
+                              <SelectItem key={a.id} value={a.id} className="text-xs">{a.name}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
                       </td>
                       <td className={cn("px-3 py-2 text-right font-medium", (r.amount || 0) >= 0 ? "text-emerald-600" : "")}>
                         {r.amount}

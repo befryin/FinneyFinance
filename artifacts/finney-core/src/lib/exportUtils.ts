@@ -1,7 +1,12 @@
 import { LedgerTransaction, ExpenseCategory, Account } from './db';
 import Papa from 'papaparse';
 
-export function exportCSV(transactions: LedgerTransaction[], categories: ExpenseCategory[], accountOrAccounts?: Account | Account[]) {
+export function exportCSV(
+  transactions: LedgerTransaction[],
+  categories: ExpenseCategory[],
+  accountOrAccounts?: Account | Account[],
+  columns?: string[]
+) {
   const catMap = new Map(categories.map(c => [c.id, c]));
   let accountMap: Map<string, Account> | null = null;
   let singleAccount: Account | undefined = undefined;
@@ -14,17 +19,37 @@ export function exportCSV(transactions: LedgerTransaction[], categories: Expense
     }
   }
   
-  const data = transactions.map(t => ({
-    Date: t.date,
-    Account: singleAccount ? singleAccount.name : (accountMap && t.accountId ? accountMap.get(t.accountId)?.name || 'Unknown' : 'Unknown'),
-    Payee: t.payee,
-    Amount: t.amount,
-    Category: t.categoryId ? catMap.get(t.categoryId)?.name || 'Uncategorized' : (t.isSplit ? 'Split' : (t.transferAccountId ? 'Transfer' : 'Uncategorized')),
-    Memo: t.memo || '',
-    Status: t.status
-  }));
+  const columnMapping: Record<string, { header: string; getValue: (t: LedgerTransaction) => any }> = {
+    date: { header: 'Date', getValue: t => t.date },
+    account: { 
+      header: 'Account', 
+      getValue: t => singleAccount ? singleAccount.name : (accountMap && t.accountId ? accountMap.get(t.accountId)?.name || 'Unknown' : 'Unknown')
+    },
+    payee: { header: 'Payee', getValue: t => t.payee },
+    amount: { header: 'Amount', getValue: t => t.amount },
+    category: { 
+      header: 'Category', 
+      getValue: t => t.categoryId ? catMap.get(t.categoryId)?.name || 'Uncategorized' : (t.isSplit ? 'Split' : (t.transferAccountId ? 'Transfer' : 'Uncategorized'))
+    },
+    memo: { header: 'Memo', getValue: t => t.memo || '' },
+    status: { header: 'Status', getValue: t => t.status }
+  };
 
-  const csv = Papa.unparse(data);
+  const activeKeys = columns || ['date', 'account', 'payee', 'amount', 'category', 'memo', 'status'];
+
+  const data = transactions.map(t => {
+    const row: Record<string, any> = {};
+    for (const key of activeKeys) {
+      const config = columnMapping[key];
+      if (config) {
+        row[config.header] = config.getValue(t);
+      }
+    }
+    return row;
+  });
+
+  const headers = activeKeys.map(k => columnMapping[k]?.header).filter(Boolean);
+  const csv = Papa.unparse(data, { columns: headers });
   const nameLabel = singleAccount ? singleAccount.name.replace(/\s+/g, '_') : 'all';
   downloadFile(csv, `export_${nameLabel}_${new Date().toISOString().split('T')[0]}.csv`, 'text/csv');
 }

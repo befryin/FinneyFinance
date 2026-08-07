@@ -7,7 +7,7 @@ import { useState, useMemo, useEffect, useCallback } from 'react';
 import { db, type LedgerTransaction, type LedgerSplit, type LedgerRecurringTransaction } from '@/lib/db';
 import { formatCurrency } from '@/lib/csvUtils';
 import { Plus, Pencil, Trash2, ReceiptText, ArrowRightLeft, Search, Filter, ChevronDown, ChevronUp, ArrowUpDown, SlidersHorizontal, X, Check, ChevronsUpDown, Copy, Undo2, Download, Tags, Clock, PieChart, Table, LayoutGrid, RefreshCw } from 'lucide-react';
-import { Link } from 'wouter';
+import { Link, useLocation } from 'wouter';
 import { exportCSV } from '@/lib/exportUtils';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -113,6 +113,16 @@ export default function Ledger() {
   const [categoryOpen, setCategoryOpen] = useState(false);
   const [payeeOpen, setPayeeOpen] = useState(false);
   const [addAnother, setAddAnother] = useState(false);
+  const [expandedTxIds, setExpandedTxIds] = useState<Set<string>>(new Set());
+
+  const toggleExpandTx = (id: string) => {
+    setExpandedTxIds(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
   
   // Mobile UI collapsible/toggle states
   const [showMobileStats, setShowMobileStats] = useState(() => localStorage.getItem('finney_show_mobile_stats') !== 'false');
@@ -130,6 +140,8 @@ export default function Ledger() {
   useEffect(() => {
     localStorage.setItem('finney_mobile_view_mode', mobileViewMode);
   }, [mobileViewMode]);
+
+  const [location, setLocation] = useLocation();
   
   // Undo state
   const [lastMutation, setLastMutation] = useState<{
@@ -266,8 +278,15 @@ export default function Ledger() {
   const runningBalances = useMemo(() => {
     if (accountFilter === 'all') return new Map<string, number>();
     
-    // Get all transactions for the selected account (either as source or destination)
-    const acctTx = transactions.filter(t => t.accountId === accountFilter || t.transferAccountId === accountFilter);
+    // Get all transactions for the selected account (either as source, destination, or assigned split line)
+    const acctTx = transactions.filter(t => {
+      if (t.accountId === accountFilter || t.transferAccountId === accountFilter) return true;
+      if (t.isSplit) {
+        const txSplits = splits.filter(s => s.transactionId === t.id);
+        return txSplits.some(s => s.accountId === accountFilter);
+      }
+      return false;
+    });
     
     // Sort them chronologically (ascending)
     acctTx.sort((a, b) => {
@@ -285,29 +304,60 @@ export default function Ledger() {
     const balances = new Map<string, number>();
     let currentBalance = 0;
     for (const t of acctTx) {
-      const change = t.accountId === accountFilter ? t.amount : -t.amount;
+      let change = 0;
+      if (t.accountId === accountFilter) {
+        change = t.amount;
+      } else if (t.transferAccountId === accountFilter) {
+        change = -t.amount;
+      } else if (t.isSplit) {
+        const txSplits = splits.filter(s => s.transactionId === t.id);
+        for (const s of txSplits) {
+          if (s.accountId === accountFilter) {
+            change += s.amount;
+          }
+        }
+      }
       currentBalance += change;
       balances.set(t.id, currentBalance);
     }
     return balances;
-  }, [transactions, accountFilter]);
+  }, [transactions, splits, accountFilter]);
 
   // Reconciliation calculations
   const acctTransactions = useMemo(() => {
     if (accountFilter === 'all') return [];
-    return transactions.filter(t => t.accountId === accountFilter || t.transferAccountId === accountFilter);
-  }, [transactions, accountFilter]);
+    return transactions.filter(t => {
+      if (t.accountId === accountFilter || t.transferAccountId === accountFilter) return true;
+      if (t.isSplit) {
+        const txSplits = splits.filter(s => s.transactionId === t.id);
+        return txSplits.some(s => s.accountId === accountFilter);
+      }
+      return false;
+    });
+  }, [transactions, splits, accountFilter]);
 
   const reconciledBalance = useMemo(() => {
     let sum = 0;
     for (const t of acctTransactions) {
       if (t.status === 'reconciled') {
-        const change = t.accountId === accountFilter ? t.amount : -t.amount;
+        let change = 0;
+        if (t.accountId === accountFilter) {
+          change = t.amount;
+        } else if (t.transferAccountId === accountFilter) {
+          change = -t.amount;
+        } else if (t.isSplit) {
+          const txSplits = splits.filter(s => s.transactionId === t.id);
+          for (const s of txSplits) {
+            if (s.accountId === accountFilter) {
+              change += s.amount;
+            }
+          }
+        }
         sum += change;
       }
     }
     return sum;
-  }, [acctTransactions, accountFilter]);
+  }, [acctTransactions, splits, accountFilter]);
 
   const unreconciledTx = useMemo(() => {
     return acctTransactions.filter(t => t.status !== 'reconciled');
@@ -317,12 +367,24 @@ export default function Ledger() {
     let sum = reconciledBalance;
     for (const t of unreconciledTx) {
       if (reconcileClearedIds.has(t.id)) {
-        const change = t.accountId === accountFilter ? t.amount : -t.amount;
+        let change = 0;
+        if (t.accountId === accountFilter) {
+          change = t.amount;
+        } else if (t.transferAccountId === accountFilter) {
+          change = -t.amount;
+        } else if (t.isSplit) {
+          const txSplits = splits.filter(s => s.transactionId === t.id);
+          for (const s of txSplits) {
+            if (s.accountId === accountFilter) {
+              change += s.amount;
+            }
+          }
+        }
         sum += change;
       }
     }
     return sum;
-  }, [reconciledBalance, unreconciledTx, reconcileClearedIds, accountFilter]);
+  }, [reconciledBalance, unreconciledTx, reconcileClearedIds, accountFilter, splits]);
 
   const diff = useMemo(() => {
     return Number(statementEndingBalance || 0) - clearedBalance;
@@ -451,7 +513,14 @@ export default function Ledger() {
       res = res.filter(t => t.date.startsWith(yearFilter));
     }
     if (accountFilter !== 'all') {
-      res = res.filter(t => t.accountId === accountFilter || t.transferAccountId === accountFilter);
+      res = res.filter(t => {
+        if (t.accountId === accountFilter || t.transferAccountId === accountFilter) return true;
+        if (t.isSplit) {
+          const txSplits = splits.filter(s => s.transactionId === t.id);
+          return txSplits.some(s => s.accountId === accountFilter);
+        }
+        return false;
+      });
     }
     if (categoryFilter !== 'all') {
       if (categoryFilter === 'uncategorized') {
@@ -503,6 +572,10 @@ export default function Ledger() {
                 categoryNames.push(cat.group);
                 categoryNames.push(`${cat.group}:${cat.name}`);
               }
+              if (s.accountId) {
+                const sAcc = accMap.get(s.accountId);
+                if (sAcc) categoryNames.push(sAcc.name);
+              }
             }
           } else {
             const cat = catMap.get(t.categoryId || '');
@@ -530,8 +603,39 @@ export default function Ledger() {
       } else {
         const lowerSearch = searchTerm.toLowerCase();
         res = res.filter(t => {
+          let categoryNames: string[] = [];
+          if (t.transferAccountId) {
+            categoryNames.push("transfer");
+            const targetAcc = accMap.get(t.transferAccountId);
+            if (targetAcc) categoryNames.push(targetAcc.name);
+          } else if (t.isSplit) {
+            categoryNames.push("split");
+            const txSplits = splits.filter(s => s.transactionId === t.id);
+            for (const s of txSplits) {
+              const cat = catMap.get(s.categoryId);
+              if (cat) {
+                categoryNames.push(cat.name);
+                categoryNames.push(cat.group);
+              }
+              if (s.accountId) {
+                const sAcc = accMap.get(s.accountId);
+                if (sAcc) categoryNames.push(sAcc.name);
+              }
+            }
+          } else {
+            const cat = catMap.get(t.categoryId || '');
+            if (cat) {
+              categoryNames.push(cat.name);
+              categoryNames.push(cat.group);
+            } else {
+              categoryNames.push("uncategorized");
+            }
+          }
+
+          const catMatch = categoryNames.some(c => c.toLowerCase().includes(lowerSearch));
           return (t.payee?.toLowerCase().includes(lowerSearch) || false) || 
-                 (t.memo?.toLowerCase().includes(lowerSearch) || false);
+                 (t.memo?.toLowerCase().includes(lowerSearch) || false) ||
+                 catMatch;
         });
       }
     }
@@ -978,7 +1082,7 @@ export default function Ledger() {
     }
   };
 
-  function openNew() {
+  const openNew = useCallback(() => {
     const sortedTxs = [...transactions].sort((a, b) => {
       const dateCompare = b.date.localeCompare(a.date);
       if (dateCompare !== 0) return dateCompare;
@@ -1003,7 +1107,38 @@ export default function Ledger() {
       setForm({ ...defaultTxForm, accountId: accountFilter !== 'all' ? accountFilter : (bankingAccounts[0]?.id || '') });
     }
     setDialog({ open: true });
-  }
+  }, [transactions, splits, accountFilter, bankingAccounts, setForm]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    let updated = false;
+
+    if (params.get('add') === 'true') {
+      openNew();
+      const defaultAcc = (() => {
+        if (!user) return undefined;
+        const localDefault = localStorage.getItem(`finney_${user.id}_default_expense_account_id`) || localStorage.getItem('finney_default_expense_account_id');
+        if (localDefault !== null) return localDefault || undefined;
+        return appSettingsQuery.data?.defaultExpenseAccountId || undefined;
+      })();
+      if (defaultAcc && defaultAcc !== 'all') {
+        setForm(f => ({ ...f, accountId: defaultAcc }));
+      }
+      updated = true;
+    }
+
+    if (params.get('search') === 'true') {
+      setShowMobileFilters(true);
+      setTimeout(() => {
+        document.getElementById('ledger-search-input')?.focus();
+      }, 150);
+      updated = true;
+    }
+
+    if (updated) {
+      setLocation('/ledger', { replace: true });
+    }
+  }, [location, setLocation, appSettingsQuery.data, user, openNew, setForm]);
 
   function openEdit(t: LedgerTransaction) {
     const txSplits = splits.filter(s => s.transactionId === t.id);
@@ -1016,7 +1151,7 @@ export default function Ledger() {
       transferAccountId: t.transferAccountId || '',
       memo: t.memo || '',
       status: t.status as any,
-      splits: txSplits.map(s => ({ categoryId: s.categoryId, amount: s.amount, memo: s.memo || '' })),
+      splits: txSplits.map(s => ({ categoryId: s.categoryId, amount: s.amount, memo: s.memo || '', accountId: s.accountId || undefined })),
     });
     setDialog({ open: true, editing: t, editingSplits: txSplits });
   }
@@ -1032,7 +1167,7 @@ export default function Ledger() {
       transferAccountId: t.transferAccountId || '',
       memo: t.memo || '',
       status: t.status as any,
-      splits: txSplits.map(s => ({ categoryId: s.categoryId, amount: s.amount, memo: s.memo || '' })),
+      splits: txSplits.map(s => ({ categoryId: s.categoryId, amount: s.amount, memo: s.memo || '', accountId: s.accountId || undefined })),
     });
     setDialog({ open: true }); // Editing is undefined, making it a new record
     toast({ title: 'Pre-filled for duplication' });
@@ -1111,10 +1246,15 @@ export default function Ledger() {
   }
 
   function addSplit() {
-    setForm(f => ({
-      ...f,
-      splits: [...f.splits, { categoryId: '', amount: 0, memo: '' }]
-    }));
+    setForm(f => {
+      const currentSum = f.splits.reduce((sum, s) => sum + (Number(s.amount) || 0), 0);
+      const remaining = Number((f.amount - currentSum).toFixed(2));
+      const initialAmount = Math.abs(remaining) > 0.0001 ? remaining : 0;
+      return {
+        ...f,
+        splits: [...f.splits, { categoryId: '', amount: initialAmount, memo: '', accountId: '' }]
+      };
+    });
   }
 
   async function renamePayee() {
@@ -1198,7 +1338,7 @@ export default function Ledger() {
         setLastMutation({
           type: 'add',
           tx: newTx,
-          splits: isSplit ? form.splits.map(s => ({ id: '', transactionId: txId, categoryId: s.categoryId, amount: s.amount, memo: s.memo })) : undefined
+          splits: isSplit ? form.splits.map(s => ({ id: '', transactionId: txId, categoryId: s.categoryId, amount: s.amount, memo: s.memo, accountId: s.accountId || null })) : undefined
         });
       }
       
@@ -1210,6 +1350,7 @@ export default function Ledger() {
             categoryId: s.categoryId,
             amount: Number(s.amount),
             memo: s.memo || null,
+            accountId: s.accountId || null,
           });
         }
       }
@@ -1340,6 +1481,7 @@ export default function Ledger() {
             categoryId: s.categoryId,
             amount: Number(s.amount),
             memo: s.memo || null,
+            accountId: s.accountId || null,
           });
         }
       }
@@ -1420,7 +1562,8 @@ export default function Ledger() {
       const serializedSplits = isSplit ? JSON.stringify(recurringForm.splits.map(s => ({
         categoryId: s.categoryId,
         amount: Number(s.amount),
-        memo: s.memo || ''
+        memo: s.memo || '',
+        accountId: s.accountId || ''
       }))) : null;
 
       const scheduleData: any = {
@@ -1459,10 +1602,15 @@ export default function Ledger() {
   }
 
   function addRecurringSplit() {
-    setRecurringForm(f => ({
-      ...f,
-      splits: [...f.splits, { categoryId: '', amount: 0, memo: '' }]
-    }));
+    setRecurringForm(f => {
+      const currentSum = f.splits.reduce((sum, s) => sum + (Number(s.amount) || 0), 0);
+      const remaining = Number((f.amount - currentSum).toFixed(2));
+      const initialAmount = Math.abs(remaining) > 0.0001 ? remaining : 0;
+      return {
+        ...f,
+        splits: [...f.splits, { categoryId: '', amount: initialAmount, memo: '', accountId: '' }]
+      };
+    });
   }
 
   function updateRecurringSplit(index: number, field: keyof SplitForm, value: any) {
@@ -1856,6 +2004,7 @@ export default function Ledger() {
           <div className="relative flex-1 min-w-[200px]">
             <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
             <Input 
+              id="ledger-search-input"
               placeholder="Search payee or memo..." 
               className="pl-8 h-9 text-sm" 
               value={searchTerm} 
@@ -2574,7 +2723,19 @@ export default function Ledger() {
                       )}
                     </td>
                     <td className={cn("px-4 py-3 text-right font-mono font-semibold ledger-col-amount", isExpense ? "text-rose-600 dark:text-rose-400" : "text-emerald-600 dark:text-emerald-400")}>
-                      {isExpense ? '' : '+'}{formatCurrency(t.amount, acc?.currency || 'CAD')}
+                      {(() => {
+                        // When viewing a specific account, show the split amount assigned to this account
+                        if (accountFilter !== 'all' && t.isSplit && t.accountId !== accountFilter && !t.transferAccountId) {
+                          const txSplits = splits.filter(s => s.transactionId === t.id);
+                          const splitSum = txSplits.filter(s => s.accountId === accountFilter).reduce((sum, s) => sum + s.amount, 0);
+                          const isSplitExpense = splitSum < 0;
+                          return <span className={cn(isSplitExpense ? "text-rose-600 dark:text-rose-400" : "text-emerald-600 dark:text-emerald-400")}>
+                            {isSplitExpense ? '' : '+'}{formatCurrency(splitSum, acc?.currency || 'CAD')}
+                            <span className="text-[10px] text-muted-foreground ml-1" title={`Full amount: ${formatCurrency(t.amount, acc?.currency || 'CAD')}`}>split</span>
+                          </span>;
+                        }
+                        return <>{isExpense ? '' : '+'}{formatCurrency(t.amount, acc?.currency || 'CAD')}</>;
+                      })()}
                     </td>
                     {accountFilter !== 'all' && (
                       <td className="px-4 py-3 text-right font-mono text-muted-foreground whitespace-nowrap ledger-col-balance">
@@ -2704,27 +2865,52 @@ export default function Ledger() {
                   </span>
                 </div>
                 {form.splits.map((split, i) => (
-                  <div key={i} className="flex gap-2 items-start">
-                    <div className="flex-1 space-y-1">
-                      <SearchableSelect
-                        options={plainCategoryOptions}
-                        value={split.categoryId}
-                        onValueChange={v => updateSplit(i, 'categoryId', v)}
-                        placeholder="Select category..."
-                        searchPlaceholder="Search categories..."
-                        className="h-8 text-xs py-0"
+                  <div key={i} className="space-y-1.5 p-2.5 rounded-md bg-background/60 border border-border/30">
+                    <div className="flex gap-2 items-start">
+                      <div className="flex-1 space-y-1">
+                        <SearchableSelect
+                          options={plainCategoryOptions}
+                          value={split.categoryId}
+                          onValueChange={v => updateSplit(i, 'categoryId', v)}
+                          placeholder="Select category..."
+                          searchPlaceholder="Search categories..."
+                          className="h-8 text-xs py-0"
+                        />
+                      </div>
+                      <div className="w-24 space-y-1">
+                        <MathInput 
+                          value={split.amount} 
+                          onValueChange={v => updateSplit(i, 'amount', v)} 
+                          className="h-8 text-xs"
+                        />
+                      </div>
+                      <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive" onClick={() => setForm(f => ({...f, splits: f.splits.filter((_, idx) => idx !== i)}))}>
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                    <div className="flex gap-2 items-center mt-1.5">
+                      <span className="text-[10px] text-muted-foreground uppercase tracking-wider font-medium shrink-0 w-12">Account</span>
+                      <Select value={split.accountId || '__parent__'} onValueChange={v => updateSplit(i, 'accountId', v === '__parent__' ? '' : v)}>
+                        <SelectTrigger className="h-7 text-xs flex-1">
+                          <SelectValue placeholder="Parent account" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="__parent__" className="text-xs">Parent account (default)</SelectItem>
+                          {bankingAccounts.filter(a => a.id !== form.accountId).map(a => (
+                            <SelectItem key={a.id} value={a.id} className="text-xs">{a.name} ({a.currency})</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="flex gap-2 items-center mt-1.5">
+                      <span className="text-[10px] text-muted-foreground uppercase tracking-wider font-medium shrink-0 w-12">Memo</span>
+                      <Input 
+                        value={split.memo || ''} 
+                        onChange={e => updateSplit(i, 'memo', e.target.value)}
+                        className="h-7 text-xs flex-1"
+                        placeholder="Split memo..."
                       />
                     </div>
-                    <div className="w-24 space-y-1">
-                      <MathInput 
-                        value={split.amount} 
-                        onValueChange={v => updateSplit(i, 'amount', v)} 
-                        className="h-8 text-xs"
-                      />
-                    </div>
-                    <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive" onClick={() => setForm(f => ({...f, splits: f.splits.filter((_, idx) => idx !== i)}))}>
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </Button>
                   </div>
                 ))}
                 <Button type="button" variant="outline" size="sm" onClick={addSplit} className="w-full text-xs h-8">
@@ -2863,27 +3049,52 @@ export default function Ledger() {
                   </span>
                 </div>
                 {recurringForm.splits.map((split, i) => (
-                  <div key={i} className="flex gap-2 items-start">
-                    <div className="flex-1 space-y-1">
-                      <SearchableSelect
-                        options={plainCategoryOptions}
-                        value={split.categoryId}
-                        onValueChange={v => updateRecurringSplit(i, 'categoryId', v)}
-                        placeholder="Select category..."
-                        searchPlaceholder="Search categories..."
-                        className="h-8 text-xs py-0"
+                  <div key={i} className="space-y-1.5 p-2.5 rounded-md bg-background/60 border border-border/30">
+                    <div className="flex gap-2 items-start">
+                      <div className="flex-1 space-y-1">
+                        <SearchableSelect
+                          options={plainCategoryOptions}
+                          value={split.categoryId}
+                          onValueChange={v => updateRecurringSplit(i, 'categoryId', v)}
+                          placeholder="Select category..."
+                          searchPlaceholder="Search categories..."
+                          className="h-8 text-xs py-0"
+                        />
+                      </div>
+                      <div className="w-24 space-y-1">
+                        <MathInput 
+                          value={split.amount} 
+                          onValueChange={v => updateRecurringSplit(i, 'amount', v)} 
+                          className="h-8 text-xs"
+                        />
+                      </div>
+                      <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive" onClick={() => setRecurringForm(f => ({...f, splits: f.splits.filter((_, idx) => idx !== i)}))}>
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                    <div className="flex gap-2 items-center mt-1.5">
+                      <span className="text-[10px] text-muted-foreground uppercase tracking-wider font-medium shrink-0 w-12">Account</span>
+                      <Select value={split.accountId || '__parent__'} onValueChange={v => updateRecurringSplit(i, 'accountId', v === '__parent__' ? '' : v)}>
+                        <SelectTrigger className="h-7 text-xs flex-1">
+                          <SelectValue placeholder="Parent account" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="__parent__" className="text-xs">Parent account (default)</SelectItem>
+                          {bankingAccounts.filter(a => a.id !== recurringForm.accountId).map(a => (
+                            <SelectItem key={a.id} value={a.id} className="text-xs">{a.name} ({a.currency})</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="flex gap-2 items-center mt-1.5">
+                      <span className="text-[10px] text-muted-foreground uppercase tracking-wider font-medium shrink-0 w-12">Memo</span>
+                      <Input 
+                        value={split.memo || ''} 
+                        onChange={e => updateRecurringSplit(i, 'memo', e.target.value)}
+                        className="h-7 text-xs flex-1"
+                        placeholder="Split memo..."
                       />
                     </div>
-                    <div className="w-24 space-y-1">
-                      <MathInput 
-                        value={split.amount} 
-                        onValueChange={v => updateRecurringSplit(i, 'amount', v)} 
-                        className="h-8 text-xs"
-                      />
-                    </div>
-                    <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive" onClick={() => setRecurringForm(f => ({...f, splits: f.splits.filter((_, idx) => idx !== i)}))}>
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </Button>
                   </div>
                 ))}
                 <Button type="button" variant="outline" size="sm" onClick={addRecurringSplit} className="w-full text-xs h-8">

@@ -38,6 +38,13 @@ export function useAppSettings() {
           console.error("Failed to parse menuConfig:", e);
         }
       }
+      if (data && typeof data.bottomBarShortcuts === 'string') {
+        try {
+          data.bottomBarShortcuts = JSON.parse(data.bottomBarShortcuts);
+        } catch (e) {
+          console.error("Failed to parse bottomBarShortcuts:", e);
+        }
+      }
       return data;
     }),
     enabled: !!user,

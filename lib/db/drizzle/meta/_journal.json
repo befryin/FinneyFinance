@@ -8,6 +8,13 @@
       "when": 1781874354665,
       "tag": "0000_fantastic_mikhail_rasputin",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1782220360661,
+      "tag": "0001_keen_captain_marvel",
+      "breakpoints": true
     }
   ]
 }

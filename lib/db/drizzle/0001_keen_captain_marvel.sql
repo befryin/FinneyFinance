@@ -1,0 +1,1 @@
+ALTER TABLE `app_settings` ADD `bottom_bar_shortcuts` text;

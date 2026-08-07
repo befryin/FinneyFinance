@@ -1,5 +1,5 @@
 import { Link, useLocation } from 'wouter';
-import { ChevronRight, ChevronLeft, LogOut, Menu, X } from 'lucide-react';
+import { ChevronRight, ChevronLeft, LogOut, Menu, X, Home, Search, Plus, PieChart, Landmark, Tag, Briefcase, ClipboardList, TrendingUp, BarChart, Cog } from 'lucide-react';
 import React, { useState, Fragment } from 'react';
 import { cn } from '@/lib/utils';
 import { APP_NAME } from '@/config';
@@ -268,9 +268,99 @@ export default function Layout({ children }: { children: React.ReactNode }) {
       </aside>
 
       {/* Main Content Area */}
-      <main className="flex-1 overflow-y-auto bg-background/50">
+      <main className="flex-1 overflow-y-auto bg-background/50 pb-24 md:pb-0">
         {children}
       </main>
+
+      {/* Mobile Bottom Navigation Bar */}
+      {user && (
+        <div className="md:hidden fixed bottom-4 left-4 right-4 h-16 rounded-2xl bg-sidebar/85 backdrop-blur-md border border-sidebar-border/50 shadow-lg flex items-center justify-around z-30 px-3 pb-safe">
+          {(() => {
+            // Shortcut options metadata mapping
+            const SHORTCUT_METADATA: Record<string, { label: string; path: string; icon: any; color: string }> = {
+              'home': { label: 'Home', path: '/', icon: Home, color: 'text-blue-500' },
+              'ledger-add': { label: 'Add Tx', path: '/ledger?add=true', icon: Plus, color: 'text-emerald-500' },
+              'ledger-search': { label: 'Search', path: '/ledger?search=true', icon: Search, color: 'text-purple-500' },
+              'expense-reports': { label: 'Reports', path: '/expense-reports', icon: PieChart, color: 'text-purple-500' },
+              'banking': { label: 'Accounts', path: '/banking', icon: Landmark, color: 'text-purple-500' },
+              'categories': { label: 'Categories', path: '/categories', icon: Tag, color: 'text-purple-500' },
+              'portfolios': { label: 'Portfolios', path: '/portfolios', icon: Briefcase, color: 'text-emerald-500' },
+              'holdings': { label: 'Holdings', path: '/holdings', icon: ClipboardList, color: 'text-emerald-500' },
+              'inv-dashboard': { label: 'Investments', path: '/investments', icon: TrendingUp, color: 'text-emerald-500' },
+              'inv-reports': { label: 'Inv Reports', path: '/reports', icon: BarChart, color: 'text-emerald-500' },
+              'settings': { label: 'Settings', path: '/settings', icon: Cog, color: 'text-amber-500' },
+            };
+
+            const savedShortcuts = localStorage.getItem(`finney_${user?.id}_bottom_bar_shortcuts`);
+            const shortcutsList: string[] = savedShortcuts 
+              ? (() => { try { return JSON.parse(savedShortcuts); } catch(e) { return ['home', 'ledger-add', 'ledger-search', 'expense-reports']; } })()
+              : (appSettings.data?.bottomBarShortcuts 
+                  ? (() => { try { return typeof appSettings.data.bottomBarShortcuts === 'string' ? JSON.parse(appSettings.data.bottomBarShortcuts) : appSettings.data.bottomBarShortcuts; } catch(e) { return ['home', 'ledger-add', 'ledger-search', 'expense-reports']; } })()
+                  : ['home', 'ledger-add', 'ledger-search', 'expense-reports']);
+
+            const activeShortcuts = Array.isArray(shortcutsList) && shortcutsList.length >= 3 && shortcutsList.length <= 5 
+              ? shortcutsList 
+              : ['home', 'ledger-add', 'ledger-search', 'expense-reports'];
+
+            const isShortcutActive = (id: string, path: string) => {
+              const currentSearch = window.location.search;
+              if (id === 'ledger-add') {
+                return location === '/ledger' && currentSearch.includes('add');
+              }
+              if (id === 'ledger-search') {
+                return location === '/ledger' && !currentSearch.includes('add');
+              }
+              return location === path;
+            };
+
+            return activeShortcuts.map((id) => {
+              const item = SHORTCUT_METADATA[id];
+              if (!item) return null;
+              
+              const active = isShortcutActive(id, item.path);
+              const Icon = item.icon;
+              
+              const isAddTx = id === 'ledger-add';
+              
+              if (isAddTx) {
+                return (
+                  <Link
+                    key={id}
+                    href={item.path}
+                    className="flex flex-col items-center justify-center relative -top-3.5 transform active:scale-95 transition-all duration-200"
+                  >
+                    <div className={cn(
+                      "w-12 h-12 rounded-full flex items-center justify-center text-white shadow-md border-2 transition-all duration-200",
+                      active 
+                        ? "bg-gradient-to-tr from-emerald-500 to-teal-600 border-emerald-400 shadow-emerald-500/30 scale-105" 
+                        : "bg-gradient-to-tr from-blue-600 to-indigo-600 border-sidebar shadow-blue-500/20"
+                    )}>
+                      <Plus className="h-6 w-6 animate-pulse" style={{ animationDuration: '3s' }} />
+                    </div>
+                    <span className="text-[9px] font-bold tracking-tight mt-0.5 text-sidebar-foreground/60">{item.label}</span>
+                  </Link>
+                );
+              }
+
+              return (
+                <Link
+                  key={id}
+                  href={item.path}
+                  className={cn(
+                    "flex flex-col items-center justify-center flex-1 py-1 gap-1 transition-all duration-200",
+                    active 
+                      ? cn(item.color, "font-semibold scale-105") 
+                      : "text-sidebar-foreground/60 hover:text-sidebar-foreground"
+                  )}
+                >
+                  <Icon className="h-5 w-5" />
+                  <span className="text-[9px] font-medium tracking-tight">{item.label}</span>
+                </Link>
+              );
+            });
+          })()}
+        </div>
+      )}
     </div>
     </TooltipProvider>
   );

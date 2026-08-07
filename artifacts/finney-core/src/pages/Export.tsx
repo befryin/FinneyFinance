@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
 import { exportToCSV } from '@/lib/csvUtils';
 import { calculateRunningBalances, sortTransactionsChronologically, getChronologicalOrder } from '@workspace/finance-logic';
-import { Download, GripVertical, Check, Save, Loader2 } from 'lucide-react';
+import { Download, GripVertical, Plus, X, Save, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -58,20 +58,44 @@ export default function ExportPage() {
     }
   }, [user]);
 
-  const dragItem = useRef<number | null>(null);
-  const dragOverItem = useRef<number | null>(null);
+  const dragItemKey = useRef<string | null>(null);
+  const dragOverItemKey = useRef<string | null>(null);
 
   function handleSort() {
-    if (dragItem.current !== null && dragOverItem.current !== null && dragItem.current !== dragOverItem.current) {
+    if (dragItemKey.current !== null && dragOverItemKey.current !== null && dragItemKey.current !== dragOverItemKey.current) {
       setColumns(prev => {
         const next = [...prev];
-        const draggedItemContent = next.splice(dragItem.current!, 1)[0];
-        next.splice(dragOverItem.current!, 0, draggedItemContent);
+        const dragIdx = next.findIndex(c => c.key === dragItemKey.current);
+        const overIdx = next.findIndex(c => c.key === dragOverItemKey.current);
+        if (dragIdx !== -1 && overIdx !== -1) {
+          const draggedItemContent = next.splice(dragIdx, 1)[0];
+          next.splice(overIdx, 0, draggedItemContent);
+        }
         return next;
       });
     }
-    dragItem.current = null;
-    dragOverItem.current = null;
+    dragItemKey.current = null;
+    dragOverItemKey.current = null;
+  }
+
+  function selectCol(key: string) {
+    setColumns(prev => {
+      const index = prev.findIndex(c => c.key === key);
+      if (index === -1) return prev;
+      const next = [...prev];
+      const col = { ...next[index], selected: true };
+      next.splice(index, 1);
+      
+      const lastSelectedIndex = next.map(c => c.selected).lastIndexOf(true);
+      next.splice(lastSelectedIndex + 1, 0, col);
+      return next;
+    });
+  }
+
+  function deselectCol(key: string) {
+    setColumns(prev => {
+      return prev.map(c => c.key === key ? { ...c, selected: false } : c);
+    });
   }
 
   function saveLayout() {
@@ -105,13 +129,7 @@ export default function ExportPage() {
     );
   }
 
-  function toggleCol(index: number) {
-    setColumns(prev => {
-      const next = [...prev];
-      next[index].selected = !next[index].selected;
-      return next;
-    });
-  }
+
 
   async function getProcessedRows(limit?: number) {
     let allTxs = [...allTransactions] as import('@/lib/db').Transaction[];
@@ -255,44 +273,99 @@ export default function ExportPage() {
           </div>
         </div>
 
-        <div className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="font-semibold text-sm">Columns to Include (Drag to reorder)</h2>
-            <div className="flex items-center gap-4">
-              <div className="flex gap-2">
-                <button className="text-xs text-primary hover:underline" onClick={() => setColumns(prev => prev.map(c => ({...c, selected: true})))}>Select all</button>
-                <span className="text-muted-foreground text-xs">·</span>
-                <button className="text-xs text-primary hover:underline" onClick={() => setColumns(prev => prev.map(c => ({...c, selected: false})))}>Clear</button>
+        <div className="space-y-4 bg-card border border-border/80 rounded-xl p-5 shadow-sm transition-all hover:border-border">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-border/60">
+            <div>
+              <h2 className="font-semibold text-sm flex items-center gap-2 text-card-foreground">
+                Configure Export Fields
+              </h2>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                Drag to reorder active columns, click fields to add/remove. Numbered badges indicate final CSV column sequence.
+              </p>
+            </div>
+            <div className="flex items-center gap-3 self-end sm:self-auto">
+              <div className="flex gap-2.5">
+                <button 
+                  className="text-xs text-primary/80 hover:text-primary transition-colors hover:underline font-medium" 
+                  onClick={() => setColumns(prev => prev.map(c => ({...c, selected: true})))}
+                >
+                  Select all
+                </button>
+                <span className="text-muted-foreground/40 text-xs">|</span>
+                <button 
+                  className="text-xs text-muted-foreground hover:text-foreground transition-colors hover:underline font-medium" 
+                  onClick={() => setColumns(prev => prev.map(c => ({...c, selected: false})))}
+                >
+                  Clear
+                </button>
               </div>
-              <Button variant="secondary" size="sm" onClick={saveLayout} className="h-7 text-xs">
-                <Save className="h-3.5 w-3.5 mr-1" /> Save Layout
+              <Button variant="outline" size="sm" onClick={saveLayout} className="h-8 text-xs px-3 shadow-sm border-border/60">
+                <Save className="h-3.5 w-3.5 mr-1.5 text-muted-foreground" /> Save Layout
               </Button>
             </div>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2">
-            {columns.map((col, index) => (
-              <div
-                key={col.key}
-                draggable
-                onDragStart={() => (dragItem.current = index)}
-                onDragEnter={() => (dragOverItem.current = index)}
-                onDragEnd={handleSort}
-                onDragOver={(e) => e.preventDefault()}
-                className={cn('flex items-center gap-2 px-3 py-2 rounded-lg border text-sm transition-colors cursor-move bg-card', col.selected ? 'border-primary bg-primary/5 text-foreground' : 'border-border text-muted-foreground hover:border-primary/40')}
-              >
-                <GripVertical className="h-4 w-4 text-muted-foreground flex-shrink-0" />
-                <button
-                  onClick={() => toggleCol(index)}
-                  className="flex flex-1 items-center gap-2 text-left"
-                >
-                  <div className={cn('w-4 h-4 rounded flex items-center justify-center flex-shrink-0', col.selected ? 'bg-primary text-primary-foreground' : 'border border-border')}>
-                    {col.selected && <Check className="h-2.5 w-2.5" />}
-                  </div>
-                  <span className="truncate">{col.label}</span>
-                </button>
+
+          <div className="space-y-2.5">
+            <span className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+              Active Columns ({activeCols.length})
+            </span>
+            {activeCols.length === 0 ? (
+              <div className="border border-dashed border-border rounded-lg p-6 text-center text-sm text-muted-foreground bg-muted/5">
+                No columns selected. Click available fields below to add them to the CSV.
               </div>
-            ))}
+            ) : (
+              <div className="flex flex-wrap gap-2 p-1">
+                {activeCols.map((col, idx) => (
+                  <div
+                    key={col.key}
+                    draggable
+                    onDragStart={() => (dragItemKey.current = col.key)}
+                    onDragEnter={() => (dragOverItemKey.current = col.key)}
+                    onDragEnd={handleSort}
+                    onDragOver={(e) => e.preventDefault()}
+                    className={cn(
+                      "flex items-center gap-1.5 pl-2.5 pr-2 py-1.5 rounded-full border text-xs font-medium bg-gradient-to-b from-card to-muted/10 border-primary/20 text-foreground shadow-sm cursor-move select-none transition-all duration-200",
+                      "hover:border-primary/50 hover:shadow hover:-translate-y-0.5 active:scale-95"
+                    )}
+                  >
+                    <GripVertical className="h-3.5 w-3.5 text-muted-foreground/60 hover:text-primary transition-colors flex-shrink-0" />
+                    <span className="flex items-center justify-center h-4 min-w-4 px-1 rounded-full bg-primary text-[10px] font-bold text-primary-foreground leading-none">
+                      {idx + 1}
+                    </span>
+                    <span className="truncate max-w-[150px]">{col.label}</span>
+                    <button
+                      onClick={() => deselectCol(col.key)}
+                      className="h-4 w-4 rounded-full flex items-center justify-center hover:bg-destructive/10 text-muted-foreground hover:text-destructive transition-colors ml-0.5"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
+
+          {columns.filter(c => !c.selected).length > 0 && (
+            <div className="space-y-2.5 pt-3 border-t border-border/40">
+              <span className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+                Available Fields ({columns.filter(c => !c.selected).length})
+              </span>
+              <div className="flex flex-wrap gap-2">
+                {columns.filter(c => !c.selected).map((col) => (
+                  <button
+                    key={col.key}
+                    onClick={() => selectCol(col.key)}
+                    className={cn(
+                      "flex items-center gap-1 px-3 py-1.5 rounded-full border border-dashed border-border text-xs text-muted-foreground hover:text-primary hover:border-primary/40 hover:bg-primary/5 bg-transparent transition-all duration-200 hover:-translate-y-0.5 active:scale-95"
+                    )}
+                  >
+                    <Plus className="h-3 w-3 text-muted-foreground/50 hover:text-primary transition-colors" />
+                    <span>{col.label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="space-y-3">

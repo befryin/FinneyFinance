@@ -3,7 +3,7 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 import { db } from '@/lib/db';
 import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useAssetCategories, useAppSettings } from '../hooks/useFinanceData';
 import { useAuth } from '../contexts/AuthContext';
-import { AlertTriangle, Download, Upload, Trash2, Globe, Link2, RefreshCw, Edit, Plus, X, Eye, EyeOff, ChevronDown, ArrowUp, ArrowDown, ChevronUp } from 'lucide-react';
+import { AlertTriangle, Download, Upload, Trash2, Globe, Link2, RefreshCw, Edit, Plus, X, Eye, EyeOff, ChevronDown, ArrowUp, ArrowDown, ChevronUp, Home, Search, PieChart, Landmark, Tag, Briefcase, ClipboardList, TrendingUp, BarChart, Cog } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -628,6 +628,82 @@ export default function SettingsPage() {
   const [addMenuOpen, setAddMenuOpen] = useState(false);
   const [newMenuItem, setNewMenuItem] = useState({ label: '', icon: 'web', url: '', openInNewTab: false, sectionId: '' });
 
+  // Mobile Bottom Bar Customization states
+  const [selectedShortcuts, setSelectedShortcuts] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (user) {
+      const saved = localStorage.getItem(`finney_${user.id}_bottom_bar_shortcuts`);
+      if (saved) {
+        try {
+          setSelectedShortcuts(JSON.parse(saved));
+        } catch (e) {
+          setSelectedShortcuts(['home', 'ledger-add', 'ledger-search', 'expense-reports']);
+        }
+      } else if (appSettings.data?.bottomBarShortcuts) {
+        try {
+          const parsed = typeof appSettings.data.bottomBarShortcuts === 'string' 
+            ? JSON.parse(appSettings.data.bottomBarShortcuts) 
+            : appSettings.data.bottomBarShortcuts;
+          setSelectedShortcuts(parsed);
+        } catch (e) {
+          setSelectedShortcuts(['home', 'ledger-add', 'ledger-search', 'expense-reports']);
+        }
+      } else {
+        setSelectedShortcuts(['home', 'ledger-add', 'ledger-search', 'expense-reports']);
+      }
+    }
+  }, [appSettings.data, user]);
+
+  const handleToggleShortcut = async (id: string) => {
+    let updated: string[];
+    if (selectedShortcuts.includes(id)) {
+      if (selectedShortcuts.length <= 3) {
+        toast({
+          title: "Minimum limit reached",
+          description: "You must select at least 3 shortcuts for a proper mobile layout.",
+          variant: "destructive"
+        });
+        return;
+      }
+      updated = selectedShortcuts.filter(s => s !== id);
+    } else {
+      if (selectedShortcuts.length >= 5) {
+        toast({
+          title: "Maximum limit reached",
+          description: "A maximum of 5 shortcuts is allowed on mobile to ensure readable spacing.",
+          variant: "destructive"
+        });
+        return;
+      }
+      updated = [...selectedShortcuts, id];
+    }
+
+    setSelectedShortcuts(updated);
+    
+    // Save to local storage for all users
+    if (user) {
+      localStorage.setItem(`finney_${user.id}_bottom_bar_shortcuts`, JSON.stringify(updated));
+    }
+
+    // Save to database if admin
+    if (user?.role === 'admin') {
+      const newSettings = { ...appSettingsState, bottomBarShortcuts: updated };
+      setAppSettingsState(newSettings);
+      try {
+        await apiFetch(`/db/appSettings/default`, {
+          method: 'PATCH',
+          body: JSON.stringify(newSettings)
+        });
+        localStorage.setItem('finney_app_settings', JSON.stringify(newSettings));
+        queryClient.invalidateQueries({ queryKey: ['appSettings'] });
+      } catch (e: any) {
+        console.error("Failed to save bottom bar shortcuts to DB:", e);
+      }
+    }
+    toast({ title: 'Shortcuts updated' });
+  };
+
   useEffect(() => {
     if (appSettings.data) {
       setLocalMenuLayout(appSettings.data.menuConfig || DEFAULT_MENU_CONFIG);
@@ -1001,8 +1077,9 @@ export default function SettingsPage() {
       </div>
 
       <Tabs defaultValue="general">
-        <TabsList className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-8 max-w-[950px] h-auto">
+        <TabsList className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-9 max-w-[950px] h-auto">
           <TabsTrigger value="general">General</TabsTrigger>
+          <TabsTrigger value="bottombar">Mobile Nav</TabsTrigger>
           {user?.role === 'admin' && (
             <>
               <TabsTrigger value="menu">Sidebar Menu</TabsTrigger>
@@ -1580,6 +1657,181 @@ export default function SettingsPage() {
               <p className="text-[10px] italic">This app is for tracking purposes only. Consult a tax professional for official advice.</p>
             </CardContent>
           </Card>
+        </TabsContent>
+
+        {/* MOBILE BOTTOM BAR NAVIGATION CUSTOMIZATION */}
+        <TabsContent value="bottombar" className="mt-4 space-y-5">
+          <div className="grid md:grid-cols-12 gap-5">
+            {/* Configuration Checklist */}
+            <div className="md:col-span-7 space-y-5">
+              <Card>
+                <CardHeader className="pb-3">
+                  <CardTitle className="text-lg">Mobile Navigation Shortcuts</CardTitle>
+                  <CardDescription>
+                    Customize the buttons shown in the floating bottom navigation bar on mobile devices.
+                    Select between <strong>3 and 5</strong> shortcuts.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <div className="flex justify-between items-center bg-muted/40 p-2.5 rounded-lg border text-xs font-semibold">
+                    <span className="text-muted-foreground">Shortcuts Selected:</span>
+                    <span className={cn(
+                      "px-2 py-0.5 rounded-full text-white",
+                      selectedShortcuts.length >= 3 && selectedShortcuts.length <= 5 
+                        ? "bg-emerald-500" 
+                        : "bg-rose-500"
+                    )}>
+                      {selectedShortcuts.length} / 5
+                    </span>
+                  </div>
+
+                  <div className="grid sm:grid-cols-2 gap-3 pt-2">
+                    {(() => {
+                      const AVAILABLE_OPTIONS = [
+                        { id: 'home', label: 'Home', desc: 'Main overview dashboard', icon: Home },
+                        { id: 'ledger-search', label: 'Search Expenses', desc: 'Expense search & filter list', icon: Search },
+                        { id: 'ledger-add', label: 'Add Expense Tx', desc: 'Record a new expense/transfer', icon: Plus },
+                        { id: 'expense-reports', label: 'Spending Reports', desc: 'Everyday spending analysis charts', icon: PieChart },
+                        { id: 'banking', label: 'Bank Accounts', desc: 'List of accounts and balances', icon: Landmark },
+                        { id: 'categories', label: 'Categories', desc: 'Everyday transaction categories', icon: Tag },
+                        { id: 'portfolios', label: 'Portfolios', desc: 'Investment portfolios list', icon: Briefcase },
+                        { id: 'holdings', label: 'Holdings', desc: 'Detailed asset holdings table', icon: ClipboardList },
+                        { id: 'inv-dashboard', label: 'Investment Dash', desc: 'Performance statistics overview', icon: TrendingUp },
+                        { id: 'inv-reports', label: 'Investment Reports', desc: 'Investment analysis charts', icon: BarChart },
+                        { id: 'settings', label: 'Settings', desc: 'Application settings & profile', icon: Cog },
+                      ];
+
+                      return AVAILABLE_OPTIONS.map((opt) => {
+                        const Icon = opt.icon;
+                        const isChecked = selectedShortcuts.includes(opt.id);
+                        return (
+                          <div 
+                            key={opt.id} 
+                            onClick={() => handleToggleShortcut(opt.id)}
+                            className={cn(
+                              "flex items-start gap-3 p-3 rounded-xl border cursor-pointer hover:bg-accent/40 active:bg-accent/70 transition-all select-none",
+                              isChecked ? "bg-accent/30 border-primary/45 shadow-xs" : "bg-card border-border/70"
+                            )}
+                          >
+                            <div className="mt-1 flex items-center justify-center shrink-0">
+                              <input 
+                                type="checkbox" 
+                                checked={isChecked} 
+                                onChange={() => {}} // Handled by div onClick
+                                className="h-4 w-4 rounded-sm border-gray-300 text-primary focus:ring-primary cursor-pointer"
+                              />
+                            </div>
+                            <div className="flex-1 min-w-0">
+                              <div className="flex items-center gap-1.5 font-semibold text-sm">
+                                <Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
+                                <span>{opt.label}</span>
+                              </div>
+                              <p className="text-xs text-muted-foreground mt-0.5 truncate">{opt.desc}</p>
+                            </div>
+                          </div>
+                        );
+                      });
+                    })()}
+                  </div>
+                </CardContent>
+              </Card>
+            </div>
+
+            {/* Live Preview Screen */}
+            <div className="md:col-span-5 flex flex-col items-center">
+              <Card className="w-full max-w-[320px] overflow-hidden border shadow-xl relative bg-[#090D16]">
+                <CardHeader className="py-3 border-b border-border/30 bg-[#0c1424] flex items-center justify-center">
+                  <span className="text-xs font-bold text-gray-400 uppercase tracking-widest">Live Mobile Preview</span>
+                </CardHeader>
+                <CardContent className="p-4 h-[380px] flex flex-col justify-between relative select-none">
+                  {/* Mock Phone Status Bar */}
+                  <div className="flex items-center justify-between text-[10px] text-gray-500 px-1">
+                    <span>9:41 AM</span>
+                    <div className="flex items-center gap-1.5">
+                      <span>5G</span>
+                      <span className="w-4 h-2 border rounded-xs bg-gray-500" />
+                    </div>
+                  </div>
+
+                  {/* Mock Content Area */}
+                  <div className="flex-1 flex flex-col justify-center items-center text-center p-4 space-y-3">
+                    <div className="w-12 h-12 rounded-xl bg-blue-500/10 border border-blue-500/25 flex items-center justify-center text-blue-500">
+                      <Home className="h-6 w-6" />
+                    </div>
+                    <div>
+                      <h3 className="text-sm font-bold text-white">Everyday Overview</h3>
+                      <p className="text-[11px] text-gray-400 mt-1 max-w-[200px] mx-auto">
+                        This preview updates in real-time as you check or uncheck shortcuts.
+                      </p>
+                    </div>
+                    <div className="w-full max-w-[180px] h-1.5 bg-gray-800 rounded-full overflow-hidden">
+                      <div className="w-3/4 h-full bg-blue-500 rounded-full" />
+                    </div>
+                  </div>
+
+                  {/* Mock Floating Bottom Bar */}
+                  <div className="w-full h-16 rounded-xl bg-[#0F172A]/90 border border-gray-800 flex items-center justify-around px-2 relative shadow-lg">
+                    {(() => {
+                      const SHORTCUT_METADATA_PREVIEW: Record<string, { label: string; icon: any; color: string }> = {
+                        'home': { label: 'Home', icon: Home, color: 'text-blue-500' },
+                        'ledger-add': { label: 'Add Tx', icon: Plus, color: 'text-emerald-500' },
+                        'ledger-search': { label: 'Search', icon: Search, color: 'text-purple-500' },
+                        'expense-reports': { label: 'Reports', icon: PieChart, color: 'text-purple-500' },
+                        'banking': { label: 'Accounts', icon: Landmark, color: 'text-purple-500' },
+                        'categories': { label: 'Categories', icon: Tag, color: 'text-purple-500' },
+                        'portfolios': { label: 'Portfolios', icon: Briefcase, color: 'text-emerald-500' },
+                        'holdings': { label: 'Holdings', icon: ClipboardList, color: 'text-emerald-500' },
+                        'inv-dashboard': { label: 'Investments', icon: TrendingUp, color: 'text-emerald-500' },
+                        'inv-reports': { label: 'Inv Reports', icon: BarChart, color: 'text-emerald-500' },
+                        'settings': { label: 'Settings', icon: Cog, color: 'text-amber-500' },
+                      };
+
+                      return selectedShortcuts.map((id, index) => {
+                        const item = SHORTCUT_METADATA_PREVIEW[id];
+                        if (!item) return null;
+
+                        const Icon = item.icon;
+                        const isAddTx = id === 'ledger-add';
+                        const active = index === 0;
+
+                        if (isAddTx) {
+                          return (
+                            <div key={id} className="flex flex-col items-center justify-center relative -top-3.5">
+                              <div className={cn(
+                                "w-10 h-10 rounded-full flex items-center justify-center text-white border-2 animate-pulse",
+                                active 
+                                  ? "bg-gradient-to-tr from-emerald-500 to-teal-600 border-emerald-400 shadow-lg shadow-emerald-500/20" 
+                                  : "bg-gradient-to-tr from-blue-600 to-indigo-600 border-[#0F172A] shadow-md shadow-blue-500/10"
+                              )}>
+                                <Plus className="h-5 w-5" />
+                              </div>
+                              <span className="text-[8px] font-bold text-gray-400 mt-0.5">{item.label}</span>
+                            </div>
+                          );
+                        }
+
+                        return (
+                          <div 
+                            key={id} 
+                            className={cn(
+                              "flex flex-col items-center justify-center flex-1 py-1 gap-0.5",
+                              active ? cn(item.color, "font-bold scale-105") : "text-gray-400"
+                            )}
+                          >
+                            <Icon className="h-4.5 w-4.5" />
+                            <span className="text-[8px] tracking-tight">{item.label}</span>
+                          </div>
+                        );
+                      });
+                    })()}
+                  </div>
+
+                  {/* Mock Phone Home Indicator */}
+                  <div className="w-24 h-1 bg-gray-700 rounded-full mx-auto mt-2" />
+                </CardContent>
+              </Card>
+            </div>
+          </div>
         </TabsContent>
 
         {/* SIDEBAR MENU CONFIGURATION */}

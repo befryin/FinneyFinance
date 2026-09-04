@@ -825,7 +825,6 @@ export default function TargetAllocation() {
         name: quote?.exchange ? `${quote.exchange} ${effectiveSymbol}` : effectiveSymbol,
         type: 'ETF',
         currency: quote?.currency || (effectiveSymbol.endsWith('.TO') || effectiveSymbol.endsWith('.NE') ? 'CAD' : 'USD'),
-        assetClass: 'Other',
         assetAllocations: initialAllocations
       };
 
@@ -956,7 +955,6 @@ export default function TargetAllocation() {
         name: quote?.exchange ? `${quote.exchange} ${effectiveSymbol}` : effectiveSymbol,
         type: 'ETF',
         currency: quote?.currency || (effectiveSymbol.endsWith('.TO') || effectiveSymbol.endsWith('.NE') ? 'CAD' : 'USD'),
-        assetClass: 'Other',
         assetAllocations: initialAllocations
       };
 
@@ -981,7 +979,7 @@ export default function TargetAllocation() {
           id: crypto.randomUUID(),
           securityId: newSecId,
           symbol: effectiveSymbol,
-          name: quote?.exchange ? `${quote.exchange} ${effectiveSymbol}` : effectiveSymbol,
+          name: '', // Leave empty to force fallback to sec?.name
           currency: quote?.currency || (effectiveSymbol.endsWith('.TO') || effectiveSymbol.endsWith('.NE') ? 'CAD' : 'USD'),
           price,
           shares: defaultShares,

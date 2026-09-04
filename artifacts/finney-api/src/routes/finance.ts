@@ -1016,16 +1016,43 @@ export async function fetchAndSaveYahooData(id: string): Promise<any> {
   const symbol = sec.symbol;
   const cleanSymbol = symbol.trim().toUpperCase();
 
-  const data = await yahooFinance.quoteSummary(cleanSymbol, {
-    modules: [
-      'summaryDetail',
-      'assetProfile',
-      'defaultKeyStatistics',
-      'topHoldings',
-      'fundProfile',
-      'price'
-    ]
-  });
+  let data: any = null;
+  const candidateSymbols = [cleanSymbol];
+  if (cleanSymbol.endsWith('.TO')) {
+    candidateSymbols.push(cleanSymbol.replace(/\.TO$/, '.NE'));
+    candidateSymbols.push(cleanSymbol.replace(/\.TO$/, '.V'));
+    candidateSymbols.push(cleanSymbol.replace(/\.TO$/, ''));
+  } else if (cleanSymbol.endsWith('.NE')) {
+    candidateSymbols.push(cleanSymbol.replace(/\.NE$/, '.TO'));
+  } else if (!cleanSymbol.includes('.')) {
+    candidateSymbols.push(cleanSymbol + '.TO');
+    candidateSymbols.push(cleanSymbol + '.NE');
+    candidateSymbols.push(cleanSymbol + '.V');
+  }
+
+  for (const sym of candidateSymbols) {
+    try {
+      data = await yahooFinance.quoteSummary(sym, {
+        modules: [
+          'summaryDetail',
+          'assetProfile',
+          'defaultKeyStatistics',
+          'topHoldings',
+          'fundProfile',
+          'price'
+        ]
+      });
+      if (data && (data.price || data.topHoldings || data.summaryDetail)) {
+        break;
+      }
+    } catch {
+      // try next candidate
+    }
+  }
+
+  if (!data) {
+    throw new Error(`Yahoo Finance data not found for ${cleanSymbol}`);
+  }
 
   const isEtf = data.fundProfile?.legalType === "Exchange Traded Fund" || sec.type.toUpperCase() === "ETF";
 
@@ -1074,14 +1101,82 @@ export async function fetchAndSaveYahooData(id: string): Promise<any> {
       const symStr = (h.symbol || "").toLowerCase();
       const weight = h.holdingPercent || 0;
 
-      if (nameStr.includes("canada") || nameStr.includes("canadian") || symStr.endsWith(".to") || symStr.endsWith(".v") || symStr === "vcn" || symStr === "xiu") {
+      const isUS =
+        nameStr.includes("u.s.") ||
+        nameStr.includes("us ") ||
+        nameStr.includes("us-") ||
+        nameStr.includes("united states") ||
+        nameStr.includes("s&p 500") ||
+        nameStr.includes("s&p") ||
+        nameStr.includes("nasdaq") ||
+        nameStr.includes("american") ||
+        nameStr.includes("russell") ||
+        symStr.startsWith("vti") ||
+        symStr.startsWith("voo") ||
+        symStr.startsWith("ivv") ||
+        symStr.startsWith("vun") ||
+        symStr.startsWith("caus") ||
+        symStr.startsWith("fcuv") ||
+        symStr.startsWith("fcuq") ||
+        symStr.startsWith("fcul") ||
+        symStr.startsWith("fcum") ||
+        symStr.startsWith("zsp") ||
+        symStr.startsWith("zue") ||
+        symStr.startsWith("xuu") ||
+        symStr.startsWith("xus");
+
+      const isIntl =
+        nameStr.includes("international") ||
+        nameStr.includes("developed") ||
+        nameStr.includes("emerging") ||
+        nameStr.includes("europe") ||
+        nameStr.includes("asia") ||
+        nameStr.includes("eafe") ||
+        nameStr.includes("global") ||
+        nameStr.includes("world") ||
+        nameStr.includes("all-world") ||
+        nameStr.includes("ex-north america") ||
+        nameStr.includes("pacific") ||
+        nameStr.includes("japan") ||
+        nameStr.includes("china") ||
+        symStr.startsWith("viu") ||
+        symStr.startsWith("vee") ||
+        symStr.startsWith("vxus") ||
+        symStr.startsWith("cade") ||
+        symStr.startsWith("caem") ||
+        symStr.startsWith("casv") ||
+        symStr.startsWith("fciv") ||
+        symStr.startsWith("fciq") ||
+        symStr.startsWith("fcil") ||
+        symStr.startsWith("fcim") ||
+        symStr.startsWith("zdm") ||
+        symStr.startsWith("zem") ||
+        symStr.startsWith("zea") ||
+        symStr.startsWith("xef") ||
+        symStr.startsWith("xec") ||
+        symStr.startsWith("xaw");
+
+      const isCanada =
+        nameStr.includes("canada") ||
+        nameStr.includes("canadian") ||
+        nameStr.includes("tsx") ||
+        nameStr.includes("s&p/tsx") ||
+        symStr.startsWith("vcn") ||
+        symStr.startsWith("xiu") ||
+        symStr.startsWith("cace") ||
+        symStr.startsWith("fccv") ||
+        symStr.startsWith("fccl") ||
+        symStr.startsWith("zcn") ||
+        symStr.startsWith("xic");
+
+      if (isCanada) {
         canadaWeight += weight;
-      } else if (nameStr.includes("us") || nameStr.includes("u.s.") || nameStr.includes("s&p 500") || symStr.endsWith(".us") || symStr === "vti" || symStr === "voo" || symStr === "ivv" || symStr === "vun") {
+      } else if (isUS) {
         usWeight += weight;
-      } else if (nameStr.includes("dev") || nameStr.includes("international") || nameStr.includes("europe") || nameStr.includes("asia") || nameStr.includes("emerging") || symStr === "viu" || symStr === "vee" || symStr === "vxus") {
+      } else if (isIntl) {
         intlWeight += weight;
       } else {
-        if (symStr.endsWith(".to") || symStr.endsWith(".v")) {
+        if (symStr.endsWith(".to") || symStr.endsWith(".v") || symStr.endsWith(".ne")) {
           canadaWeight += weight;
         } else {
           usWeight += weight;
@@ -1100,7 +1195,7 @@ export async function fetchAndSaveYahooData(id: string): Promise<any> {
       if (intEqId && intlRatio > 0) computedAllocations.push({ categoryId: intEqId, weight: Number((equityWeight * intlRatio).toFixed(4)) });
     } else {
       let fallbackEqId = usEqId;
-      if (cleanSymbol.endsWith(".TO") || cleanSymbol.endsWith(".V")) {
+      if (cleanSymbol.endsWith(".TO") || cleanSymbol.endsWith(".V") || cleanSymbol.endsWith(".NE")) {
         fallbackEqId = canEqId;
       }
       if (fallbackEqId) {
@@ -1112,7 +1207,7 @@ export async function fetchAndSaveYahooData(id: string): Promise<any> {
     if (cashId && cashWeight > 0) computedAllocations.push({ categoryId: cashId, weight: Number(cashWeight.toFixed(4)) });
   } else {
     let categoryId = usEqId;
-    if (cleanSymbol.endsWith(".TO") || cleanSymbol.endsWith(".V")) {
+    if (cleanSymbol.endsWith(".TO") || cleanSymbol.endsWith(".V") || cleanSymbol.endsWith(".NE")) {
       categoryId = canEqId;
     } else if (data.price?.exchange === "PNK" || data.price?.exchange === "LSE") {
       categoryId = intEqId;

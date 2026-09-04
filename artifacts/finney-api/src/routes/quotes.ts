@@ -16,31 +16,64 @@ type YahooResp = {
   quoteResponse?: { result?: YahooResult[] };
 };
 
+async function fetchChartSingle(sym: string, baseUrl: string) {
+  try {
+    const url = `${baseUrl.endsWith('/') ? baseUrl : baseUrl + '/'}chart/${encodeURIComponent(sym)}?interval=1d&range=1d`;
+    const finalUrl = baseUrl.includes('query2.finance.yahoo.com/v8/finance') ? 
+      `${baseUrl.replace('/chart/', '/chart')}/${encodeURIComponent(sym)}?interval=1d&range=1d` : url;
+    
+    const r = await fetch(finalUrl, { headers: { "user-agent": "Mozilla/5.0 (compatible; FinneyBot/1.0)" } });
+    if (!r.ok) return null;
+    const data: any = await r.json();
+    const meta = data?.chart?.result?.[0]?.meta;
+    if (!meta || meta.regularMarketPrice == null) return null;
+    const price = meta.regularMarketPrice ?? 0;
+    const prev = meta.chartPreviousClose ?? price;
+    return { 
+      price, 
+      change: price - prev, 
+      changePct: prev ? (price - prev) / prev : 0,
+      currency: meta.currency,
+      exchange: meta.fullExchangeName || meta.exchangeName
+    };
+  } catch {
+    return null;
+  }
+}
+
 async function fetchYahoo(symbols: string[], baseUrl: string) {
   const results: any[] = [];
   await Promise.allSettled(symbols.map(async (symbol) => {
-    try {
-      const url = `${baseUrl.endsWith('/') ? baseUrl : baseUrl + '/'}chart/${encodeURIComponent(symbol)}?interval=1d&range=1d`;
-      // Handle standard vs custom URL pattern
-      const finalUrl = baseUrl.includes('query2.finance.yahoo.com/v8/finance') ? 
-        `${baseUrl.replace('/chart/', '/chart')}/${encodeURIComponent(symbol)}?interval=1d&range=1d` : url;
-      
-      const r = await fetch(finalUrl, { headers: { "user-agent": "Mozilla/5.0 (compatible; FinneyBot/1.0)" } });
-      if (!r.ok) return;
-      const data: any = await r.json();
-      const meta = data?.chart?.result?.[0]?.meta;
-      if (!meta) return;
-      const price = meta.regularMarketPrice ?? 0;
-      const prev = meta.chartPreviousClose ?? price;
-      results.push({ 
-        symbol, 
-        price, 
-        change: price - prev, 
-        changePct: prev ? (price - prev) / prev : 0,
-        currency: meta.currency,
-        exchange: meta.fullExchangeName || meta.exchangeName
+    let quote = await fetchChartSingle(symbol, baseUrl);
+    
+    // If not found, try alternative exchange suffix candidates (e.g. FEQT.TO -> FEQT.NE)
+    if (!quote) {
+      const candidates: string[] = [];
+      const upper = symbol.toUpperCase();
+      if (upper.endsWith('.TO')) {
+        candidates.push(symbol.replace(/\.TO$/i, '.NE'));
+        candidates.push(symbol.replace(/\.TO$/i, '.V'));
+        candidates.push(symbol.replace(/\.TO$/i, ''));
+      } else if (upper.endsWith('.NE')) {
+        candidates.push(symbol.replace(/\.NE$/i, '.TO'));
+      } else if (!symbol.includes('.')) {
+        candidates.push(symbol + '.TO');
+        candidates.push(symbol + '.NE');
+        candidates.push(symbol + '.V');
+      }
+
+      for (const cand of candidates) {
+        quote = await fetchChartSingle(cand, baseUrl);
+        if (quote) break;
+      }
+    }
+
+    if (quote) {
+      results.push({
+        symbol,
+        ...quote
       });
-    } catch { }
+    }
   }));
   return results;
 }

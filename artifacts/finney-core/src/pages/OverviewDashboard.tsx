@@ -26,6 +26,7 @@ import { Switch } from '@/components/ui/switch';
 import { useShowFullNumbers } from '@/hooks/useShowFullNumbers';
 import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet';
 import Categories from '@/pages/Categories';
+import { NetWorthSparkline } from '@/components/NetWorthSparkline';
 
 const CHART_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#ef4444', '#06b6d4', '#ec4899', '#84cc16'];
 
@@ -810,34 +811,50 @@ export default function OverviewDashboard() {
                 </button>
               </div>
             </div>
-            <div className="flex items-center gap-2 flex-wrap mt-1">
-              <span className={cn(
-                "text-2xl sm:text-3xl font-extrabold tracking-tight num transition-all duration-300",
-                isNetWorthBlurred && "filter blur-md select-none pointer-events-none"
-              )}>
-                {formatCurrency(totalNetWorth, homeCurrency)}
-              </span>
-              {Math.abs(todayChangeNetWorth) >= 0.01 && (
+            <div className="flex items-center justify-between gap-3 mt-1 flex-wrap sm:flex-nowrap">
+              <div>
                 <span className={cn(
-                  "text-xs font-bold px-2 py-0.5 rounded-full flex items-center gap-0.5 backdrop-blur-md",
-                  isNetWorthBlurred && "filter blur-md select-none pointer-events-none",
-                  todayChangeNetWorth >= 0
-                    ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
-                    : "bg-rose-500/20 text-rose-300 border border-rose-500/30"
+                  "text-2xl sm:text-3xl font-extrabold tracking-tight num transition-all duration-300",
+                  isNetWorthBlurred && "filter blur-md select-none pointer-events-none"
                 )}>
-                  {todayChangeNetWorth >= 0 ? (
-                    <TrendingUp className="h-3 w-3 shrink-0 text-emerald-300" />
-                  ) : (
-                    <TrendingDown className="h-3 w-3 shrink-0 text-rose-300" />
-                  )}
-                  <span>
-                    {todayChangeNetWorth >= 0 ? '+' : ''}
-                    {formatCurrency(todayChangeNetWorth, homeCurrency)}
-                    {' '}
-                    ({formatPercent(todayChangeNetWorthPct)})
-                  </span>
+                  {formatCurrency(totalNetWorth, homeCurrency)}
                 </span>
-              )}
+                {Math.abs(todayChangeNetWorth) >= 0.01 && (
+                  <div className="mt-1">
+                    <span className={cn(
+                      "text-xs font-bold px-2 py-0.5 rounded-full inline-flex items-center gap-0.5 backdrop-blur-md",
+                      isNetWorthBlurred && "filter blur-md select-none pointer-events-none",
+                      todayChangeNetWorth >= 0
+                        ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
+                        : "bg-rose-500/20 text-rose-300 border border-rose-500/30"
+                    )}>
+                      {todayChangeNetWorth >= 0 ? (
+                        <TrendingUp className="h-3 w-3 shrink-0 text-emerald-300" />
+                      ) : (
+                        <TrendingDown className="h-3 w-3 shrink-0 text-rose-300" />
+                      )}
+                      <span>
+                        {todayChangeNetWorth >= 0 ? '+' : ''}
+                        {formatCurrency(todayChangeNetWorth, homeCurrency)}
+                        {' '}
+                        ({formatPercent(todayChangeNetWorthPct)})
+                      </span>
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              <NetWorthSparkline
+                holdings={holdings}
+                securities={securities}
+                accounts={accounts}
+                excludedAccountIds={netWorthExcludedAccounts}
+                cashTotal={bankingData.totalCash + (investmentData.cashTotal || 0)}
+                homeCurrency={homeCurrency}
+                currentNetWorth={totalNetWorth}
+                usdCadRate={usdCadRate}
+                isBlurred={isNetWorthBlurred}
+              />
             </div>
             <p className="text-xs text-white/70 mt-2 font-medium flex items-center justify-between">
               <span>Investments + Bank Balances · {homeCurrency}{usdCadRate ? ` · 1 USD = ${usdCadRate.toFixed(4)} CAD` : ''}</span>

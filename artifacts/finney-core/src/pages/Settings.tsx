@@ -14,7 +14,7 @@ import { Separator } from '@/components/ui/separator';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { DEFAULT_MENU_CONFIG, type MenuItem, type MenuSection } from '../lib/defaultMenu';
-import { mdiIconsMap } from '@/lib/mdiIcons';
+import { getMdiIconPath } from '@/lib/mdiIcons';
 import { RssFeedSettings } from '@/components/RssFeedSettings';
 import { UserAdminSettings } from '@/components/UserAdminSettings';
 import { TransactionTypesSettings } from '@/components/TransactionTypesSettings';
@@ -821,9 +821,7 @@ export default function SettingsPage() {
   };
 
   function MdiIcon({ name, className }: { name: string; className?: string }) {
-    const cleanName = name.replace(/^mdi-/, '').replace(/-([a-z])/g, (g) => g[1].toUpperCase());
-    const key = 'mdi' + cleanName.charAt(0).toUpperCase() + cleanName.slice(1);
-    const path = mdiIconsMap[key] || mdiIconsMap.mdiHelpCircle;
+    const path = getMdiIconPath(name);
     return (
       <svg viewBox="0 0 24 24" className={cn("h-4 w-4 shrink-0 fill-current", className)}>
         <path d={path} />

@@ -262,6 +262,7 @@
   .responsive-table.transactions-table td.tx-col-commission:before { content: "Commission"; font-weight: bold; color: var(--color-muted-foreground); text-transform: uppercase; font-size: 0.75rem; }
   .responsive-table.transactions-table td.tx-col-net:before { content: "Net Amount"; font-weight: bold; color: var(--color-muted-foreground); text-transform: uppercase; font-size: 0.75rem; }
   .responsive-table.transactions-table td.tx-col-balance:before { content: "Balance"; font-weight: bold; color: var(--color-muted-foreground); text-transform: uppercase; font-size: 0.75rem; }
+  .responsive-table.transactions-table td.tx-col-shares-held:before { content: "Shares Held"; font-weight: bold; color: var(--color-muted-foreground); text-transform: uppercase; font-size: 0.75rem; }
   .responsive-table.transactions-table td.tx-col-classification:before { content: "Classification"; font-weight: bold; color: var(--color-muted-foreground); text-transform: uppercase; font-size: 0.75rem; }
   .responsive-table.transactions-table td.tx-col-delete:before { content: "Delete"; font-weight: bold; color: var(--color-muted-foreground); text-transform: uppercase; font-size: 0.75rem; }
 }

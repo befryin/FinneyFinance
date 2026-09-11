@@ -238,6 +238,51 @@ export default function Transactions() {
   const isFilteredBySingleAccount = accountFilter.length === 1;
   const selectedAccount = useMemo(() => isFilteredBySingleAccount ? accounts.find(a => a.id === accountFilter[0]) : null, [accounts, accountFilter, isFilteredBySingleAccount]);
 
+  const isFilteredBySingleSecurity = securityFilter.length === 1;
+  const selectedSecurity = useMemo(() => isFilteredBySingleSecurity ? secMap.get(securityFilter[0]) : null, [secMap, securityFilter, isFilteredBySingleSecurity]);
+
+  const { securitySharesMap, latestSharesHeld } = useMemo(() => {
+    const map = new Map<string, number>();
+    let lastShares = 0;
+    if (isFilteredBySingleSecurity && securityFilter[0] && allTx.length) {
+      const secId = securityFilter[0];
+      const txsForSec = allTx.filter(t => t.securityId === secId && (accountFilter.length === 0 || accountFilter.includes(t.accountId)));
+      const chronologicalTxs = sortTransactionsChronologically(txsForSec as any, typeMap as any);
+      
+      let runningShares = 0;
+      for (const t of chronologicalTxs) {
+        const typeLower = (t.type || '').toLowerCase();
+        const shares = Math.abs(t.shares || 0);
+        
+        const typeDef = typeMap.get(typeLower);
+        let sharesImpact = typeDef?.sharesImpact;
+        if (!sharesImpact) {
+          if (['buy', 'reinvested dividend', 'transfer in'].includes(typeLower)) {
+            sharesImpact = 'increase';
+          } else if (['sell', 'transfer out'].includes(typeLower)) {
+            sharesImpact = 'decrease';
+          } else {
+            sharesImpact = 'none';
+          }
+        }
+
+        if (sharesImpact === 'increase') {
+          runningShares += shares;
+        } else if (sharesImpact === 'decrease') {
+          runningShares -= shares;
+        }
+        
+        if (runningShares < 1e-9) {
+          runningShares = 0;
+        }
+        
+        map.set(t.id, Number(runningShares.toFixed(4)));
+        lastShares = runningShares;
+      }
+    }
+    return { securitySharesMap: map, latestSharesHeld: lastShares };
+  }, [allTx, securityFilter, accountFilter, isFilteredBySingleSecurity, typeMap]);
+
   const txBalances = useMemo(() => {
     const map = new Map<string, Record<string, number>>();
     if (isFilteredBySingleAccount && selectedAccount && allTx.length) {
@@ -898,6 +943,16 @@ export default function Transactions() {
               </div>
             </div>
           )}
+          {isFilteredBySingleSecurity && selectedSecurity && (
+            <div className={cn("flex items-center gap-3 bg-muted/50 px-3 py-1.5 sm:px-4 sm:py-2 rounded-lg border text-xs sm:text-sm animate-in fade-in duration-200", !showMobileStats && "hidden md:flex")}>
+              <span className="font-semibold text-foreground">{selectedSecurity.symbol}</span>
+              <span className="text-muted-foreground/40">|</span>
+              <span className="text-muted-foreground">Shares Held:</span>
+              <span className="font-mono font-medium">
+                {latestSharesHeld.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 4 })}
+              </span>
+            </div>
+          )}
         </div>
         <div className="flex flex-wrap gap-2">
           {lastMutation && (
@@ -1189,13 +1244,16 @@ export default function Transactions() {
                     <th className="text-right px-3 py-2.5 text-xs font-medium text-muted-foreground">Balance ({selectedAccount.secondaryCurrency})</th>
                   </>
                 )}
+                {isFilteredBySingleSecurity && (
+                  <th className="text-right px-3 py-2.5 text-xs font-medium text-muted-foreground">Shares Held</th>
+                )}
                 <th className={cn("text-left px-3 py-2.5 text-xs font-medium text-muted-foreground", mobileViewMode === 'cards' && "hidden md:table-cell")}>Classification</th>
                 <th className="text-center px-3 py-2.5 w-16 text-xs font-medium text-muted-foreground">Delete</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border/50">
               {paged.length === 0 && (
-                <tr><td colSpan={14 + (isFilteredBySingleAccount ? (selectedAccount?.isMultiCurrency ? 2 : 1) : 0)} className="text-center py-12 text-muted-foreground">No transactions found</td></tr>
+                <tr><td colSpan={14 + (isFilteredBySingleAccount ? (selectedAccount?.isMultiCurrency ? 2 : 1) : 0) + (isFilteredBySingleSecurity ? 1 : 0)} className="text-center py-12 text-muted-foreground">No transactions found</td></tr>
               )}
               {paged.map(t => {
                 const sec = t.securityId ? secMap.get(t.securityId) : null;
@@ -1328,6 +1386,13 @@ export default function Transactions() {
                           {txBalances.has(t.id) ? formatCurrency(txBalances.get(t.id)![selectedAccount.secondaryCurrency!] || 0, selectedAccount.secondaryCurrency!) : '—'}
                         </td>
                       </>
+                    )}
+                    {isFilteredBySingleSecurity && (
+                      <td className="px-3 py-2 text-right text-xs font-mono text-muted-foreground tx-col-shares-held">
+                        {securitySharesMap.has(t.id) ? (
+                          securitySharesMap.get(t.id)!.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 4 })
+                        ) : '—'}
+                      </td>
                     )}
                     <td className={cn("px-3 py-2 text-xs text-muted-foreground tx-col-classification", mobileViewMode === 'cards' && "hidden md:table-cell")}>{t.distributionClassification || '—'}</td>
                     <td className="px-3 py-2 text-center tx-col-delete">

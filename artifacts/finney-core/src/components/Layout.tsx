@@ -6,13 +6,11 @@ import { APP_NAME } from '@/config';
 import { useAuth } from '@/contexts/AuthContext';
 import { useAppSettings } from '../hooks/useFinanceData';
 import { DEFAULT_MENU_CONFIG, type MenuItem, type MenuSection } from '../lib/defaultMenu';
-import { mdiIconsMap } from '@/lib/mdiIcons';
+import { getMdiIconPath } from '@/lib/mdiIcons';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 
 function MdiIcon({ name, className }: { name: string; className?: string }) {
-  const cleanName = name.replace(/^mdi-/, '').replace(/-([a-z])/g, (g) => g[1].toUpperCase());
-  const key = 'mdi' + cleanName.charAt(0).toUpperCase() + cleanName.slice(1);
-  const path = mdiIconsMap[key] || mdiIconsMap.mdiHelpCircle;
+  const path = getMdiIconPath(name);
   return (
     <svg viewBox="0 0 24 24" className={cn("h-4 w-4 shrink-0 fill-current", className)}>
       <path d={path} />

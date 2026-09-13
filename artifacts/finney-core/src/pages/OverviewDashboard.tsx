@@ -774,8 +774,8 @@ export default function OverviewDashboard() {
         
         <div className="xl:col-span-3 space-y-6">
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
-        <Card className="glass-card bg-gradient-to-br from-indigo-500 to-blue-700 text-white border-none shadow-lg shadow-blue-500/20 hover:scale-[1.02] hover:-translate-y-1 transition-all duration-300">
-          <CardContent className="p-6">
+        <Card className="glass-card bg-gradient-to-br from-indigo-500 to-blue-700 text-white border-none shadow-lg shadow-blue-500/20 hover:scale-[1.02] hover:-translate-y-1 transition-all duration-300 overflow-hidden">
+          <CardContent className="p-5 sm:p-6 overflow-hidden min-w-0">
             <div className="text-xs text-white/80 uppercase tracking-widest font-bold flex items-center justify-between mb-2">
               <span className="flex items-center gap-2">
                 <span className="p-1.5 bg-white/20 rounded-md backdrop-blur-md flex items-center justify-center"><Briefcase className="h-4 w-4 text-white" /></span>
@@ -811,10 +811,10 @@ export default function OverviewDashboard() {
                 </button>
               </div>
             </div>
-            <div className="flex items-center justify-between gap-3 mt-1 flex-wrap sm:flex-nowrap">
-              <div>
+            <div className="flex items-start justify-between gap-2.5 mt-1 min-w-0 overflow-hidden">
+              <div className="min-w-0 flex-1">
                 <span className={cn(
-                  "text-2xl sm:text-3xl font-extrabold tracking-tight num transition-all duration-300",
+                  "text-2xl sm:text-3xl font-extrabold tracking-tight num transition-all duration-300 truncate block",
                   isNetWorthBlurred && "filter blur-md select-none pointer-events-none"
                 )}>
                   {formatCurrency(totalNetWorth, homeCurrency)}

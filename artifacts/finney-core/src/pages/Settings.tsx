@@ -1075,20 +1075,20 @@ export default function SettingsPage() {
       </div>
 
       <Tabs defaultValue="general">
-        <TabsList className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-9 max-w-[950px] h-auto">
-          <TabsTrigger value="general">General</TabsTrigger>
-          <TabsTrigger value="bottombar">Mobile Nav</TabsTrigger>
+        <TabsList className="flex flex-wrap items-center gap-1.5 h-auto p-1.5 bg-muted/60 rounded-xl w-full border border-border/40">
+          <TabsTrigger value="general" className="px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap">General</TabsTrigger>
+          <TabsTrigger value="bottombar" className="px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap">Mobile Nav</TabsTrigger>
           {user?.role === 'admin' && (
             <>
-              <TabsTrigger value="menu">Sidebar Menu</TabsTrigger>
-              <TabsTrigger value="holdings">Holdings & Assets</TabsTrigger>
-              <TabsTrigger value="investments">Investments</TabsTrigger>
-              <TabsTrigger value="securities">Manage Securities</TabsTrigger>
-              <TabsTrigger value="data">Data Management</TabsTrigger>
-              <TabsTrigger value="user">User Management</TabsTrigger>
+              <TabsTrigger value="menu" className="px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap">Sidebar Menu</TabsTrigger>
+              <TabsTrigger value="holdings" className="px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap">Holdings & Assets</TabsTrigger>
+              <TabsTrigger value="investments" className="px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap">Investments</TabsTrigger>
+              <TabsTrigger value="securities" className="px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap">Manage Securities</TabsTrigger>
+              <TabsTrigger value="data" className="px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap">Data Management</TabsTrigger>
+              <TabsTrigger value="user" className="px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap">User Management</TabsTrigger>
             </>
           )}
-          <TabsTrigger value="profile">Profile</TabsTrigger>
+          <TabsTrigger value="profile" className="px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap">Profile</TabsTrigger>
         </TabsList>
 
         {/* GENERAL SETTINGS */}

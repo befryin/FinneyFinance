@@ -238,60 +238,26 @@ export function NetWorthSparkline({
   const gradientId = `sparklineGrad_${period}`;
 
   return (
-    <div className="flex flex-col items-end gap-1 shrink-0">
-      {/* Timeframe Selector Tabs */}
-      <div className="flex items-center bg-white/10 backdrop-blur-md p-0.5 rounded-md text-[10px] font-semibold border border-white/15 shadow-2xs">
-        {(['1d', '5d', '15d'] as const).map(tab => (
-          <button
-            key={tab}
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              setPeriod(tab);
-            }}
-            className={cn(
-              "px-1.5 py-0.5 rounded transition-all cursor-pointer uppercase font-mono leading-none select-none",
-              period === tab
-                ? "bg-white text-blue-900 shadow-xs font-bold"
-                : "text-white/70 hover:text-white hover:bg-white/10"
-            )}
-          >
-            {tab}
-          </button>
-        ))}
-      </div>
-
-      {/* Sparkline Graphic with Percentage Badge */}
-      <div className="flex items-center gap-1.5">
-        {!loading && chartData.length > 1 && (
-          <span
-            className={cn(
-              "text-[10px] font-mono font-bold leading-none select-none transition-all duration-300",
-              isBlurred && "filter blur-xs select-none pointer-events-none",
-              isPositive ? "text-emerald-300" : "text-rose-300"
-            )}
-          >
-            {isPositive ? '+' : ''}{pctChange.toFixed(2)}%
-          </span>
+    <div className="flex flex-col items-end gap-1.5 shrink-0 min-w-0">
+      {/* Sparkline Graphic with Overlaid Percentage Badge (Aligned with Net Worth number) */}
+      <div
+        className={cn(
+          "w-24 sm:w-28 h-8 sm:h-9 relative rounded overflow-hidden transition-all duration-300",
+          isBlurred && "filter blur-md select-none pointer-events-none"
         )}
-
-        <div
-          className={cn(
-            "w-24 sm:w-28 h-8 relative transition-all duration-300",
-            isBlurred && "filter blur-md select-none pointer-events-none"
-          )}
-        >
-          {loading && chartData.length === 0 ? (
-            <div className="w-full h-full flex items-center justify-center">
-              <Loader2 className="h-3.5 w-3.5 text-white/50 animate-spin" />
-            </div>
-          ) : chartData.length > 1 ? (
+      >
+        {loading && chartData.length === 0 ? (
+          <div className="w-full h-full flex items-center justify-center bg-white/5 rounded">
+            <Loader2 className="h-3.5 w-3.5 text-white/50 animate-spin" />
+          </div>
+        ) : chartData.length > 1 ? (
+          <>
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={chartData} margin={{ top: 2, right: 2, left: 2, bottom: 2 }}>
                 <defs>
                   <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor={strokeColor} stopOpacity={0.4} />
-                    <stop offset="100%" stopColor={strokeColor} stopOpacity={0.0} />
+                    <stop offset="0%" stopColor={strokeColor} stopOpacity={0.45} />
+                    <stop offset="100%" stopColor={strokeColor} stopOpacity={0.05} />
                   </linearGradient>
                 </defs>
                 <YAxis domain={['dataMin', 'dataMax']} hide />
@@ -322,12 +288,48 @@ export function NetWorthSparkline({
                 />
               </AreaChart>
             </ResponsiveContainer>
-          ) : (
-            <div className="w-full h-full flex items-center justify-center text-[10px] text-white/40">
-              —
+
+            {/* Overlaid percentage change on top of sparkline with opacity */}
+            <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+              <span
+                className={cn(
+                  "px-1.5 py-0.5 rounded text-[10px] font-mono font-bold leading-none select-none tracking-tight shadow-xs backdrop-blur-[2px]",
+                  isPositive
+                    ? "bg-emerald-950/70 text-emerald-300 border border-emerald-500/30"
+                    : "bg-rose-950/70 text-rose-300 border border-rose-500/30"
+                )}
+              >
+                {isPositive ? '+' : ''}{pctChange.toFixed(2)}%
+              </span>
             </div>
-          )}
-        </div>
+          </>
+        ) : (
+          <div className="w-full h-full flex items-center justify-center text-[10px] text-white/40 bg-white/5 rounded">
+            —
+          </div>
+        )}
+      </div>
+
+      {/* Timeframe Selector Tabs (Placed Below Sparkline) */}
+      <div className="flex items-center bg-black/20 backdrop-blur-md p-0.5 rounded-md text-[10px] font-semibold border border-white/10 shadow-2xs">
+        {(['1d', '5d', '15d'] as const).map(tab => (
+          <button
+            key={tab}
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setPeriod(tab);
+            }}
+            className={cn(
+              "px-1.5 py-0.5 rounded transition-all cursor-pointer uppercase font-mono leading-none select-none",
+              period === tab
+                ? "bg-white text-blue-900 shadow-xs font-bold"
+                : "text-white/70 hover:text-white hover:bg-white/10"
+            )}
+          >
+            {tab}
+          </button>
+        ))}
       </div>
     </div>
   );

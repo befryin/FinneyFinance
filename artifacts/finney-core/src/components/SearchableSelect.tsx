@@ -28,6 +28,8 @@ interface SearchableSelectProps {
   placeholder?: string;
   searchPlaceholder?: string;
   allowCustom?: boolean;
+  /** Called when user wants to create a new item from the search query. Should return the new item's value (id), or null to cancel. */
+  onCreateNew?: (query: string) => Promise<string | null>;
   disabled?: boolean;
   className?: string;
 }
@@ -39,11 +41,13 @@ export function SearchableSelect({
   placeholder = "Select item...",
   searchPlaceholder = "Search...",
   allowCustom = false,
+  onCreateNew,
   disabled = false,
   className,
 }: SearchableSelectProps) {
   const [open, setOpen] = React.useState(false);
   const [searchQuery, setSearchQuery] = React.useState("");
+  const [creating, setCreating] = React.useState(false);
   
   // Track if user explicitly selected an option to prevent onOpenChange auto-commit overwriting
   const selectedRef = React.useRef(false);
@@ -83,6 +87,22 @@ export function SearchableSelect({
       .slice(0, 100);
   }, [resolvedOptions, searchQuery]);
 
+  const handleCreateNew = async () => {
+    if (!onCreateNew || !searchQuery || creating) return;
+    setCreating(true);
+    try {
+      const newValue = await onCreateNew(searchQuery);
+      if (newValue) {
+        selectedRef.current = true;
+        onValueChange(newValue);
+        setOpen(false);
+        setSearchQuery("");
+      }
+    } finally {
+      setCreating(false);
+    }
+  };
+
   return (
     <Popover open={open} onOpenChange={(newOpen) => {
       setOpen(newOpen);
@@ -117,21 +137,37 @@ export function SearchableSelect({
             value={searchQuery}
             onValueChange={setSearchQuery}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && allowCustom && searchQuery && !hasExactMatch) {
-                selectedRef.current = true;
-                onValueChange(searchQuery);
-                setOpen(false);
-                setSearchQuery("");
-                e.preventDefault();
+              if (e.key === "Enter" && searchQuery && !hasExactMatch) {
+                if (onCreateNew) {
+                  handleCreateNew();
+                  e.preventDefault();
+                } else if (allowCustom) {
+                  selectedRef.current = true;
+                  onValueChange(searchQuery);
+                  setOpen(false);
+                  setSearchQuery("");
+                  e.preventDefault();
+                }
               }
             }}
           />
           <CommandList className="max-h-none flex-1">
             <CommandEmpty className="py-2 text-center text-sm">
-              {allowCustom && searchQuery ? null : "No item found."}
+              {(allowCustom || onCreateNew) && searchQuery ? null : "No item found."}
             </CommandEmpty>
             <CommandGroup>
-              {allowCustom && searchQuery && !hasExactMatch && (
+              {onCreateNew && searchQuery && !hasExactMatch && (
+                <CommandItem
+                  value={`__create__${searchQuery}`}
+                  onSelect={() => handleCreateNew()}
+                  className="text-blue-600 dark:text-blue-400 font-medium"
+                  disabled={creating}
+                >
+                  <Plus className="mr-2 h-4 w-4" />
+                  {creating ? 'Creating...' : `Create "${searchQuery}"`}
+                </CommandItem>
+              )}
+              {allowCustom && !onCreateNew && searchQuery && !hasExactMatch && (
                 <CommandItem
                   value={searchQuery}
                   onSelect={() => {

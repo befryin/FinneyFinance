@@ -480,6 +480,30 @@ export default function Ledger() {
     ];
   }, [plainCategoryOptions]);
 
+  const handleCreateCategory = useCallback(async (query: string): Promise<string | null> => {
+    try {
+      // Parse "Group:Name" format, otherwise use query as both group and name
+      const parts = query.split(':').map(s => s.trim()).filter(Boolean);
+      const group = parts.length > 1 ? parts[0]! : query.trim();
+      const name = parts.length > 1 ? parts.slice(1).join(':') : query.trim();
+
+      const newId = crypto.randomUUID();
+      await db.expenseCategories.add({
+        id: newId,
+        name,
+        group,
+        type: 'Expense',
+        excludeFromExpenses: false,
+      });
+      await queryClient.invalidateQueries({ queryKey: ['categories'] });
+      toast({ title: `Category "${group === name ? name : `${group}:${name}`}" created` });
+      return newId;
+    } catch (e: any) {
+      toast({ title: 'Failed to create category', description: e.message, variant: 'destructive' });
+      return null;
+    }
+  }, [queryClient, toast]);
+
   const bulkCategoryOptions = useMemo(() => {
     return [
       { value: 'uncategorized', label: 'Uncategorized (Clear)' },
@@ -1086,31 +1110,15 @@ export default function Ledger() {
   };
 
   const openNew = useCallback(() => {
-    const sortedTxs = [...transactions].sort((a, b) => {
-      const dateCompare = b.date.localeCompare(a.date);
-      if (dateCompare !== 0) return dateCompare;
-      return (b.createdAt || '').localeCompare(a.createdAt || '');
+    clearDraft();
+    const targetAccountId = accountFilter !== 'all' ? accountFilter : (bankingAccounts[0]?.id || '');
+    setForm({
+      ...defaultTxForm,
+      date: new Date().toISOString().split('T')[0],
+      accountId: targetAccountId,
     });
-    const mostRecent = sortedTxs[0];
-
-    if (mostRecent) {
-      const txSplits = splits.filter(s => s.transactionId === mostRecent.id);
-      setForm({
-        accountId: accountFilter !== 'all' ? accountFilter : mostRecent.accountId,
-        date: mostRecent.date,
-        payee: mostRecent.payee,
-        amount: mostRecent.amount,
-        categoryId: mostRecent.isSplit ? 'split' : (mostRecent.transferAccountId ? 'transfer' : (mostRecent.categoryId || '')),
-        transferAccountId: mostRecent.transferAccountId || '',
-        memo: mostRecent.memo || '',
-        status: mostRecent.status || 'cleared',
-        splits: txSplits.map(s => ({ categoryId: s.categoryId, amount: s.amount, memo: s.memo || '', accountId: s.accountId || undefined }))
-      });
-    } else {
-      setForm({ ...defaultTxForm, accountId: accountFilter !== 'all' ? accountFilter : (bankingAccounts[0]?.id || '') });
-    }
     setDialog({ open: true });
-  }, [transactions, splits, accountFilter, bankingAccounts, setForm]);
+  }, [accountFilter, bankingAccounts, setForm, clearDraft]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -2912,7 +2920,8 @@ export default function Ledger() {
                 value={form.categoryId}
                 onValueChange={v => setForm(f => ({ ...f, categoryId: v }))}
                 placeholder="Select category..."
-                searchPlaceholder="Search categories..."
+                searchPlaceholder="Search or type Group:Name to create..."
+                onCreateNew={handleCreateCategory}
               />
             </div>
 
@@ -2946,8 +2955,9 @@ export default function Ledger() {
                           value={split.categoryId}
                           onValueChange={v => updateSplit(i, 'categoryId', v)}
                           placeholder="Select category..."
-                          searchPlaceholder="Search categories..."
+                          searchPlaceholder="Search or create..."
                           className="h-8 text-xs py-0"
+                          onCreateNew={handleCreateCategory}
                         />
                       </div>
                       <div className="w-24 space-y-1">

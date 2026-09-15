@@ -4,7 +4,7 @@ import { formatCurrency } from '@/lib/csvUtils';
 import { cn } from '@/lib/utils';
 import { Loader2 } from 'lucide-react';
 
-export type SparklinePeriod = '1d' | '5d' | '15d';
+export type SparklinePeriod = '5d' | '15d' | '30d';
 
 interface HoldingItem {
   accountId: string;
@@ -41,9 +41,9 @@ type ChartApiResponse = { series: Record<string, SeriesPoint[]> };
 
 function getInterval(period: SparklinePeriod): string {
   switch (period) {
-    case '1d': return '5m';
     case '5d': return '15m';
     case '15d': return '1d';
+    case '30d': return '1d';
   }
 }
 
@@ -74,7 +74,7 @@ export function NetWorthSparkline({
   usdCadRate,
   isBlurred = false
 }: Props) {
-  const [period, setPeriod] = useState<SparklinePeriod>('1d');
+  const [period, setPeriod] = useState<SparklinePeriod>('5d');
   const [chartData, setChartData] = useState<Array<{ time: string; value: number; displayTime: string }>>([]);
   const [loading, setLoading] = useState(false);
   const cacheRef = useRef<Record<string, Array<{ time: string; value: number; displayTime: string }>>>({});
@@ -185,9 +185,7 @@ export function NetWorthSparkline({
 
           const dateObj = new Date(ts);
           let displayTime = '';
-          if (period === '1d') {
-            displayTime = dateObj.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-          } else if (period === '5d') {
+          if (period === '5d') {
             displayTime = `${dateObj.toLocaleDateString([], { weekday: 'short' })} ${dateObj.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
           } else {
             displayTime = dateObj.toLocaleDateString([], { month: 'short', day: 'numeric' });
@@ -312,7 +310,7 @@ export function NetWorthSparkline({
 
       {/* Timeframe Selector Tabs (Placed Below Sparkline) */}
       <div className="flex items-center bg-black/20 backdrop-blur-md p-0.5 rounded-md text-[10px] font-semibold border border-white/10 shadow-2xs">
-        {(['1d', '5d', '15d'] as const).map(tab => (
+        {(['5d', '15d', '30d'] as const).map(tab => (
           <button
             key={tab}
             type="button"

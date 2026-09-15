@@ -130,6 +130,7 @@ export default function Dashboard() {
     let bookValSum = 0;
     let marketValSum = 0;
     let dayChangeSum = 0;
+    const rate = usdCadRate || 1;
 
     const details = filteredHoldings.map(h => {
       const sec = securityMap.get(h.securityId);
@@ -139,69 +140,40 @@ export default function Dashboard() {
       const shares = Number(h.shares) || 0;
       const avgCost = Number(h.averageCost) || 0;
       const bookVal = (h.bookValue !== null && h.bookValue !== undefined && !isNaN(Number(h.bookValue))) ? Number(h.bookValue) : (shares * avgCost);
-      let marketValue = bookVal;
+      const bookCcy = sec?.currency || acct?.currency || 'CAD';
+
+      let homeBookValue = bookVal;
+      if (homeCurrency === 'CAD' && bookCcy === 'USD') homeBookValue *= rate;
+      else if (homeCurrency === 'USD' && bookCcy === 'CAD') homeBookValue /= rate;
+
+      let homeMarketValue = homeBookValue;
       let dayChange = 0;
       const dayChangePct = price?.changePct ?? 0;
       
-      if (price && sec && acct) {
+      if (price && sec && acct && price.price > 0) {
+        const priceCcy = price.currency || sec.currency || acct.currency || 'CAD';
         let rawMarketValue = shares * price.price;
-        let rawDayChange = shares * price.change;
-        const priceCcy = price.currency || sec.currency;
+        let rawDayChange = shares * (price.change || 0);
         
-        // Convert to account currency first for gain calculation
-        if (priceCcy === 'USD' && acct.currency === 'CAD') {
-          rawMarketValue *= (usdCadRate || 1);
-          rawDayChange *= (usdCadRate || 1);
-        } else if (priceCcy === 'CAD' && acct.currency === 'USD') {
-          rawMarketValue /= (usdCadRate || 1);
-          rawDayChange /= (usdCadRate || 1);
-        }
-        marketValue = rawMarketValue;
+        homeMarketValue = rawMarketValue;
         dayChange = rawDayChange;
-      }
-      
-      const bookCcy = sec?.currency || acct?.currency || 'CAD';
-      
-      // Convert book value to account currency first for gain calculation
-      let acctBookVal = bookVal;
-      if (acct) {
-        if (acct.currency === 'CAD' && bookCcy === 'USD') {
-          acctBookVal *= (usdCadRate || 1);
-        } else if (acct.currency === 'USD' && bookCcy === 'CAD') {
-          acctBookVal /= (usdCadRate || 1);
-        }
-      }
-      const gain = marketValue - acctBookVal;
-      const gainPct = acctBookVal > 0 ? (gain / acctBookVal) * 100 : 0;
-      
-      // Add to totals, converting everything to homeCurrency
-      let baseBook = bookVal;
-      let baseMarket = marketValue;
-      let baseDayChange = dayChange;
-      
-      const rate = usdCadRate || 1;
-      
-      if (bookCcy !== homeCurrency) {
-        if (homeCurrency === 'CAD' && bookCcy === 'USD') {
-          baseBook *= rate;
-        } else if (homeCurrency === 'USD' && bookCcy === 'CAD') {
-          baseBook /= rate;
+        if (homeCurrency === 'CAD' && priceCcy === 'USD') {
+          homeMarketValue *= rate;
+          dayChange *= rate;
+        } else if (homeCurrency === 'USD' && priceCcy === 'CAD') {
+          homeMarketValue /= rate;
+          dayChange /= rate;
         }
       }
       
-      if (acct?.currency !== homeCurrency) {
-        if (homeCurrency === 'CAD' && acct?.currency === 'USD') {
-          baseMarket *= rate; baseDayChange *= rate;
-        } else if (homeCurrency === 'USD' && acct?.currency === 'CAD') {
-          baseMarket /= rate; baseDayChange /= rate;
-        }
-      }
+      const gain = homeMarketValue - homeBookValue;
+      const gainPct = homeBookValue > 0 ? (gain / homeBookValue) * 100 : 0;
       
-      bookValSum += baseBook;
-      marketValSum += baseMarket;
-      dayChangeSum += baseDayChange;
+      bookValSum += homeBookValue;
+      marketValSum += homeMarketValue;
+      dayChangeSum += dayChange;
       
-      return { ...h, sec, price, marketValue, gain, gainPct, dayChange, dayChangePct };
+      return { ...h, sec, price, marketValue: homeMarketValue, gain, gainPct, dayChange, dayChangePct };
     });
 
     return {

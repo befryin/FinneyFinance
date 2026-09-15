@@ -319,7 +319,7 @@ export default function OverviewDashboard() {
   const investmentData = useMemo(() => {
     const priceMap = new Map((prices || []).map(p => [p.symbol, p]));
     const securityMap = new Map((securities || []).map(s => [s.id, s]));
-    const accMap = new Map((accounts || []).filter(a => !!a.portfolioId).map(a => [a.id, a]));
+    const accMap = new Map(investmentAccounts.map(a => [a.id, a]));
     
     const isAccIncluded = (id: string) => {
       return !netWorthExcludedAccounts.includes(id);
@@ -350,32 +350,29 @@ export default function OverviewDashboard() {
       const shares = Number(h.shares) || 0;
       const avgCost = Number(h.averageCost) || 0;
       const bookVal = (h.bookValue != null && !isNaN(Number(h.bookValue))) ? Number(h.bookValue) : (shares * avgCost);
-      let marketValue = bookVal;
 
-      if (price && sec && acct) {
-        const priceCcy = price.currency || sec.currency;
+      const bookCcy = sec?.currency || acct?.currency || 'CAD';
+      let homeBookValue = bookVal;
+      if (homeCurrency === 'CAD' && bookCcy === 'USD') homeBookValue *= rate;
+      else if (homeCurrency === 'USD' && bookCcy === 'CAD') homeBookValue /= rate;
+
+      let homeMarketValue = homeBookValue;
+      if (price && sec && acct && price.price > 0) {
+        const priceCcy = price.currency || sec.currency || acct.currency || 'CAD';
         let rawMV = shares * price.price;
-        // Step 1: price currency → account currency
-        if (priceCcy === 'USD' && acct.currency === 'CAD') rawMV *= rate;
-        else if (priceCcy === 'CAD' && acct.currency === 'USD') rawMV /= rate;
-        // Step 2: account currency → home currency
-        if (homeCurrency === 'CAD' && acct.currency === 'USD') rawMV *= rate;
-        else if (homeCurrency === 'USD' && acct.currency === 'CAD') rawMV /= rate;
-        marketValue = rawMV;
-      } else if (acct) {
-        // Fallback: convert book value from account currency to home currency
-        if (homeCurrency === 'CAD' && acct.currency === 'USD') marketValue *= rate;
-        else if (homeCurrency === 'USD' && acct.currency === 'CAD') marketValue /= rate;
+        homeMarketValue = rawMV;
+        if (homeCurrency === 'CAD' && priceCcy === 'USD') homeMarketValue *= rate;
+        else if (homeCurrency === 'USD' && priceCcy === 'CAD') homeMarketValue /= rate;
       }
       
-      totalMarketValue += isNaN(marketValue) ? 0 : marketValue;
+      totalMarketValue += isNaN(homeMarketValue) ? 0 : homeMarketValue;
     }
 
     return {
       totalMarketValue: totalMarketValue + cashTotal,
       cashTotal
     };
-  }, [accounts, holdings, securities, prices, usdCadRate, homeCurrency, netWorthExcludedAccounts]);
+  }, [investmentAccounts, holdings, securities, prices, usdCadRate, homeCurrency, netWorthExcludedAccounts]);
 
   const investmentOverviewData = useMemo(() => {
     const rate = usdCadRate || 1;
@@ -407,34 +404,26 @@ export default function OverviewDashboard() {
         const bookVal = (h.bookValue != null && !isNaN(Number(h.bookValue))) ? Number(h.bookValue) : (shares * avgCost);
 
         const bookCcy = sec?.currency || acc.currency || 'CAD';
-        let baseBook = bookVal;
-        if (bookCcy !== homeCurrency) {
-          if (homeCurrency === 'CAD' && bookCcy === 'USD') baseBook *= rate;
-          else if (homeCurrency === 'USD' && bookCcy === 'CAD') baseBook /= rate;
-        }
-        holdingsBookHome += baseBook;
+        let homeBookValue = bookVal;
+        if (homeCurrency === 'CAD' && bookCcy === 'USD') homeBookValue *= rate;
+        else if (homeCurrency === 'USD' && bookCcy === 'CAD') homeBookValue /= rate;
+        holdingsBookHome += homeBookValue;
 
-        let marketVal = bookVal;
-        if (price && sec) {
-          const priceCcy = price.currency || sec.currency;
+        let homeMarketValue = homeBookValue;
+        if (price && sec && price.price > 0) {
+          const priceCcy = price.currency || sec.currency || acc.currency || 'CAD';
           let rawMV = shares * price.price;
-          if (priceCcy === 'USD' && acc.currency === 'CAD') rawMV *= rate;
-          else if (priceCcy === 'CAD' && acc.currency === 'USD') rawMV /= rate;
-          if (homeCurrency === 'CAD' && acc.currency === 'USD') rawMV *= rate;
-          else if (homeCurrency === 'USD' && acc.currency === 'CAD') rawMV /= rate;
-          marketVal = rawMV;
+          homeMarketValue = rawMV;
+          if (homeCurrency === 'CAD' && priceCcy === 'USD') homeMarketValue *= rate;
+          else if (homeCurrency === 'USD' && priceCcy === 'CAD') homeMarketValue /= rate;
 
           let rawDayChange = shares * (price.change || 0);
-          if (priceCcy === 'USD' && acc.currency === 'CAD') rawDayChange *= rate;
-          else if (priceCcy === 'CAD' && acc.currency === 'USD') rawDayChange /= rate;
-          if (homeCurrency === 'CAD' && acc.currency === 'USD') rawDayChange *= rate;
-          else if (homeCurrency === 'USD' && acc.currency === 'CAD') rawDayChange /= rate;
-          todayChangeHome += rawDayChange;
-        } else {
-          if (homeCurrency === 'CAD' && acc.currency === 'USD') marketVal *= rate;
-          else if (homeCurrency === 'USD' && acc.currency === 'CAD') marketVal /= rate;
+          let homeDayChange = rawDayChange;
+          if (homeCurrency === 'CAD' && priceCcy === 'USD') homeDayChange *= rate;
+          else if (homeCurrency === 'USD' && priceCcy === 'CAD') homeDayChange /= rate;
+          todayChangeHome += homeDayChange;
         }
-        holdingsMarketHome += marketVal;
+        holdingsMarketHome += homeMarketValue;
       }
 
       const currentMarketValue = holdingsMarketHome + cashHome;
@@ -449,14 +438,13 @@ export default function OverviewDashboard() {
           if (!sec) continue;
           const price = priceMap.get(sec.symbol);
           const histPriceVal = hPrices[sec.symbol] ?? price?.price ?? 0;
-          const priceCcy = price?.currency || sec.currency;
+          const priceCcy = price?.currency || sec.currency || acc.currency || 'CAD';
           const shares = Number(h.shares) || 0;
           let rawHistMV = shares * histPriceVal;
-          if (priceCcy === 'USD' && acc.currency === 'CAD') rawHistMV *= histRate;
-          else if (priceCcy === 'CAD' && acc.currency === 'USD') rawHistMV /= histRate;
-          if (homeCurrency === 'CAD' && acc.currency === 'USD') rawHistMV *= histRate;
-          else if (homeCurrency === 'USD' && acc.currency === 'CAD') rawHistMV /= histRate;
-          histHoldingsMVHome += rawHistMV;
+          let homeHistMV = rawHistMV;
+          if (homeCurrency === 'CAD' && priceCcy === 'USD') homeHistMV *= histRate;
+          else if (homeCurrency === 'USD' && priceCcy === 'CAD') homeHistMV /= histRate;
+          histHoldingsMVHome += homeHistMV;
         }
         const histTotalValue = histHoldingsMVHome + cashHome;
         const dollarChange = currentMarketValue - histTotalValue;
@@ -480,12 +468,12 @@ export default function OverviewDashboard() {
       };
     };
 
-    // Group accounts by portfolio
     const portfolioGroups = new Map<string, typeof investmentAccounts>();
     for (const acc of investmentAccounts) {
-      const pId = acc.portfolioId || 'ungrouped';
-      if (!portfolioGroups.has(pId)) portfolioGroups.set(pId, []);
-      portfolioGroups.get(pId)!.push(acc);
+      const pid = acc.portfolioId || 'default';
+      const list = portfolioGroups.get(pid) || [];
+      list.push(acc);
+      portfolioGroups.set(pid, list);
     }
 
     type AccountRow = ReturnType<typeof computeAccountRow>;
@@ -532,8 +520,9 @@ export default function OverviewDashboard() {
   const bankingData = useMemo(() => {
     const isAccIncluded = (id: string) => {
       return !netWorthExcludedAccounts.includes(id);
-    };    const BANKING_TYPES = ['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit', 'Expenses'];
-    const bankingAccounts = (accounts || []).filter(a => (BANKING_TYPES.includes(a.type) || !a.portfolioId || a.portfolioId === 'default') && isAccIncluded(a.id));
+    };
+    const BANKING_TYPES = ['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit', 'Expenses'];
+    const bankingAccounts = (accounts || []).filter(a => BANKING_TYPES.includes(a.type as string) && isAccIncluded(a.id));
     let totalCash = 0;
     for (const acc of bankingAccounts) {
       if (acc.balances) {
@@ -578,6 +567,10 @@ export default function OverviewDashboard() {
     
     const expMap = new Map<string, number>();
     const catDetails = new Map<string, any[]>();
+    // Subcategory breakdown: parentGroup → Map<subCatName, amount>
+    const subCatExpenses = new Map<string, Map<string, number>>();
+    // Subcategory transaction details: parentGroup → Map<subCatName, transactions[]>
+    const subCatDetails = new Map<string, Map<string, any[]>>();
 
     const validTxs = (ledgerTx || []).filter(t => {
       if (selectedBankingAccountId !== 'all' && t.accountId !== selectedBankingAccountId) return false;
@@ -586,6 +579,21 @@ export default function OverviewDashboard() {
         return isWithinInterval(d, { start: dateRange.start, end: dateRange.end });
       } catch { return false; }
     });
+
+    const trackSubCat = (cat: any, amount: number, tx: any) => {
+      if (!cat || groupingMode !== 'category') return;
+      const parentKey = cat.group || cat.name || 'Uncategorized';
+      const subKey = cat.name || 'Uncategorized';
+      
+      if (!subCatExpenses.has(parentKey)) subCatExpenses.set(parentKey, new Map());
+      const subMap = subCatExpenses.get(parentKey)!;
+      subMap.set(subKey, (subMap.get(subKey) || 0) + amount);
+      
+      if (!subCatDetails.has(parentKey)) subCatDetails.set(parentKey, new Map());
+      const detMap = subCatDetails.get(parentKey)!;
+      if (!detMap.has(subKey)) detMap.set(subKey, []);
+      detMap.get(subKey)!.push(tx);
+    };
 
     for (const t of validTxs) {
       if (t.transferAccountId) continue;
@@ -609,9 +617,11 @@ export default function OverviewDashboard() {
             }
             expMap.set(key, (expMap.get(key) || 0) + Math.abs(s.amount));
             
+            const txWithSplitAmount = { ...t, amount: s.amount, accountId: t.accountId, _subCatName: cat?.name };
             const arr = catDetails.get(key) || [];
-            arr.push({ ...t, amount: s.amount, accountId: t.accountId });
+            arr.push(txWithSplitAmount);
             catDetails.set(key, arr);
+            trackSubCat(cat, Math.abs(s.amount), txWithSplitAmount);
           }
         }
       } else {
@@ -631,9 +641,11 @@ export default function OverviewDashboard() {
           }
           expMap.set(key, (expMap.get(key) || 0) + Math.abs(t.amount));
           
+          const txWithSubCat = { ...t, _subCatName: cat?.name };
           const arr = catDetails.get(key) || [];
-          arr.push(t);
+          arr.push(txWithSubCat);
           catDetails.set(key, arr);
+          trackSubCat(cat, Math.abs(t.amount), txWithSubCat);
         }
       }
     }
@@ -648,7 +660,9 @@ export default function OverviewDashboard() {
       totalIncome,
       netCashFlow: totalIncome - totalExpenses,
       expensesByCategory,
-      catDetails
+      catDetails,
+      subCatExpenses,
+      subCatDetails
     };
   }, [accounts, ledgerTx, ledgerSplits, categories, investmentTransactions, dateRange, usdCadRate, homeCurrency, groupingMode, netWorthExcludedAccounts, selectedBankingAccountId]);
 
@@ -673,14 +687,40 @@ export default function OverviewDashboard() {
       const accName = accMap.get(t.accountId)?.name || 'Unknown';
       byAcc.set(accName, (byAcc.get(accName) || 0) + Math.abs(t.amount));
     }
+
+    // Group transactions by subcategory
+    const subCatGroups: { subCategory: string; total: number; transactions: any[] }[] = [];
+    const subDetMap = bankingData.subCatDetails.get(selectedCategory);
+    if (subDetMap && subDetMap.size >= 1) {
+      for (const [subName, subTxs] of subDetMap) {
+        const subTotal = subTxs.reduce((sum: number, t: any) => sum + Math.abs(t.amount), 0);
+        subCatGroups.push({
+          subCategory: subName,
+          total: subTotal,
+          transactions: [...subTxs].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
+        });
+      }
+      subCatGroups.sort((a, b) => b.total - a.total);
+    }
     
     return {
       category: selectedCategory,
       total: bankingData.expensesByCategory.find(e => e.name === selectedCategory)?.value || 0,
       byAccount: Array.from(byAcc.entries()).map(([name, value]) => ({ name, value })).sort((a,b) => b.value - a.value),
-      transactions: [...txs].sort((a,b) => new Date(b.date).getTime() - new Date(a.date).getTime()).slice(0, 15)
+      transactions: [...txs].sort((a,b) => new Date(b.date).getTime() - new Date(a.date).getTime()).slice(0, 50),
+      subCatGroups
     };
   }, [selectedCategory, bankingData, accMap]);
+
+  // Subcategory pie data for drill-down
+  const subCategoryPieData = useMemo(() => {
+    if (!selectedCategory || groupingMode !== 'category') return null;
+    const subMap = bankingData.subCatExpenses.get(selectedCategory);
+    if (!subMap || subMap.size === 0) return null;
+    return Array.from(subMap.entries())
+      .map(([name, value]) => ({ name, value }))
+      .sort((a, b) => b.value - a.value);
+  }, [selectedCategory, bankingData.subCatExpenses, groupingMode]);
 
   const isError = portfoliosQuery.isError ||
                   accountsQuery.isError ||
@@ -954,38 +994,84 @@ export default function OverviewDashboard() {
           </CardHeader>
           <CardContent>
             {bankingData.expensesByCategory.length > 0 ? (
-              <div className="h-[300px]">
-                <ResponsiveContainer width="100%" height="100%">
-                  <PieChart>
-                    <Pie 
-                      data={bankingData.expensesByCategory} 
-                      cx="50%" cy="50%" 
-                      innerRadius={60} outerRadius={80} 
-                      dataKey="value" stroke="none"
-                      onClick={(data) => {
-                        setSelectedCategory(selectedCategory === data.name ? null : data.name);
-                      }}
-                      className="cursor-pointer"
-                      label={({ percent }) => percent > 0.03 ? `${(percent * 100).toFixed(0)}%` : ''}
+              <div className="h-[300px] relative">
+                {subCategoryPieData ? (
+                  <>
+                    <button
+                      onClick={() => setSelectedCategory(null)}
+                      className="absolute top-2 left-2 z-10 flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors bg-background/80 backdrop-blur-sm rounded-md px-2 py-1 border border-border/50"
                     >
-                      {bankingData.expensesByCategory.map((entry, i) => (
-                        <Cell 
-                          key={i} 
-                          fill={CHART_COLORS[i % CHART_COLORS.length]} 
-                          opacity={selectedCategory ? (selectedCategory === entry.name ? 1 : 0.3) : 1}
-                          className="transition-opacity duration-300"
+                      <ArrowLeft className="h-3 w-3" />
+                      Back
+                    </button>
+                    <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-0">
+                      <div className="text-center">
+                        <p className="text-[10px] text-muted-foreground uppercase tracking-wider font-semibold">{selectedCategory}</p>
+                        <p className="text-sm font-bold num">{formatCurrency(drillDownDetails?.total || 0, homeCurrency)}</p>
+                      </div>
+                    </div>
+                    <ResponsiveContainer width="100%" height="100%">
+                      <PieChart>
+                        <Pie 
+                          data={subCategoryPieData} 
+                          cx="50%" cy="50%" 
+                          innerRadius={60} outerRadius={80} 
+                          dataKey="value" stroke="none"
+                          className="cursor-pointer"
+                          label={({ percent }) => percent > 0.03 ? `${(percent * 100).toFixed(0)}%` : ''}
+                        >
+                          {subCategoryPieData.map((_entry, i) => (
+                            <Cell 
+                              key={i} 
+                              fill={CHART_COLORS[i % CHART_COLORS.length]} 
+                              className="transition-opacity duration-300"
+                            />
+                          ))}
+                        </Pie>
+                        <RechartsTooltip 
+                          formatter={(value: number, name: string) => {
+                            const subTotal = subCategoryPieData.reduce((s, e) => s + e.value, 0);
+                            const pct = subTotal > 0 ? (value / subTotal) * 100 : 0;
+                            return [`${formatCurrency(value, homeCurrency)} (${pct.toFixed(1)}%)`, name];
+                          }} 
+                          contentStyle={{ fontSize: 12, borderRadius: 6 }} 
                         />
-                      ))}
-                    </Pie>
-                    <RechartsTooltip 
-                      formatter={(value: number, name: string) => {
-                        const pct = totalExpensesValue > 0 ? (value / totalExpensesValue) * 100 : 0;
-                        return [`${formatCurrency(value, homeCurrency)} (${pct.toFixed(1)}%)`, name];
-                      }} 
-                      contentStyle={{ fontSize: 12, borderRadius: 6 }} 
-                    />
-                  </PieChart>
-                </ResponsiveContainer>
+                      </PieChart>
+                    </ResponsiveContainer>
+                  </>
+                ) : (
+                  <ResponsiveContainer width="100%" height="100%">
+                    <PieChart>
+                      <Pie 
+                        data={bankingData.expensesByCategory} 
+                        cx="50%" cy="50%" 
+                        innerRadius={60} outerRadius={80} 
+                        dataKey="value" stroke="none"
+                        onClick={(data) => {
+                          setSelectedCategory(selectedCategory === data.name ? null : data.name);
+                        }}
+                        className="cursor-pointer"
+                        label={({ percent }) => percent > 0.03 ? `${(percent * 100).toFixed(0)}%` : ''}
+                      >
+                        {bankingData.expensesByCategory.map((entry, i) => (
+                          <Cell 
+                            key={i} 
+                            fill={CHART_COLORS[i % CHART_COLORS.length]} 
+                            opacity={selectedCategory ? (selectedCategory === entry.name ? 1 : 0.3) : 1}
+                            className="transition-opacity duration-300"
+                          />
+                        ))}
+                      </Pie>
+                      <RechartsTooltip 
+                        formatter={(value: number, name: string) => {
+                          const pct = totalExpensesValue > 0 ? (value / totalExpensesValue) * 100 : 0;
+                          return [`${formatCurrency(value, homeCurrency)} (${pct.toFixed(1)}%)`, name];
+                        }} 
+                        contentStyle={{ fontSize: 12, borderRadius: 6 }} 
+                      />
+                    </PieChart>
+                  </ResponsiveContainer>
+                )}
               </div>
             ) : (
               <div className="h-[300px] flex items-center justify-center text-muted-foreground text-sm">
@@ -1062,24 +1148,52 @@ export default function OverviewDashboard() {
                     {drillDownDetails.byAccount.map((acc, i) => (
                       <div key={i} className="flex justify-between items-center text-sm">
                         <span>{acc.name}</span>
-                        <span className="font-medium num">{formatCurrency(acc.value)}</span>
+                        <span className="font-medium num">{formatCurrency(acc.value, homeCurrency)}</span>
                       </div>
                     ))}
                   </div>
                 </div>
                 <div>
-                  <h4 className="text-sm font-semibold mb-3 border-b pb-1 text-muted-foreground">Recent Transactions</h4>
-                  <div className="space-y-2">
-                    {drillDownDetails.transactions.map((t, i) => (
-                      <div key={i} className="flex justify-between items-start py-1.5 border-b border-border/50 last:border-0">
-                        <div>
-                          <p className="text-sm font-medium">{t.payee}</p>
-                          <p className="text-xs text-muted-foreground">{t.date}</p>
+                  <h4 className="text-sm font-semibold mb-3 border-b pb-1 text-muted-foreground">
+                    {drillDownDetails.subCatGroups && drillDownDetails.subCatGroups.length > 0 ? 'Transactions by Sub-category' : 'Recent Transactions'}
+                  </h4>
+                  {drillDownDetails.subCatGroups && drillDownDetails.subCatGroups.length > 0 ? (
+                    <div className="space-y-4">
+                      {drillDownDetails.subCatGroups.map((group, gIdx) => (
+                        <div key={gIdx} className="space-y-1.5 bg-muted/20 p-2.5 rounded-lg border border-border/40">
+                          <div className="flex justify-between items-center pb-1.5 border-b border-border/30">
+                            <span className="text-xs font-bold uppercase tracking-wider text-foreground/90">{group.subCategory}</span>
+                            <span className="text-xs font-bold num text-rose-600 dark:text-rose-400">
+                              Subtotal: {formatCurrency(group.total, homeCurrency)}
+                            </span>
+                          </div>
+                          <div className="space-y-1">
+                            {group.transactions.map((t, i) => (
+                              <div key={i} className="flex justify-between items-start py-1 text-xs border-b border-border/20 last:border-0">
+                                <div>
+                                  <p className="font-medium">{t.payee || 'Unnamed'}</p>
+                                  <p className="text-[11px] text-muted-foreground">{t.date}</p>
+                                </div>
+                                <p className="font-medium num text-rose-600 dark:text-rose-400">{formatCurrency(Math.abs(t.amount), homeCurrency)}</p>
+                              </div>
+                            ))}
+                          </div>
                         </div>
-                        <p className="text-sm font-medium num text-rose-600">{formatCurrency(Math.abs(t.amount))}</p>
-                      </div>
-                    ))}
-                  </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {drillDownDetails.transactions.map((t, i) => (
+                        <div key={i} className="flex justify-between items-start py-1.5 border-b border-border/50 last:border-0">
+                          <div>
+                            <p className="text-sm font-medium">{t.payee || 'Unnamed'}</p>
+                            <p className="text-xs text-muted-foreground">{t.date}</p>
+                          </div>
+                          <p className="text-sm font-medium num text-rose-600 dark:text-rose-400">{formatCurrency(Math.abs(t.amount), homeCurrency)}</p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
             ) : (

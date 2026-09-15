@@ -14,7 +14,7 @@ type ChartResp = {
 };
 
 // Map custom periods to Yahoo Finance API ranges
-const YAHOO_RANGE_MAP: Record<string, string> = { "15d": "1mo", "3y": "5y", "20y": "max" };
+const YAHOO_RANGE_MAP: Record<string, string> = { "15d": "1mo", "30d": "1mo", "3y": "5y", "20y": "max" };
 
 async function fetchSeries(
   symbol: string,
@@ -53,7 +53,7 @@ async function fetchSeries(
   }
 }
 
-const ALLOWED_PERIODS = new Set(["1d", "5d", "15d", "1mo", "3mo", "6mo", "1y", "2y", "3y", "5y", "10y", "20y"]);
+const ALLOWED_PERIODS = new Set(["1d", "5d", "15d", "30d", "1mo", "3mo", "6mo", "1y", "2y", "3y", "5y", "10y", "20y"]);
 const ALLOWED_INTERVALS = new Set(["2m", "5m", "15m", "30m", "60m", "1h", "1d", "1wk", "1mo"]);
 
 router.get("/chart", async (req, res) => {
@@ -84,8 +84,8 @@ router.get("/chart", async (req, res) => {
     })),
   );
 
-  // For mapped periods (15d, 3y, 20y), trim series to the target time window
-  const PERIOD_DAYS: Record<string, number> = { "15d": 15, "3y": 1095, "20y": 7300 };
+  // For mapped periods (15d, 30d, 3y, 20y), trim series to the target time window
+  const PERIOD_DAYS: Record<string, number> = { "15d": 15, "30d": 30, "3y": 1095, "20y": 7300 };
   const trimDays = PERIOD_DAYS[period];
   const cutoffDate = trimDays
     ? new Date(Date.now() - trimDays * 24 * 60 * 60 * 1000).toISOString().split("T")[0]!

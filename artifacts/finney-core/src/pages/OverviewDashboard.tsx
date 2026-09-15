@@ -73,12 +73,27 @@ export default function OverviewDashboard() {
   };
 
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+  const [expandedSubCats, setExpandedSubCats] = useState<Set<string>>(new Set());
   const [groupingMode, setGroupingMode] = useState<'category' | 'subcategory'>('category');
   const [selectedBankingAccountId, setSelectedBankingAccountId] = useState<string>('all');
 
   useEffect(() => {
     setSelectedCategory(null);
+    setExpandedSubCats(new Set());
   }, [groupingMode]);
+
+  useEffect(() => {
+    setExpandedSubCats(new Set());
+  }, [selectedCategory]);
+
+  const toggleSubCat = (subCategory: string) => {
+    setExpandedSubCats(prev => {
+      const next = new Set(prev);
+      if (next.has(subCategory)) next.delete(subCategory);
+      else next.add(subCategory);
+      return next;
+    });
+  };
 
   const [isNetWorthBlurred, setIsNetWorthBlurred] = useState(true);
 
@@ -994,7 +1009,7 @@ export default function OverviewDashboard() {
           </CardHeader>
           <CardContent>
             {bankingData.expensesByCategory.length > 0 ? (
-              <div className="h-[300px] relative">
+              <div className="h-[320px] sm:h-[350px] w-full relative flex items-center justify-center">
                 {subCategoryPieData ? (
                   <>
                     <button
@@ -1005,9 +1020,9 @@ export default function OverviewDashboard() {
                       Back
                     </button>
                     <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-0">
-                      <div className="text-center">
-                        <p className="text-[10px] text-muted-foreground uppercase tracking-wider font-semibold">{selectedCategory}</p>
-                        <p className="text-sm font-bold num">{formatCurrency(drillDownDetails?.total || 0, homeCurrency)}</p>
+                      <div className="text-center px-4">
+                        <p className="text-xs text-muted-foreground uppercase tracking-wider font-semibold truncate max-w-[150px]">{selectedCategory}</p>
+                        <p className="text-base font-bold num">{formatCurrency(drillDownDetails?.total || 0, homeCurrency)}</p>
                       </div>
                     </div>
                     <ResponsiveContainer width="100%" height="100%">
@@ -1015,7 +1030,7 @@ export default function OverviewDashboard() {
                         <Pie 
                           data={subCategoryPieData} 
                           cx="50%" cy="50%" 
-                          innerRadius={60} outerRadius={80} 
+                          innerRadius="48%" outerRadius="80%" 
                           dataKey="value" stroke="none"
                           className="cursor-pointer"
                           label={({ percent }) => percent > 0.03 ? `${(percent * 100).toFixed(0)}%` : ''}
@@ -1045,7 +1060,7 @@ export default function OverviewDashboard() {
                       <Pie 
                         data={bankingData.expensesByCategory} 
                         cx="50%" cy="50%" 
-                        innerRadius={60} outerRadius={80} 
+                        innerRadius="48%" outerRadius="80%" 
                         dataKey="value" stroke="none"
                         onClick={(data) => {
                           setSelectedCategory(selectedCategory === data.name ? null : data.name);
@@ -1074,7 +1089,7 @@ export default function OverviewDashboard() {
                 )}
               </div>
             ) : (
-              <div className="h-[300px] flex items-center justify-center text-muted-foreground text-sm">
+              <div className="h-[320px] sm:h-[350px] flex items-center justify-center text-muted-foreground text-sm">
                 No expenses found
               </div>
             )}
@@ -1154,32 +1169,70 @@ export default function OverviewDashboard() {
                   </div>
                 </div>
                 <div>
-                  <h4 className="text-sm font-semibold mb-3 border-b pb-1 text-muted-foreground">
-                    {drillDownDetails.subCatGroups && drillDownDetails.subCatGroups.length > 0 ? 'Transactions by Sub-category' : 'Recent Transactions'}
-                  </h4>
+                  <div className="flex items-center justify-between mb-3 border-b pb-1">
+                    <h4 className="text-sm font-semibold text-muted-foreground">
+                      {drillDownDetails.subCatGroups && drillDownDetails.subCatGroups.length > 0 ? 'Sub-categories Breakdown' : 'Recent Transactions'}
+                    </h4>
+                    {drillDownDetails.subCatGroups && drillDownDetails.subCatGroups.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (expandedSubCats.size === drillDownDetails.subCatGroups.length) {
+                            setExpandedSubCats(new Set());
+                          } else {
+                            setExpandedSubCats(new Set(drillDownDetails.subCatGroups.map(g => g.subCategory)));
+                          }
+                        }}
+                        className="text-[11px] text-primary hover:underline font-medium cursor-pointer"
+                      >
+                        {expandedSubCats.size === drillDownDetails.subCatGroups.length ? 'Collapse all' : 'Expand all'}
+                      </button>
+                    )}
+                  </div>
                   {drillDownDetails.subCatGroups && drillDownDetails.subCatGroups.length > 0 ? (
-                    <div className="space-y-4">
-                      {drillDownDetails.subCatGroups.map((group, gIdx) => (
-                        <div key={gIdx} className="space-y-1.5 bg-muted/20 p-2.5 rounded-lg border border-border/40">
-                          <div className="flex justify-between items-center pb-1.5 border-b border-border/30">
-                            <span className="text-xs font-bold uppercase tracking-wider text-foreground/90">{group.subCategory}</span>
-                            <span className="text-xs font-bold num text-rose-600 dark:text-rose-400">
-                              Subtotal: {formatCurrency(group.total, homeCurrency)}
-                            </span>
-                          </div>
-                          <div className="space-y-1">
-                            {group.transactions.map((t, i) => (
-                              <div key={i} className="flex justify-between items-start py-1 text-xs border-b border-border/20 last:border-0">
-                                <div>
-                                  <p className="font-medium">{t.payee || 'Unnamed'}</p>
-                                  <p className="text-[11px] text-muted-foreground">{t.date}</p>
-                                </div>
-                                <p className="font-medium num text-rose-600 dark:text-rose-400">{formatCurrency(Math.abs(t.amount), homeCurrency)}</p>
+                    <div className="space-y-2">
+                      {drillDownDetails.subCatGroups.map((group, gIdx) => {
+                        const isExpanded = expandedSubCats.has(group.subCategory);
+                        return (
+                          <div key={gIdx} className="rounded-lg border border-border/40 bg-muted/20 overflow-hidden transition-all">
+                            <button
+                              type="button"
+                              onClick={() => toggleSubCat(group.subCategory)}
+                              className="w-full flex justify-between items-center p-2.5 text-left hover:bg-muted/40 transition-colors cursor-pointer"
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                {isExpanded ? (
+                                  <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground" />
+                                ) : (
+                                  <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
+                                )}
+                                <span className="text-xs font-bold uppercase tracking-wider text-foreground/90 truncate">
+                                  {group.subCategory}
+                                </span>
+                                <span className="text-[11px] text-muted-foreground font-normal">
+                                  ({group.transactions.length})
+                                </span>
                               </div>
-                            ))}
+                              <span className="text-xs font-bold num text-rose-600 dark:text-rose-400 shrink-0 ml-2">
+                                {formatCurrency(group.total, homeCurrency)}
+                              </span>
+                            </button>
+                            {isExpanded && (
+                              <div className="px-3 pb-2 pt-0.5 space-y-1 border-t border-border/20 bg-background/30">
+                                {group.transactions.map((t, i) => (
+                                  <div key={i} className="flex justify-between items-start py-1 text-xs border-b border-border/15 last:border-0">
+                                    <div>
+                                      <p className="font-medium">{t.payee || 'Unnamed'}</p>
+                                      <p className="text-[11px] text-muted-foreground">{t.date}</p>
+                                    </div>
+                                    <p className="font-medium num text-rose-600 dark:text-rose-400">{formatCurrency(Math.abs(t.amount), homeCurrency)}</p>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   ) : (
                     <div className="space-y-2">

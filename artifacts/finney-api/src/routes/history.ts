@@ -43,51 +43,89 @@ const PERIOD_DAYS: Record<string, number> = {
   "20y": 7300,
 };
 
+let cachedCookie = "";
+let cookieExpiry = 0;
+
+async function getYahooCookie(): Promise<string> {
+  const now = Date.now();
+  if (cachedCookie && now < cookieExpiry) return cachedCookie;
+
+  try {
+    const fcRes = await fetch("https://fc.yahoo.com", {
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        "Accept": "*/*",
+      },
+    });
+    const setCookie = fcRes.headers.get("set-cookie");
+    if (setCookie) {
+      cachedCookie = setCookie;
+      cookieExpiry = now + 12 * 60 * 60 * 1000; // 12 hours
+      return cachedCookie;
+    }
+  } catch {
+    // ignore
+  }
+  return cachedCookie;
+}
+
 async function fetchStartPrice(symbol: string, period: string): Promise<number | null> {
   const yahooRange = PERIOD_TO_YAHOO_RANGE[period] ?? period;
   const targetDays = PERIOD_DAYS[period] ?? 365;
   const targetTs = Date.now() - targetDays * 24 * 60 * 60 * 1000;
+  const cookie = await getYahooCookie();
 
-  try {
-    const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=1d&range=${yahooRange}`;
-    const r = await fetch(url, {
-      headers: { "user-agent": "Mozilla/5.0 (compatible; FinneyBot/1.0)" },
-    });
-    if (!r.ok) return null;
-    const j = (await r.json()) as ChartResp;
-    const result = j.chart?.result?.[0];
-    const timestamps = result?.timestamp ?? [];
-    const closes = result?.indicators?.quote?.[0]?.close ?? [];
+  const urls = [
+    `https://query2.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=1d&range=${yahooRange}`,
+    `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=1d&range=${yahooRange}`,
+  ];
 
-    // For periods that exactly match Yahoo ranges, just return the first valid close
-    if (yahooRange === period) {
-      for (const c of closes) {
-        if (c !== null && c !== undefined && isFinite(c) && c > 0) return c;
+  for (const url of urls) {
+    try {
+      const headers: Record<string, string> = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        "Accept": "*/*",
+      };
+      if (cookie) {
+        headers["Cookie"] = cookie;
       }
-      return null;
-    }
+      const r = await fetch(url, { headers });
+      if (!r.ok) continue;
+      const j = (await r.json()) as ChartResp;
+      const result = j.chart?.result?.[0];
+      const timestamps = result?.timestamp ?? [];
+      const closes = result?.indicators?.quote?.[0]?.close ?? [];
 
-    // For mapped periods (3y, 20y), find the close nearest to our target date
-    let bestIdx = -1;
-    let bestDist = Infinity;
-    for (let i = 0; i < timestamps.length; i++) {
-      const ts = timestamps[i];
-      const c = closes[i];
-      if (!ts || c === null || c === undefined || !isFinite(c) || c <= 0) continue;
-      const dist = Math.abs(ts * 1000 - targetTs);
-      if (dist < bestDist) {
-        bestDist = dist;
-        bestIdx = i;
+      // For periods that exactly match Yahoo ranges, just return the first valid close
+      if (yahooRange === period) {
+        for (const c of closes) {
+          if (c !== null && c !== undefined && isFinite(c) && c > 0) return c;
+        }
+        continue;
       }
-    }
 
-    if (bestIdx >= 0) {
-      return closes[bestIdx]!;
+      // For mapped periods (3y, 20y), find the close nearest to our target date
+      let bestIdx = -1;
+      let bestDist = Infinity;
+      for (let i = 0; i < timestamps.length; i++) {
+        const ts = timestamps[i];
+        const c = closes[i];
+        if (!ts || c === null || c === undefined || !isFinite(c) || c <= 0) continue;
+        const dist = Math.abs(ts * 1000 - targetTs);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestIdx = i;
+        }
+      }
+
+      if (bestIdx >= 0) {
+        return closes[bestIdx]!;
+      }
+    } catch {
+      continue;
     }
-    return null;
-  } catch {
-    return null;
   }
+  return null;
 }
 
 const ALLOWED_PERIODS = new Set(Object.keys(PERIOD_TO_YAHOO_RANGE));

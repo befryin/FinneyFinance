@@ -16,41 +16,81 @@ type ChartResp = {
 // Map custom periods to Yahoo Finance API ranges
 const YAHOO_RANGE_MAP: Record<string, string> = { "15d": "1mo", "30d": "1mo", "3y": "5y", "20y": "max" };
 
+let cachedCookie = "";
+let cookieExpiry = 0;
+
+async function getYahooCookie(): Promise<string> {
+  const now = Date.now();
+  if (cachedCookie && now < cookieExpiry) return cachedCookie;
+
+  try {
+    const fcRes = await fetch("https://fc.yahoo.com", {
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        "Accept": "*/*",
+      },
+    });
+    const setCookie = fcRes.headers.get("set-cookie");
+    if (setCookie) {
+      cachedCookie = setCookie;
+      cookieExpiry = now + 12 * 60 * 60 * 1000; // 12 hours
+      return cachedCookie;
+    }
+  } catch {
+    // ignore
+  }
+  return cachedCookie;
+}
+
 async function fetchSeries(
   symbol: string,
   period: string,
   interval: string,
 ): Promise<Array<{ date: string; close: number }>> {
   const yahooRange = YAHOO_RANGE_MAP[period] ?? period;
-  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=${interval}&range=${yahooRange}`;
-  try {
-    const r = await fetch(url, {
-      headers: { "user-agent": "Mozilla/5.0 (compatible; FinneyBot/1.0)" },
-    });
-    if (!r.ok) return [];
-    const j = (await r.json()) as ChartResp;
-    const result = j.chart?.result?.[0];
-    if (!result) return [];
+  const cookie = await getYahooCookie();
 
-    const timestamps = result.timestamp ?? [];
-    const closes = result.indicators?.quote?.[0]?.close ?? [];
+  const urls = [
+    `https://query2.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=${interval}&range=${yahooRange}`,
+    `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=${interval}&range=${yahooRange}`,
+  ];
 
-    const isIntraday = interval.endsWith("m") || interval.endsWith("h");
-    const series: Array<{ date: string; close: number }> = [];
-    for (let i = 0; i < timestamps.length; i++) {
-      const ts = timestamps[i];
-      const close = closes[i];
-      if (ts && close !== null && close !== undefined && isFinite(close) && close > 0) {
-        const date = isIntraday
-          ? new Date(ts * 1000).toISOString()
-          : new Date(ts * 1000).toISOString().split("T")[0]!;
-        series.push({ date, close });
+  for (const url of urls) {
+    try {
+      const headers: Record<string, string> = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        "Accept": "*/*",
+      };
+      if (cookie) {
+        headers["Cookie"] = cookie;
       }
+      const r = await fetch(url, { headers });
+      if (!r.ok) continue;
+      const j = (await r.json()) as ChartResp;
+      const result = j.chart?.result?.[0];
+      if (!result) continue;
+
+      const timestamps = result.timestamp ?? [];
+      const closes = result.indicators?.quote?.[0]?.close ?? [];
+
+      const isIntraday = interval.endsWith("m") || interval.endsWith("h");
+      const series: Array<{ date: string; close: number }> = [];
+      for (let i = 0; i < timestamps.length; i++) {
+        const ts = timestamps[i];
+        const close = closes[i];
+        if (ts && close !== null && close !== undefined && isFinite(close) && close > 0) {
+          const date = isIntraday
+            ? new Date(ts * 1000).toISOString()
+            : new Date(ts * 1000).toISOString().split("T")[0]!;
+          series.push({ date, close });
+        }
+      }
+      if (series.length > 0) return series;
+    } catch {
+      continue;
     }
-    return series;
-  } catch {
-    return [];
   }
+  return [];
 }
 
 const ALLOWED_PERIODS = new Set(["1d", "5d", "15d", "30d", "1mo", "3mo", "6mo", "1y", "2y", "3y", "5y", "10y", "20y"]);
@@ -70,7 +110,7 @@ router.get("/chart", async (req, res) => {
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean)
-    .slice(0, 25);
+    .slice(0, 100);
 
   if (symbols.length === 0) {
     res.json({ series: {} });

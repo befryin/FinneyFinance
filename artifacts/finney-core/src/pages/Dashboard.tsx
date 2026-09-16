@@ -729,24 +729,30 @@ export default function Dashboard() {
           </CardHeader>
           <CardContent className="flex-1 flex items-center justify-center p-2 sm:p-6">
             {allocationData.length > 0 ? (
-              <div className="h-[340px] sm:h-[380px] w-full relative flex items-center justify-center">
+              <div className="h-[320px] sm:h-[360px] w-full relative flex items-center justify-center">
+                <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-0">
+                  <div className="text-center px-4">
+                    <p className="text-[10px] text-muted-foreground uppercase tracking-wider font-semibold">Total Value</p>
+                    <p className="text-sm sm:text-base font-bold num">{formatCurrency(totalAllocationValue, homeCurrency as "CAD" | "USD")}</p>
+                  </div>
+                </div>
                 <ResponsiveContainer width="100%" height="100%">
-                  <PieChart margin={{ top: 15, bottom: 15, left: 15, right: 15 }}>
+                  <PieChart>
                     <Pie 
                       data={allocationData} 
                       cx="50%" 
                       cy="50%" 
-                      innerRadius="44%"
-                      outerRadius="78%" 
+                      innerRadius="48%"
+                      outerRadius="80%" 
                       dataKey="value" 
                       stroke="none"
-                      labelLine={true}
-                      label={({ name, percent }) => percent > 0.02 ? `${name}: ${(percent * 100).toFixed(0)}%` : ''}
+                      label={({ percent }) => percent > 0.03 ? `${(percent * 100).toFixed(0)}%` : ''}
                     >
                       {allocationData.map((_, i) => (
                         <Cell key={i} fill={CHART_COLORS[i % CHART_COLORS.length]} />
                       ))}
                     </Pie>
+                    <Legend iconType="circle" wrapperStyle={{ fontSize: 11, paddingTop: 10 }} />
                     <Tooltip 
                       formatter={(value: number, name: string) => {
                         const pct = totalAllocationValue > 0 ? (value / totalAllocationValue) * 100 : 0;

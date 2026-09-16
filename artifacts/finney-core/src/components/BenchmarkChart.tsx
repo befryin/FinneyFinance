@@ -4,7 +4,8 @@ import {
   Tooltip, Legend, ResponsiveContainer, ReferenceLine,
 } from 'recharts';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { TrendingUp } from 'lucide-react';
+import { TrendingUp, RefreshCw } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
 type SeriesPoint = { date: string; close: number };
@@ -57,6 +58,7 @@ export function BenchmarkChart({ positions, cashTotal, allocationData }: Props) 
   const [chartRows, setChartRows] = useState<Array<Record<string, number | string>>>([]);
   const [loading, setLoading] = useState(false);
   const [returns, setReturns] = useState<Record<string, number>>({});
+  const [refreshKey, setRefreshKey] = useState(0);
   const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -80,13 +82,19 @@ export function BenchmarkChart({ positions, cashTotal, allocationData }: Props) 
             }
           },
         );
-        if (!res.ok) return;
+        if (!res.ok) {
+          setLoading(false);
+          return;
+        }
         const data = await res.json() as ChartApiResponse;
-        const series = data.series;
+        const series = data.series || {};
 
-        // Use TSX dates as baseline; fall back to S&P dates
-        const baseSeries = series['^GSPTSE'] ?? series['^GSPC'] ?? [];
-        if (baseSeries.length === 0) { setLoading(false); return; }
+        // Use TSX or S&P dates as baseline; fall back to any available benchmark series
+        const baseSeries = series['^GSPTSE'] ?? series['^GSPC'] ?? series['SPY'] ?? Object.values(series)[0] ?? [];
+        if (baseSeries.length === 0) {
+          setLoading(false);
+          return;
+        }
         const dates = baseSeries.map(d => d.date);
 
         // Portfolio value at each date
@@ -195,7 +203,7 @@ export function BenchmarkChart({ positions, cashTotal, allocationData }: Props) 
 
     void load();
     return () => ctrl.abort();
-  }, [period, positions, cashTotal, allocationData]);
+  }, [period, positions, cashTotal, allocationData, refreshKey]);
 
   const periodLabels: Record<PeriodKey, string> = {
     '1mo': '1M',
@@ -224,7 +232,7 @@ export function BenchmarkChart({ positions, cashTotal, allocationData }: Props) 
                   key={p}
                   onClick={() => setPeriod(p)}
                   className={cn(
-                    'px-2.5 py-1 rounded text-xs font-medium transition-colors',
+                    'px-2.5 py-1 rounded text-xs font-medium transition-colors cursor-pointer',
                     period === p
                       ? 'bg-primary text-primary-foreground'
                       : 'bg-muted text-muted-foreground hover:bg-muted/80',
@@ -234,6 +242,16 @@ export function BenchmarkChart({ positions, cashTotal, allocationData }: Props) 
                 </button>
               ))}
             </div>
+            <Button
+              variant="outline"
+              size="icon"
+              className="h-7 w-7 shrink-0"
+              onClick={() => setRefreshKey(k => k + 1)}
+              disabled={loading}
+              title="Refresh Benchmark Data"
+            >
+              <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} />
+            </Button>
           </div>
         </div>
         <p className="text-xs text-muted-foreground">Normalized to 100 at period start · monthly closes · Index returns represent price return (excluding dividends)</p>
@@ -243,10 +261,10 @@ export function BenchmarkChart({ positions, cashTotal, allocationData }: Props) 
         {Object.keys(returns).length > 0 && (
           <div className="flex flex-wrap gap-2 mb-3">
             {[
-              { key: 'Portfolio', color: 'text-amber-600 bg-amber-50 border-amber-200' },
-              { key: 'Asset Mix Benchmark', color: 'text-violet-700 bg-violet-50 border-violet-200' },
-              { key: 'TSX Composite', color: 'text-emerald-700 bg-emerald-50 border-emerald-200' },
-              { key: 'S&P 500', color: 'text-blue-700 bg-blue-50 border-blue-200' },
+              { key: 'Portfolio', color: 'text-amber-600 bg-amber-50 border-amber-200 dark:bg-amber-950/40 dark:border-amber-800/50 dark:text-amber-300' },
+              { key: 'Asset Mix Benchmark', color: 'text-violet-700 bg-violet-50 border-violet-200 dark:bg-violet-950/40 dark:border-violet-800/50 dark:text-violet-300' },
+              { key: 'TSX Composite', color: 'text-emerald-700 bg-emerald-50 border-emerald-200 dark:bg-emerald-950/40 dark:border-emerald-800/50 dark:text-emerald-300' },
+              { key: 'S&P 500', color: 'text-blue-700 bg-blue-50 border-blue-200 dark:bg-blue-950/40 dark:border-blue-800/50 dark:text-blue-300' },
             ].map(({ key, color }) => {
               const r = returns[key];
               if (r === undefined) return null;
@@ -264,10 +282,19 @@ export function BenchmarkChart({ positions, cashTotal, allocationData }: Props) 
             <div className="h-5 w-5 border-2 border-primary border-t-transparent rounded-full animate-spin" />
           </div>
         ) : chartRows.length === 0 ? (
-          <div className="h-[220px] flex items-center justify-center text-muted-foreground text-sm">
-            {positions.length === 0
-              ? 'Add holdings to compare portfolio performance'
-              : 'Click Refresh Prices to load benchmark data'}
+          <div className="h-[220px] flex flex-col items-center justify-center gap-2 text-muted-foreground text-sm">
+            <p>{positions.length === 0 ? 'Add holdings to compare portfolio performance' : 'Benchmark data unavailable'}</p>
+            {positions.length > 0 && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setRefreshKey(k => k + 1)}
+                className="text-xs h-8"
+              >
+                <RefreshCw className="h-3.5 w-3.5 mr-1.5" />
+                Retry Loading Benchmark
+              </Button>
+            )}
           </div>
         ) : (
           <ResponsiveContainer width="100%" height={220}>

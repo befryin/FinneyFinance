@@ -1639,7 +1639,7 @@ export default function Holdings() {
 
       {/* Table */}
       <div className="glass-card rounded-lg overflow-hidden">
-        <div className="overflow-x-auto max-h-[600px] custom-scrollbar">
+        <div className="overflow-x-auto max-h-[75vh] lg:max-h-[calc(100vh-220px)] min-h-[450px] custom-scrollbar">
           <table className="w-full text-sm">
             <thead className="sticky top-0 bg-background/95 backdrop-blur-sm z-10 shadow-sm border-b border-border/50">
               <tr className="group/headers">

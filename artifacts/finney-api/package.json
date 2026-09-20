@@ -1,6 +1,6 @@
 {
   "name": "@workspace/finney-api",
-  "version": "1.2.71",
+  "version": "1.2.72",
   "private": true,
   "type": "module",
   "scripts": {
@@ -31,7 +31,7 @@
     "@types/express": "^5.0.6",
     "@types/jsonwebtoken": "^9.0.10",
     "@types/node": "catalog:",
-    "esbuild": "^0.27.3",
+    "esbuild": "^0.28.1",
     "esbuild-plugin-pino": "^2.3.3",
     "pino-pretty": "^13",
     "thread-stream": "3.1.0"

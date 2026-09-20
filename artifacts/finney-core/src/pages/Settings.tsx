@@ -1182,6 +1182,9 @@ export default function SettingsPage() {
                                 )}
                               </button>
                             </div>
+                            <p className="text-[11px] text-muted-foreground">
+                              Note: FMP free accounts return HTTP 402 for certain ETF and international endpoints. Finney automatically uses Yahoo Finance as a free, full-coverage source for ETF breakdowns and live quotes.
+                            </p>
                           </div>
                         </div>
                       </div>

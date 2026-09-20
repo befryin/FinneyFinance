@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useAuth } from "../contexts/AuthContext";
 import { apiFetch } from "../lib/api";
+import { useLocation } from "wouter";
 import { Card, CardHeader, CardTitle, CardContent, CardFooter } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -12,6 +13,7 @@ export default function Login() {
   const [error, setError] = useState("");
   const [isRegistering, setIsRegistering] = useState(false);
   const { login } = useAuth();
+  const [, setLocation] = useLocation();
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -23,6 +25,7 @@ export default function Login() {
         body: JSON.stringify({ username, password })
       });
       login(res.token, res.user);
+      setLocation("/");
     } catch (err: any) {
       setError(err.message || `Failed to ${isRegistering ? "register" : "login"}`);
     }

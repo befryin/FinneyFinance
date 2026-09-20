@@ -1,5 +1,5 @@
 import React, { lazy, Suspense, useEffect } from 'react';
-import { Switch, Route, Router as WouterRouter } from 'wouter';
+import { Switch, Route, Router as WouterRouter, Redirect } from 'wouter';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Toaster } from '@/components/ui/toaster';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -83,6 +83,9 @@ function AppRoutes() {
         <Suspense fallback={<LoadingFallback />}>
           <Switch>
             <Route path="/" component={OverviewDashboard} />
+            <Route path="/login">
+              <Redirect to="/" />
+            </Route>
             <Route path="/investments" component={Dashboard} />
             <Route path="/portfolios" component={Portfolios} />
             <Route path="/holdings" component={Holdings} />

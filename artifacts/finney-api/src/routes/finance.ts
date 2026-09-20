@@ -387,6 +387,9 @@ export async function fetchAndSaveFmpData(id: string): Promise<any> {
         errorDetails = await profileRes.text();
       } catch (__) {}
     }
+    if (profileRes.status === 402) {
+      throw new Error(`FMP API Error (HTTP 402: Payment Required): The '${symbol}' profile or ETF endpoint is restricted under your current Financial Modeling Prep subscription tier.${errorDetails ? ' ' + errorDetails : ''}`);
+    }
     throw new Error(`Failed to fetch FMP profile (HTTP ${profileRes.status}${errorDetails ? ': ' + errorDetails : ''})`);
   }
   const profileData = await profileRes.json() as any;
@@ -417,15 +420,15 @@ export async function fetchAndSaveFmpData(id: string): Promise<any> {
       if (res.ok) {
         const data = await res.json() as any;
         if (data && data["Error Message"]) {
-          logger.error(`FMP Sector Weightings API error for ${symbol}: ${data["Error Message"]}`);
+          logger.warn(`FMP Sector Weightings API error for ${symbol}: ${data["Error Message"]}`);
         } else {
           sectorWeights = data as any[];
         }
       } else {
-        logger.error(`FMP Sector Weightings fetch failed for ${symbol} with HTTP ${res.status}`);
+        logger.warn(`FMP Sector Weightings fetch returned HTTP ${res.status} for ${symbol}`);
       }
     } catch (e) {
-      logger.error(`FMP Sector Weightings fetch failed for ${symbol}: ${e}`);
+      logger.warn(`FMP Sector Weightings fetch failed for ${symbol}: ${e}`);
     }
 
     // Fetch Country Weightings
@@ -435,15 +438,15 @@ export async function fetchAndSaveFmpData(id: string): Promise<any> {
       if (res.ok) {
         const data = await res.json() as any;
         if (data && data["Error Message"]) {
-          logger.error(`FMP Country Weightings API error for ${symbol}: ${data["Error Message"]}`);
+          logger.warn(`FMP Country Weightings API error for ${symbol}: ${data["Error Message"]}`);
         } else {
           countryWeights = data as any[];
         }
       } else {
-        logger.error(`FMP Country Weightings fetch failed for ${symbol} with HTTP ${res.status}`);
+        logger.warn(`FMP Country Weightings fetch returned HTTP ${res.status} for ${symbol}`);
       }
     } catch (e) {
-      logger.error(`FMP Country Weightings fetch failed for ${symbol}: ${e}`);
+      logger.warn(`FMP Country Weightings fetch failed for ${symbol}: ${e}`);
     }
 
     // Fetch Holdings
@@ -453,15 +456,15 @@ export async function fetchAndSaveFmpData(id: string): Promise<any> {
       if (res.ok) {
         const data = await res.json() as any;
         if (data && data["Error Message"]) {
-          logger.error(`FMP Holdings API error for ${symbol}: ${data["Error Message"]}`);
+          logger.warn(`FMP Holdings API error for ${symbol}: ${data["Error Message"]}`);
         } else {
           holdingsList = data as any[];
         }
       } else {
-        logger.error(`FMP Holdings fetch failed for ${symbol} with HTTP ${res.status}`);
+        logger.warn(`FMP Holdings fetch returned HTTP ${res.status} for ${symbol}`);
       }
     } catch (e) {
-      logger.error(`FMP Holdings fetch failed for ${symbol}: ${e}`);
+      logger.warn(`FMP Holdings fetch failed for ${symbol}: ${e}`);
     }
 
     // Fetch ETF Info (for Expense Ratio / MER)
@@ -475,7 +478,7 @@ export async function fetchAndSaveFmpData(id: string): Promise<any> {
       if (infoRes.ok) {
         const infoData = await infoRes.json() as any;
         if (infoData && infoData["Error Message"]) {
-          logger.error(`FMP ETF Info API error for ${symbol}: ${infoData["Error Message"]}`);
+          logger.warn(`FMP ETF Info API error for ${symbol}: ${infoData["Error Message"]}`);
         } else {
           const info = Array.isArray(infoData) ? infoData[0] : infoData;
           if (info && info.expenseRatio != null) {
@@ -489,7 +492,7 @@ export async function fetchAndSaveFmpData(id: string): Promise<any> {
         }
       }
     } catch (e) {
-      logger.error(`FMP ETF Info fetch failed for ${symbol}: ${e}`);
+      logger.warn(`FMP ETF Info fetch failed for ${symbol}: ${e}`);
     }
   }
 
@@ -685,7 +688,20 @@ router.post("/securities/:id/update-allocation", async (req: AuthRequest, res) =
       return;
     }
     
-    await fetchAndSaveFmpData(id);
+    // Attempt Yahoo Finance first (free and comprehensive for all international & Canadian tickers)
+    let updateSuccess = false;
+    try {
+      await fetchAndSaveYahooData(id);
+      updateSuccess = true;
+    } catch (yahooErr: any) {
+      logger.warn(`Yahoo data fetch failed for ${sec.symbol}: ${yahooErr.message}. Trying FMP...`);
+      try {
+        await fetchAndSaveFmpData(id);
+        updateSuccess = true;
+      } catch (fmpErr: any) {
+        throw new Error(`Could not update allocations from Yahoo Finance (${yahooErr.message}) or FMP (${fmpErr.message})`);
+      }
+    }
     
     const updatedSec = await db.select().from(securities).where(eq(securities.id, id)).get();
     res.json({
@@ -699,8 +715,8 @@ router.post("/securities/:id/update-allocation", async (req: AuthRequest, res) =
       geographicWeightings: updatedSec?.geographicWeightings ? JSON.parse(updatedSec.geographicWeightings) : null
     });
   } catch (err: any) {
-    logger.error(err, "GET /securities/:id/historical-performance failed");
-    res.status(500).json({ error: "Internal Server Error" });
+    logger.error({ err, id }, "Error in POST /securities/:id/update-allocation");
+    res.status(500).json({ error: err.message || "Failed to update allocation" });
   }
 });
 
@@ -919,6 +935,12 @@ router.get("/securities/:id/fmp-raw-data", async (req: AuthRequest, res) => {
           errorDetails = await fmpRes.text();
         } catch (__) {}
       }
+      if (fmpRes.status === 402) {
+        res.status(402).json({ 
+          error: `FMP API returned HTTP 402 (Payment Required): The '${endpoint}' endpoint or symbol '${sec.symbol}' is restricted under your current Financial Modeling Prep subscription tier.${errorDetails ? ' ' + errorDetails : ''}` 
+        });
+        return;
+      }
       res.status(fmpRes.status).json({ error: `FMP API returned HTTP ${fmpRes.status}${errorDetails ? ': ' + errorDetails : ''}` });
       return;
     }
@@ -930,8 +952,8 @@ router.get("/securities/:id/fmp-raw-data", async (req: AuthRequest, res) => {
     }
     res.json(data);
   } catch (err: any) {
-    logger.error({ err }, "Error in GET /securities/fmp-data");
-    res.status(500).json({ error: "Internal Server Error" });
+    logger.error({ err }, "Error in GET /securities/:id/fmp-raw-data");
+    res.status(500).json({ error: err.message || "Internal Server Error" });
   }
 });
 
@@ -949,7 +971,8 @@ router.post("/securities/:id/refresh-profile-cache", async (req: AuthRequest, re
     res.json({ success: true });
   } catch (err: any) {
     logger.error({ err, id }, "Error in POST /securities/:id/refresh-profile-cache");
-    res.status(500).json({ error: "Internal Server Error" });
+    const is402 = err.message?.includes("402") || err.message?.includes("Payment Required");
+    res.status(is402 ? 402 : 500).json({ error: err.message || "Internal Server Error" });
   }
 });
 
@@ -961,7 +984,8 @@ router.post("/securities/:id/refresh-fmp-data", async (req: AuthRequest, res) =>
     res.json({ success: true });
   } catch (err: any) {
     logger.error({ err, id }, "Error in POST /securities/:id/refresh-fmp-data");
-    res.status(500).json({ error: "Internal Server Error" });
+    const is402 = err.message?.includes("402") || err.message?.includes("Payment Required");
+    res.status(is402 ? 402 : 500).json({ error: err.message || "Internal Server Error" });
   }
 });
 
@@ -1255,36 +1279,44 @@ export async function fetchAndSaveYahooData(id: string): Promise<any> {
 
 export async function runStartupProfileCaching() {
   try {
-    const settings = await db.select().from(appSettings).where(eq(appSettings.id, "default")).get();
-    const apiKey = settings?.fmpApiKey?.trim();
-    if (!apiKey) {
-      logger.info("FMP API Key not configured. Skipping background FMP data refresh on startup.");
-      return;
-    }
-
     const activeSecuritiesList = await db
-      .select({ id: securities.id })
+      .select({ id: securities.id, symbol: securities.symbol })
       .from(securities)
       .innerJoin(holdings, eq(securities.id, holdings.securityId))
       .where(gt(holdings.shares, 0));
 
-    logger.info(`Starting background FMP data refresh check for ${activeSecuritiesList.length} active holdings...`);
+    if (activeSecuritiesList.length === 0) return;
+
+    logger.info(`Starting background security profile caching check for ${activeSecuritiesList.length} active holdings...`);
     
-    // We only refresh if needed, i.e. if the security details are missing FMP data
+    const settings = await db.select().from(appSettings).where(eq(appSettings.id, "default")).get();
+    const apiKey = settings?.fmpApiKey?.trim();
+
+    // Refresh if needed, i.e. if the security details are missing allocations or summary
     for (const sec of activeSecuritiesList) {
       try {
         const fullSec = await db.select().from(securities).where(eq(securities.id, sec.id)).get();
-        // If allocations are missing, fetch
         if (fullSec && (!fullSec.assetAllocations || !fullSec.summary)) {
-          await fetchAndSaveFmpData(sec.id);
+          let fetched = false;
+          if (apiKey) {
+            try {
+              await fetchAndSaveFmpData(sec.id);
+              fetched = true;
+            } catch (fmpErr: any) {
+              logger.warn(`FMP startup fetch failed for ${fullSec.symbol} (${fmpErr.message}). Falling back to Yahoo Finance...`);
+            }
+          }
+          if (!fetched) {
+            await fetchAndSaveYahooData(sec.id);
+          }
         }
       } catch (err: any) {
-        logger.error(`Failed background FMP fetch for security ID ${sec.id}: ${err.message}`);
+        logger.error(`Failed background metadata fetch for security ${sec.symbol} (${sec.id}): ${err.message}`);
       }
     }
-    logger.info("Background FMP data refresh check completed.");
+    logger.info("Background security profile caching check completed.");
   } catch (err: any) {
-    logger.error(`Error in background startup FMP refresh: ${err.message}`);
+    logger.error(`Error in background startup security caching: ${err.message}`);
   }
 }
 

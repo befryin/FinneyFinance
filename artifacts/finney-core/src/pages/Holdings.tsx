@@ -82,16 +82,34 @@ function renderFmpTable(endpoint: string, data: any) {
   if (data == null) return <p className="p-3 text-xs text-muted-foreground">No data returned</p>;
   
   if (data.error) {
+    const is402 = typeof data.error === 'string' && (
+      data.error.includes("402") || 
+      data.error.toLowerCase().includes("payment required") || 
+      data.error.toLowerCase().includes("restricted") ||
+      data.error.toLowerCase().includes("subscription")
+    );
     return (
-      <div className="p-4 text-xs text-destructive font-semibold">
-        Error: {data.error}
+      <div className="p-4 space-y-2">
+        <div className="text-xs text-destructive font-semibold">
+          Error: {data.error}
+        </div>
+        {is402 && (
+          <div className="p-3 bg-amber-500/10 border border-amber-500/30 rounded-md text-xs text-amber-600 dark:text-amber-400">
+            <strong>FMP Subscription Limit:</strong> This endpoint or security is not available on the current Financial Modeling Prep plan. You can switch to the <strong>Yahoo Finance</strong> tab above to view live allocation and ETF data without a paid FMP key.
+          </div>
+        )}
       </div>
     );
   }
   if (data["Error Message"]) {
     return (
-      <div className="p-4 text-xs text-destructive font-semibold">
-        Error: {data["Error Message"]}
+      <div className="p-4 space-y-2">
+        <div className="text-xs text-destructive font-semibold">
+          Error: {data["Error Message"]}
+        </div>
+        <div className="p-3 bg-amber-500/10 border border-amber-500/30 rounded-md text-xs text-amber-600 dark:text-amber-400">
+          <strong>FMP Subscription Limit:</strong> This endpoint is restricted on your current Financial Modeling Prep plan. Use the <strong>Yahoo Finance</strong> tab above for free live data.
+        </div>
       </div>
     );
   }
@@ -1053,14 +1071,14 @@ export default function Holdings() {
           'Authorization': `Bearer ${localStorage.getItem('finney_token')}`
         }
       });
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(`API returned HTTP ${res.status}`);
+        throw new Error(data.error || `API returned HTTP ${res.status}`);
       }
-      const data = await res.json();
       setRawFmpData(data);
     } catch (e: any) {
       toast({
-        title: 'Failed to fetch raw FMP data',
+        title: 'FMP Data Fetch Error',
         description: e.message,
         variant: 'destructive'
       });
@@ -1078,10 +1096,10 @@ export default function Holdings() {
           'Authorization': `Bearer ${localStorage.getItem('finney_token')}`
         }
       });
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(`API returned HTTP ${res.status}`);
+        throw new Error(data.error || `API returned HTTP ${res.status}`);
       }
-      const data = await res.json();
       setRawYahooData(data);
     } catch (e: any) {
       toast({
@@ -1121,8 +1139,9 @@ export default function Holdings() {
           'Authorization': `Bearer ${localStorage.getItem('finney_token')}`
         }
       });
+      const data = await response.json().catch(() => ({}));
       if (!response.ok) {
-        throw new Error('Server returned an error');
+        throw new Error(data.error || 'Server returned an error');
       }
       toast({ title: `Successfully refreshed ${sourceLabel} data!` });
       

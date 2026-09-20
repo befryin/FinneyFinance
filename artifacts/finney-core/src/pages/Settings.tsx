@@ -3,7 +3,7 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 import { db } from '@/lib/db';
 import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useAssetCategories, useAppSettings } from '../hooks/useFinanceData';
 import { useAuth } from '../contexts/AuthContext';
-import { AlertTriangle, Download, Upload, Trash2, Globe, Link2, RefreshCw, Edit, Plus, X, Eye, EyeOff, ChevronDown, ArrowUp, ArrowDown, ChevronUp, Home, Search, PieChart, Landmark, Tag, Briefcase, ClipboardList, TrendingUp, BarChart, Cog } from 'lucide-react';
+import { AlertTriangle, Download, Upload, Trash2, Globe, Link2, RefreshCw, Edit, Plus, X, Eye, EyeOff, ChevronDown, ArrowUp, ArrowDown, ChevronUp, Home, Search, PieChart, Landmark, Tag, Briefcase, ClipboardList, TrendingUp, BarChart, Cog, CheckCircle2, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -596,6 +596,44 @@ export default function SettingsPage() {
   const [clearing, setClearing] = useState(false);
   const [showDangerZone, setShowDangerZone] = useState(false);
   const [showFmpApiKey, setShowFmpApiKey] = useState(false);
+  const [testingFmp, setTestingFmp] = useState(false);
+  const [fmpTestResult, setFmpTestResult] = useState<{ success: boolean; message: string; details?: string } | null>(null);
+
+  const handleTestFmp = async () => {
+    if (!appSettingsState.fmpApiKey?.trim()) {
+      toast({ title: "FMP API Key is required to test", variant: "destructive" });
+      return;
+    }
+    setTestingFmp(true);
+    setFmpTestResult(null);
+    try {
+      const res = await apiFetch("/finance/test-fmp-connection", {
+        method: "POST",
+        body: JSON.stringify({
+          baseUrl: appSettingsState.fmpBaseUrl,
+          apiKey: appSettingsState.fmpApiKey,
+          symbol: "AAPL"
+        })
+      });
+      setFmpTestResult({
+        success: true,
+        message: res.message || "FMP API connection successful!"
+      });
+      toast({ title: "FMP Connection Successful", description: res.message });
+    } catch (e: any) {
+      setFmpTestResult({
+        success: false,
+        message: e.message || "Failed to connect to FMP API"
+      });
+      toast({
+        title: "FMP Connection Test Failed",
+        description: e.message,
+        variant: "destructive"
+      });
+    } finally {
+      setTestingFmp(false);
+    }
+  };
   
   const [confirmText, setConfirmText] = useState('');
   const [wipeStep, setWipeStep] = useState(1);
@@ -1185,6 +1223,54 @@ export default function SettingsPage() {
                             <p className="text-[11px] text-muted-foreground">
                               Note: FMP free accounts return HTTP 402 for certain ETF and international endpoints. Finney automatically uses Yahoo Finance as a free, full-coverage source for ETF breakdowns and live quotes.
                             </p>
+
+                            <div className="pt-1 flex flex-col gap-2">
+                              <div className="flex items-center gap-2">
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  className="h-8 text-xs"
+                                  onClick={handleTestFmp}
+                                  disabled={testingFmp || !appSettingsState.fmpApiKey?.trim()}
+                                >
+                                  {testingFmp ? (
+                                    <>
+                                      <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
+                                      Testing FMP Key...
+                                    </>
+                                  ) : (
+                                    <>
+                                      <RefreshCw className="h-3.5 w-3.5 mr-1.5" />
+                                      Test FMP Connection
+                                    </>
+                                  )}
+                                </Button>
+                              </div>
+
+                              {fmpTestResult && (
+                                <div
+                                  className={cn(
+                                    "p-2.5 rounded-md text-xs flex items-start gap-2 border",
+                                    fmpTestResult.success
+                                      ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-600 dark:text-emerald-400"
+                                      : "bg-destructive/10 border-destructive/20 text-destructive"
+                                  )}
+                                >
+                                  {fmpTestResult.success ? (
+                                    <CheckCircle2 className="h-4 w-4 mt-0.5 shrink-0" />
+                                  ) : (
+                                    <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" />
+                                  )}
+                                  <div className="space-y-0.5 leading-relaxed">
+                                    <div className="font-semibold">
+                                      {fmpTestResult.success ? "Connection Succeeded" : "Connection Failed"}
+                                    </div>
+                                    <div>{fmpTestResult.message}</div>
+                                  </div>
+                                </div>
+                              )}
+                            </div>
                           </div>
                         </div>
                       </div>

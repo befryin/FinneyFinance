@@ -374,9 +374,14 @@ export async function fetchAndSaveFmpData(id: string): Promise<any> {
   const symbol = sec.symbol;
   const cleanSymbol = encodeURIComponent(symbol.trim().toUpperCase());
 
+  const headers = {
+    "apikey": apiKey,
+    "User-Agent": "Finney/1.0"
+  };
+
   // 1. Fetch Profile Data
   const profileUrl = `${baseUrl}/stable/profile?symbol=${cleanSymbol}&apikey=${apiKey}`;
-  const profileRes = await fetch(profileUrl);
+  const profileRes = await fetch(profileUrl, { headers });
   if (!profileRes.ok) {
     let errorDetails = "";
     try {
@@ -416,7 +421,7 @@ export async function fetchAndSaveFmpData(id: string): Promise<any> {
     // Fetch Sector Weightings
     try {
       const sectorUrl = `${baseUrl}/stable/etf/sector-weightings?symbol=${cleanSymbol}&apikey=${apiKey}`;
-      const res = await fetch(sectorUrl);
+      const res = await fetch(sectorUrl, { headers });
       if (res.ok) {
         const data = await res.json() as any;
         if (data && data["Error Message"]) {
@@ -434,7 +439,7 @@ export async function fetchAndSaveFmpData(id: string): Promise<any> {
     // Fetch Country Weightings
     try {
       const countryUrl = `${baseUrl}/stable/etf/country-weightings?symbol=${cleanSymbol}&apikey=${apiKey}`;
-      const res = await fetch(countryUrl);
+      const res = await fetch(countryUrl, { headers });
       if (res.ok) {
         const data = await res.json() as any;
         if (data && data["Error Message"]) {
@@ -452,7 +457,7 @@ export async function fetchAndSaveFmpData(id: string): Promise<any> {
     // Fetch Holdings
     try {
       const holdingsUrl = `${baseUrl}/stable/etf/holdings?symbol=${cleanSymbol}&apikey=${apiKey}`;
-      const res = await fetch(holdingsUrl);
+      const res = await fetch(holdingsUrl, { headers });
       if (res.ok) {
         const data = await res.json() as any;
         if (data && data["Error Message"]) {
@@ -470,10 +475,10 @@ export async function fetchAndSaveFmpData(id: string): Promise<any> {
     // Fetch ETF Info (for Expense Ratio / MER)
     try {
       const infoUrl1 = `${baseUrl}/stable/etf/info?symbol=${cleanSymbol}&apikey=${apiKey}`;
-      let infoRes = await fetch(infoUrl1);
+      let infoRes = await fetch(infoUrl1, { headers });
       if (!infoRes.ok) {
         const infoUrl2 = `${baseUrl}/api/v4/etf-info?symbol=${cleanSymbol}&apikey=${apiKey}`;
-        infoRes = await fetch(infoUrl2);
+        infoRes = await fetch(infoUrl2, { headers });
       }
       if (infoRes.ok) {
         const infoData = await infoRes.json() as any;
@@ -910,11 +915,21 @@ router.get("/securities/:id/fmp-raw-data", async (req: AuthRequest, res) => {
       return;
     }
 
-    const fmpRes = await fetch(url);
+    const fmpRes = await fetch(url, {
+      headers: {
+        "apikey": apiKey,
+        "User-Agent": "Finney/1.0"
+      }
+    });
     if (!fmpRes.ok) {
       if (endpoint === "info") {
         const fallbackUrl = `${baseUrl}/api/v4/etf-info?symbol=${cleanSymbol}&apikey=${apiKey}`;
-        const fallbackRes = await fetch(fallbackUrl);
+        const fallbackRes = await fetch(fallbackUrl, {
+          headers: {
+            "apikey": apiKey,
+            "User-Agent": "Finney/1.0"
+          }
+        });
         if (fallbackRes.ok) {
           const data = await fallbackRes.json() as any;
           if (data && data["Error Message"]) {
@@ -954,6 +969,81 @@ router.get("/securities/:id/fmp-raw-data", async (req: AuthRequest, res) => {
   } catch (err: any) {
     logger.error({ err }, "Error in GET /securities/:id/fmp-raw-data");
     res.status(500).json({ error: err.message || "Internal Server Error" });
+  }
+});
+
+// POST /finance/test-fmp-connection
+router.post("/finance/test-fmp-connection", async (req: AuthRequest, res) => {
+  try {
+    const settings = await db.select().from(appSettings).where(eq(appSettings.id, "default")).get();
+    const baseUrl = (req.body.baseUrl || settings?.fmpBaseUrl || "https://financialmodelingprep.com").trim().replace(/\/$/, "");
+    const apiKey = (req.body.apiKey || settings?.fmpApiKey || "").trim();
+
+    if (!apiKey) {
+      res.status(400).json({ error: "FMP API Key is empty" });
+      return;
+    }
+
+    const testSymbol = (req.body.symbol || "AAPL").trim().toUpperCase();
+    const url = `${baseUrl}/stable/profile?symbol=${encodeURIComponent(testSymbol)}&apikey=${apiKey}`;
+
+    const response = await fetch(url, {
+      headers: {
+        "apikey": apiKey,
+        "User-Agent": "Finney/1.0"
+      }
+    });
+
+    let body: any = null;
+    let rawText = "";
+    try {
+      body = await response.json();
+    } catch (_) {
+      try {
+        rawText = await response.text();
+      } catch (__) {}
+    }
+
+    if (!response.ok) {
+      const errorMsg = body?.["Error Message"] || body?.error || rawText;
+      if (response.status === 402) {
+        res.status(402).json({
+          status: 402,
+          success: false,
+          error: `HTTP 402 Payment Required: FMP restricted '${testSymbol}'. ${errorMsg || 'This endpoint/ticker requires a paid plan.'}`,
+          details: errorMsg
+        });
+        return;
+      }
+      res.status(response.status).json({
+        status: response.status,
+        success: false,
+        error: `FMP API returned HTTP ${response.status}: ${errorMsg || response.statusText}`,
+        details: errorMsg
+      });
+      return;
+    }
+
+    if (body && body["Error Message"]) {
+      res.status(400).json({
+        status: 400,
+        success: false,
+        error: `FMP API Error: ${body["Error Message"]}`,
+        details: body["Error Message"]
+      });
+      return;
+    }
+
+    const profile = Array.isArray(body) ? body[0] : body;
+    res.json({
+      status: 200,
+      success: true,
+      message: `Successfully connected to FMP API! Profile fetched for ${testSymbol} (${profile?.companyName || profile?.symbol || 'OK'}).`,
+      profile
+    });
+  } catch (err: any) {
+    logger.error({ err }, "Error testing FMP connection");
+    res.status(500).json({ error: err.message || "Failed to test FMP connection" });
   }
 });
 

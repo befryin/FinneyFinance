@@ -13,7 +13,7 @@ import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Badge } from '@/components/ui/badge';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet';
-import { ExternalLink, Newspaper, LineChart, Edit, Eye, EyeOff, Hash, History, Coins, DollarSign, AlertTriangle } from 'lucide-react';
+import { ExternalLink, Newspaper, LineChart, Edit, Eye, EyeOff, Hash, History, Coins, DollarSign, AlertTriangle, Calculator } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Link } from 'wouter';
 import { format, formatDistanceToNow } from 'date-fns';
@@ -1902,6 +1902,11 @@ export default function Holdings() {
                             <Coins className="h-3.5 w-3.5" />
                           </Link>
                         </Button>
+                        <Button variant="ghost" size="icon" className="h-7 w-7" asChild title="Sell Calculator">
+                          <Link href={`/sell-calculator?holding=${h.id}`}>
+                            <Calculator className="h-3.5 w-3.5 text-emerald-600" />
+                          </Link>
+                        </Button>
                         <Button variant="ghost" size="icon" className="h-7 w-7" asChild title="Performance Report">
                           <Link href={`/reports?tab=performance&security=${h.securityId}`}>
                             <LineChart className="h-3.5 w-3.5" />
@@ -2080,6 +2085,11 @@ export default function Holdings() {
                               <Button variant="ghost" size="icon" className="h-7 w-7" asChild title="Capital Gains Report">
                                 <Link href={`/reports?tab=capgains&security=${h.securityId}`}>
                                   <Coins className="h-3.5 w-3.5" />
+                                </Link>
+                              </Button>
+                              <Button variant="ghost" size="icon" className="h-7 w-7" asChild title="Sell Calculator">
+                                <Link href={`/sell-calculator?holding=${h.id}`}>
+                                  <Calculator className="h-3.5 w-3.5 text-emerald-600" />
                                 </Link>
                               </Button>
                               <Button variant="ghost" size="icon" className="h-7 w-7" asChild title="Performance Report">

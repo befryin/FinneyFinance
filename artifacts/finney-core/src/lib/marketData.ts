@@ -56,7 +56,7 @@ async function fetchChartDirectSingle(sym: string) {
     return {
       price,
       change: price - prev,
-      changePct: prev ? (price - prev) / prev : 0,
+      changePct: prev ? ((price - prev) / prev) * 100 : 0,
       currency: meta.currency,
       exchange: meta.fullExchangeName || meta.exchangeName
     };
@@ -109,7 +109,7 @@ export async function fetchPrice(symbol: string): Promise<PriceCache | null> {
       price: q.price,
       currency: (q.currency as 'CAD' | 'USD') || (symbol.endsWith('.TO') ? 'CAD' : 'USD'),
       change: q.change,
-      changePct: q.changePct * 100,
+      changePct: q.changePct,
       fetchedAt: new Date().toISOString(),
     };
 

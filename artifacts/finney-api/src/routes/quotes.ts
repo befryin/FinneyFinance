@@ -32,7 +32,7 @@ async function fetchChartSingle(sym: string, baseUrl: string) {
     return { 
       price, 
       change: price - prev, 
-      changePct: prev ? (price - prev) / prev : 0,
+      changePct: prev ? ((price - prev) / prev) * 100 : 0,
       currency: meta.currency,
       exchange: meta.fullExchangeName || meta.exchangeName
     };

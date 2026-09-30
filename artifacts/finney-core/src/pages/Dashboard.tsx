@@ -148,7 +148,7 @@ export default function Dashboard() {
 
       let homeMarketValue = homeBookValue;
       let dayChange = 0;
-      const dayChangePct = price?.changePct ?? 0;
+      let dayChangePct = 0;
       
       if (price && sec && acct && price.price > 0) {
         const priceCcy = price.currency || sec.currency || acct.currency || 'CAD';
@@ -163,6 +163,17 @@ export default function Dashboard() {
         } else if (homeCurrency === 'USD' && priceCcy === 'CAD') {
           homeMarketValue /= rate;
           dayChange /= rate;
+        }
+
+        if (price.change != null && !isNaN(price.change)) {
+          const prevPrice = price.price - price.change;
+          if (prevPrice > 0) {
+            dayChangePct = (price.change / prevPrice) * 100;
+          }
+        } else if (price.changePct != null && !isNaN(price.changePct)) {
+          dayChangePct = Math.abs(price.changePct) <= 1 && price.changePct !== 0
+            ? price.changePct * 100
+            : price.changePct;
         }
       }
       

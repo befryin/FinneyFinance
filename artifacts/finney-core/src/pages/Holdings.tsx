@@ -377,9 +377,25 @@ export default function Holdings() {
       else if (homeCurrency === 'USD' && priceCcy === 'CAD') homeMarketValue /= rate;
     }
     
+    let dayChange = 0;
+    let dayChangePct = 0;
+    if (price && price.price > 0) {
+      if (price.change != null && !isNaN(price.change)) {
+        dayChange = shares * price.change;
+        const prevPrice = price.price - price.change;
+        if (prevPrice > 0) {
+          dayChangePct = (price.change / prevPrice) * 100;
+        }
+      } else if (price.changePct != null && !isNaN(price.changePct)) {
+        dayChangePct = Math.abs(price.changePct) <= 1 && price.changePct !== 0
+          ? price.changePct * 100
+          : price.changePct;
+      }
+    }
+    
     const gain = homeMarketValue - homeBookValue;
     const gainPct = homeBookValue > 0 ? (gain / homeBookValue) * 100 : 0;
-    return { ...h, bookValue, homeBookValue, sec, acct, portfolio, price, marketValue, homeMarketValue, gain, gainPct };
+    return { ...h, bookValue, homeBookValue, sec, acct, portfolio, price, marketValue, homeMarketValue, gain, gainPct, dayChange, dayChangePct };
   });
 
   let rows = enriched;
@@ -396,6 +412,7 @@ export default function Holdings() {
         existing.homeMarketValue += h.homeMarketValue;
         existing.gain += h.gain;
         existing.gainPct = existing.homeBookValue > 0 ? (existing.gain / existing.homeBookValue) * 100 : 0;
+        existing.dayChange = (existing.dayChange || 0) + (h.dayChange || 0);
       } else {
         map.set(key, { ...h });
       }
@@ -454,8 +471,8 @@ export default function Holdings() {
           valB = b.gainPct;
           break;
         case 'dayChg':
-          valA = a.price?.changePct ?? 0;
-          valB = b.price?.changePct ?? 0;
+          valA = a.dayChangePct ?? 0;
+          valB = b.dayChangePct ?? 0;
           break;
         default:
           valA = a.sec?.symbol || '';
@@ -1887,8 +1904,8 @@ export default function Holdings() {
                         {formatPercent(h.gainPct)}
                       </div>
                     </td>
-                    <td className={cn('px-3 py-2 text-right font-mono text-xs', (h.price?.change || 0) >= 0 ? 'text-emerald-600' : 'text-rose-600')}>
-                      {h.price ? formatPercent(h.price.changePct || 0) : '—'}
+                    <td className={cn('px-3 py-2 text-right font-mono text-xs', (h.dayChangePct || h.price?.change || 0) >= 0 ? 'text-emerald-600' : 'text-rose-600')}>
+                      {h.price ? formatPercent(h.dayChangePct) : '—'}
                     </td>
                     <td className="px-3 py-2 text-center">
                       <div className="flex items-center justify-center gap-1">
@@ -2072,8 +2089,8 @@ export default function Holdings() {
                               {formatPercent(h.gainPct)}
                             </div>
                           </td>
-                          <td className={cn('px-3 py-2 text-right font-mono text-xs', (h.price?.change || 0) >= 0 ? 'text-emerald-600' : 'text-rose-600')}>
-                            {h.price ? formatPercent(h.price.changePct || 0) : '—'}
+                          <td className={cn('px-3 py-2 text-right font-mono text-xs', (h.dayChangePct || h.price?.change || 0) >= 0 ? 'text-emerald-600' : 'text-rose-600')}>
+                            {h.price ? formatPercent(h.dayChangePct) : '—'}
                           </td>
                           <td className="px-3 py-2 text-center">
                             <div className="flex items-center justify-center gap-1">

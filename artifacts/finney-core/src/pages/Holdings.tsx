@@ -347,6 +347,41 @@ export default function Holdings() {
 
   const usdCadRate = priceMap.get('USDCAD=X')?.price || 1;
 
+  const txStats = useMemo(() => {
+    const byAccountSec = new Map<string, { buys: number; sells: number; income: number }>();
+
+    for (const t of allTransactions) {
+      if (!t.securityId) continue;
+      const typeLower = (t.type || '').toLowerCase();
+      const acct = accountMap.get(t.accountId);
+      const isCAD = acct?.currency === 'CAD';
+      const ccy = (t.currency || (isCAD ? 'CAD' : 'USD')).toUpperCase();
+      let val = Math.abs(t.amount || 0);
+      if (t.shares && (t.pricePerShare != null || t.price != null) && (typeLower === 'buy' || typeLower === 'sell')) {
+        val = Math.abs(t.shares * (t.pricePerShare ?? t.price!));
+      }
+      if (ccy !== homeCurrency) {
+        val = homeCurrency === 'CAD' ? val * (usdCadRate || 1) : val / (usdCadRate || 1);
+      }
+
+      const isBuy = typeLower === 'buy' || typeLower === 'reinvested dividend';
+      const isSell = typeLower === 'sell';
+      const isIncome = typeLower === 'dividend' || typeLower === 'reinvested dividend' || typeLower === 'interest' || 
+                       typeLower === 'distribution' || typeLower === 'capital gain distribution' || typeLower === 'return of capital';
+
+      if (!isBuy && !isSell && !isIncome) continue;
+
+      const key = `${t.accountId}:${t.securityId}`;
+      if (!byAccountSec.has(key)) byAccountSec.set(key, { buys: 0, sells: 0, income: 0 });
+      const accEntry = byAccountSec.get(key)!;
+      if (isBuy) accEntry.buys += val;
+      if (isSell) accEntry.sells += val;
+      if (isIncome) accEntry.income += val;
+    }
+
+    return { byAccountSec };
+  }, [allTransactions, accountMap, homeCurrency, usdCadRate]);
+
   const enriched = baseHoldings.map(h => {
     const sec = securityMap.get(h.securityId);
     const acct = accountMap.get(h.accountId);
@@ -395,7 +430,16 @@ export default function Holdings() {
     
     const gain = homeMarketValue - homeBookValue;
     const gainPct = homeBookValue > 0 ? (gain / homeBookValue) * 100 : 0;
-    return { ...h, bookValue, homeBookValue, sec, acct, portfolio, price, marketValue, homeMarketValue, gain, gainPct, dayChange, dayChangePct };
+
+    const stats = txStats.byAccountSec.get(`${h.accountId}:${h.securityId}`) || { buys: 0, sells: 0, income: 0 };
+    const totalBuys = stats.buys;
+    const totalSells = stats.sells;
+    const totalIncome = stats.income;
+    const totalReturn = homeMarketValue + totalSells + totalIncome - totalBuys;
+    const denom = totalBuys > 0 ? totalBuys : (homeBookValue > 0 ? homeBookValue : 1);
+    const totalReturnPct = (totalReturn / denom) * 100;
+
+    return { ...h, bookValue, homeBookValue, sec, acct, portfolio, price, marketValue, homeMarketValue, gain, gainPct, dayChange, dayChangePct, totalBuys, totalSells, totalIncome, totalReturn, totalReturnPct };
   });
 
   let rows = enriched;
@@ -413,6 +457,12 @@ export default function Holdings() {
         existing.gain += h.gain;
         existing.gainPct = existing.homeBookValue > 0 ? (existing.gain / existing.homeBookValue) * 100 : 0;
         existing.dayChange = (existing.dayChange || 0) + (h.dayChange || 0);
+        existing.totalBuys = (existing.totalBuys || 0) + h.totalBuys;
+        existing.totalSells = (existing.totalSells || 0) + h.totalSells;
+        existing.totalIncome = (existing.totalIncome || 0) + h.totalIncome;
+        existing.totalReturn = existing.homeMarketValue + existing.totalSells + existing.totalIncome - existing.totalBuys;
+        const denom = existing.totalBuys > 0 ? existing.totalBuys : (existing.homeBookValue > 0 ? existing.homeBookValue : 1);
+        existing.totalReturnPct = (existing.totalReturn / denom) * 100;
       } else {
         map.set(key, { ...h });
       }
@@ -469,6 +519,10 @@ export default function Holdings() {
         case 'gainPct':
           valA = a.gainPct;
           valB = b.gainPct;
+          break;
+        case 'totalReturn':
+          valA = a.totalReturn;
+          valB = b.totalReturn;
           break;
         case 'dayChg':
           valA = a.dayChangePct ?? 0;
@@ -536,7 +590,7 @@ export default function Holdings() {
 
   const grouped = useMemo(() => {
     if (consolidated) return null;
-    const groups: Record<string, { account: any; rows: typeof sortedRows; totalBook: number; totalMarket: number; totalGain: number }> = {};
+    const groups: Record<string, { account: any; rows: typeof sortedRows; totalBook: number; totalMarket: number; totalGain: number; totalReturn: number; totalBuys: number }> = {};
     
     // Initialize groups for ALL filtered accounts (so accounts with only cash are visible too)
     for (const acct of filteredAccounts) {
@@ -545,7 +599,9 @@ export default function Holdings() {
         rows: [],
         totalBook: 0,
         totalMarket: 0,
-        totalGain: 0
+        totalGain: 0,
+        totalReturn: 0,
+        totalBuys: 0,
       };
     }
 
@@ -557,13 +613,17 @@ export default function Holdings() {
           rows: [],
           totalBook: 0,
           totalMarket: 0,
-          totalGain: 0
+          totalGain: 0,
+          totalReturn: 0,
+          totalBuys: 0,
         };
       }
       groups[acctId].rows.push(row);
       groups[acctId].totalBook += row.homeBookValue;
       groups[acctId].totalMarket += row.homeMarketValue;
       groups[acctId].totalGain += row.gain;
+      groups[acctId].totalReturn += row.totalReturn;
+      groups[acctId].totalBuys += row.totalBuys;
     }
 
     // Add cash to totals
@@ -1767,17 +1827,17 @@ export default function Holdings() {
                   onClick={() => toggleSort('gain')}
                 >
                   <div className="flex items-center justify-end gap-1">
-                    Gain/Loss $ 
+                    Gain/Loss 
                     {sortCol === 'gain' ? (sortDir === 'asc' ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />) : <ArrowUpDown className="h-3 w-3 opacity-0 group-hover/headers:opacity-50" />}
                   </div>
                 </th>
                 <th 
                   className="text-right px-4 py-3 text-[11px] font-bold uppercase tracking-wider text-muted-foreground cursor-pointer hover:text-foreground select-none"
-                  onClick={() => toggleSort('gainPct')}
+                  onClick={() => toggleSort('totalReturn')}
                 >
                   <div className="flex items-center justify-end gap-1">
-                    Gain/Loss % 
-                    {sortCol === 'gainPct' ? (sortDir === 'asc' ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />) : <ArrowUpDown className="h-3 w-3 opacity-0 group-hover/headers:opacity-50" />}
+                    Total Gain/Loss 
+                    {sortCol === 'totalReturn' ? (sortDir === 'asc' ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />) : <ArrowUpDown className="h-3 w-3 opacity-0 group-hover/headers:opacity-50" />}
                   </div>
                 </th>
                 <th 
@@ -1893,15 +1953,22 @@ export default function Holdings() {
                         )}
                       </div>
                     </td>
-                    <td className={cn('px-3 py-2 text-right font-mono text-xs font-semibold', h.gain >= 0 ? 'text-emerald-600' : 'text-rose-600')}>
-                      <span className={cn("transition-all duration-300 block", isBlurred && "filter blur-md select-none pointer-events-none")}>
-                        {h.gain >= 0 ? '+' : ''}{formatCurrency(h.gain, homeCurrency)}
-                      </span>
-                    </td>
-                    <td className={cn('px-3 py-2 text-right text-xs font-semibold flex items-center justify-end gap-1', h.gainPct >= 0 ? 'text-emerald-600' : 'text-rose-600')}>
+                    <td className={cn('px-3 py-2 text-right font-mono text-xs font-semibold', h.gain >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400')}>
                       <div className={cn("transition-all duration-300 flex items-center justify-end gap-1", isBlurred && "filter blur-md select-none pointer-events-none")}>
-                        {h.gainPct >= 0 ? <TrendingUp className="h-3 w-3" /> : <TrendingDown className="h-3 w-3" />}
-                        {formatPercent(h.gainPct)}
+                        {h.gain >= 0 ? <TrendingUp className="h-3 w-3 inline shrink-0" /> : <TrendingDown className="h-3 w-3 inline shrink-0" />}
+                        <span>
+                          {h.gain >= 0 ? '+' : ''}{formatCurrency(h.gain, homeCurrency)}{' '}
+                          <span className="font-normal text-[11px] opacity-90">({formatPercent(h.gainPct)})</span>
+                        </span>
+                      </div>
+                    </td>
+                    <td className={cn('px-3 py-2 text-right font-mono text-xs font-semibold', h.totalReturn >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400')}>
+                      <div className={cn("transition-all duration-300 flex items-center justify-end gap-1", isBlurred && "filter blur-md select-none pointer-events-none")}>
+                        {h.totalReturn >= 0 ? <TrendingUp className="h-3 w-3 inline shrink-0" /> : <TrendingDown className="h-3 w-3 inline shrink-0" />}
+                        <span>
+                          {h.totalReturn >= 0 ? '+' : ''}{formatCurrency(h.totalReturn, homeCurrency)}{' '}
+                          <span className="font-normal text-[11px] opacity-90">({formatPercent(h.totalReturnPct)})</span>
+                        </span>
                       </div>
                     </td>
                     <td className={cn('px-3 py-2 text-right font-mono text-xs', (h.dayChangePct || h.price?.change || 0) >= 0 ? 'text-emerald-600' : 'text-rose-600')}>
@@ -1974,14 +2041,21 @@ export default function Holdings() {
                           </div>
                         </td>
                         <td className={cn("px-3 py-2.5 text-right font-mono text-xs font-bold", group.totalGain >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400")}>
-                          <div className={cn("transition-all duration-300", isBlurred && "filter blur-md select-none pointer-events-none")}>
-                            {group.totalGain >= 0 ? '+' : ''}{formatCurrency(group.totalGain, homeCurrency)}
+                          <div className={cn("transition-all duration-300 flex items-center justify-end gap-1", isBlurred && "filter blur-md select-none pointer-events-none")}>
+                            {group.totalGain >= 0 ? <TrendingUp className="h-3 w-3 inline shrink-0" /> : <TrendingDown className="h-3 w-3 inline shrink-0" />}
+                            <span>
+                              {group.totalGain >= 0 ? '+' : ''}{formatCurrency(group.totalGain, homeCurrency)}{' '}
+                              <span className="font-normal text-[11px] opacity-90">({formatPercent(group.totalBook > 0 ? (group.totalGain / group.totalBook) * 100 : 0)})</span>
+                            </span>
                           </div>
                         </td>
-                        <td className={cn("px-3 py-2.5 text-right font-mono text-xs font-bold", group.totalGain >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400")}>
+                        <td className={cn("px-3 py-2.5 text-right font-mono text-xs font-bold", group.totalReturn >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400")}>
                           <div className={cn("transition-all duration-300 flex items-center justify-end gap-1", isBlurred && "filter blur-md select-none pointer-events-none")}>
-                            {group.totalGain >= 0 ? <TrendingUp className="h-3 w-3" /> : <TrendingDown className="h-3 w-3" />}
-                            {formatPercent(group.totalBook > 0 ? (group.totalGain / group.totalBook) * 100 : 0)}
+                            {group.totalReturn >= 0 ? <TrendingUp className="h-3 w-3 inline shrink-0" /> : <TrendingDown className="h-3 w-3 inline shrink-0" />}
+                            <span>
+                              {group.totalReturn >= 0 ? '+' : ''}{formatCurrency(group.totalReturn, homeCurrency)}{' '}
+                              <span className="font-normal text-[11px] opacity-90">({formatPercent(group.totalBuys > 0 ? (group.totalReturn / group.totalBuys) * 100 : 0)})</span>
+                            </span>
                           </div>
                         </td>
                         <td></td>
@@ -2078,15 +2152,22 @@ export default function Holdings() {
                               )}
                             </div>
                           </td>
-                          <td className={cn('px-3 py-2 text-right font-mono text-xs font-semibold', h.gain >= 0 ? 'text-emerald-600' : 'text-rose-600')}>
-                            <span className={cn("transition-all duration-300 block", isBlurred && "filter blur-md select-none pointer-events-none")}>
-                              {h.gain >= 0 ? '+' : ''}{formatCurrency(h.gain, homeCurrency)}
-                            </span>
-                          </td>
-                          <td className={cn('px-3 py-2 text-right text-xs font-semibold flex items-center justify-end gap-1', h.gainPct >= 0 ? 'text-emerald-600' : 'text-rose-600')}>
+                          <td className={cn('px-3 py-2 text-right font-mono text-xs font-semibold', h.gain >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400')}>
                             <div className={cn("transition-all duration-300 flex items-center justify-end gap-1", isBlurred && "filter blur-md select-none pointer-events-none")}>
-                              {h.gainPct >= 0 ? <TrendingUp className="h-3 w-3" /> : <TrendingDown className="h-3 w-3" />}
-                              {formatPercent(h.gainPct)}
+                              {h.gain >= 0 ? <TrendingUp className="h-3 w-3 inline shrink-0" /> : <TrendingDown className="h-3 w-3 inline shrink-0" />}
+                              <span>
+                                {h.gain >= 0 ? '+' : ''}{formatCurrency(h.gain, homeCurrency)}{' '}
+                                <span className="font-normal text-[11px] opacity-90">({formatPercent(h.gainPct)})</span>
+                              </span>
+                            </div>
+                          </td>
+                          <td className={cn('px-3 py-2 text-right font-mono text-xs font-semibold', h.totalReturn >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400')}>
+                            <div className={cn("transition-all duration-300 flex items-center justify-end gap-1", isBlurred && "filter blur-md select-none pointer-events-none")}>
+                              {h.totalReturn >= 0 ? <TrendingUp className="h-3 w-3 inline shrink-0" /> : <TrendingDown className="h-3 w-3 inline shrink-0" />}
+                              <span>
+                                {h.totalReturn >= 0 ? '+' : ''}{formatCurrency(h.totalReturn, homeCurrency)}{' '}
+                                <span className="font-normal text-[11px] opacity-90">({formatPercent(h.totalReturnPct)})</span>
+                              </span>
                             </div>
                           </td>
                           <td className={cn('px-3 py-2 text-right font-mono text-xs', (h.dayChangePct || h.price?.change || 0) >= 0 ? 'text-emerald-600' : 'text-rose-600')}>

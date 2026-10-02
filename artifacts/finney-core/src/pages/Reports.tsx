@@ -17,7 +17,7 @@ import { cn } from '@/lib/utils';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Command, CommandInput, CommandList, CommandEmpty, CommandGroup, CommandItem } from '@/components/ui/command';
 import { Button } from '@/components/ui/button';
-import { Check, ChevronsUpDown } from 'lucide-react';
+import { Check, ChevronsUpDown, X } from 'lucide-react';
 
 const COLORS = ['#10b981', '#3b82f6', '#f59e0b', '#8b5cf6', '#ef4444', '#06b6d4', '#ec4899', '#84cc16'];
 const INCOME_TYPES = ['Dividend', 'Interest', 'Capital Gain Distribution', 'Return of Capital', 'Distribution'];
@@ -158,39 +158,32 @@ export default function Reports() {
       const sec = securityMap.get(h.securityId);
       const acct = accountMap.get(h.accountId);
       const price = sec ? priceMap.get(sec.symbol) : null;
+      const rate = usdCadRate || 1;
       
       const shares = Number(h.shares) || 0;
       const avgCost = Number(h.averageCost) || 0;
-      const bookVal = (h.bookValue !== null && h.bookValue !== undefined && !isNaN(Number(h.bookValue))) ? Number(h.bookValue) : (shares * avgCost);
-      let marketValue = bookVal;
-      
-      if (price && sec && acct) {
-        let rawMarketValue = shares * price.price;
-        const priceCcy = price.currency || sec.currency;
-        
-        // Convert to account currency first for gain calculation
-        if (priceCcy === 'USD' && acct.currency === 'CAD') {
-          rawMarketValue *= (usdCadRate || 1);
-        } else if (priceCcy === 'CAD' && acct.currency === 'USD') {
-          rawMarketValue /= (usdCadRate || 1);
-        }
-        marketValue = rawMarketValue;
+      const rawBookVal = (h.bookValue !== null && h.bookValue !== undefined && !isNaN(Number(h.bookValue))) ? Number(h.bookValue) : (shares * avgCost);
+      const bookCcy = sec?.currency || acct?.currency || 'CAD';
+
+      // Convert book value to homeCurrency
+      let baseBook = rawBookVal;
+      if (homeCurrency === 'CAD' && bookCcy === 'USD') baseBook *= rate;
+      else if (homeCurrency === 'USD' && bookCcy === 'CAD') baseBook /= rate;
+
+      // Market value
+      const priceCcy = price?.currency || sec?.currency || acct?.currency || 'CAD';
+      let rawMarketValue = shares * (price?.price || 0);
+      let baseMarket = rawMarketValue;
+      if (homeCurrency === 'CAD' && priceCcy === 'USD') baseMarket *= rate;
+      else if (homeCurrency === 'USD' && priceCcy === 'CAD') baseMarket /= rate;
+
+      if (!price || price.price <= 0) {
+        baseMarket = baseBook;
       }
       
-      // Convert everything to homeCurrency for totals
-      let baseBook = bookVal;
-      let baseMarket = marketValue;
+      let marketValue = rawMarketValue > 0 ? rawMarketValue : rawBookVal;
       
-      if (acct?.currency !== homeCurrency) {
-        const rate = usdCadRate || 1;
-        if (homeCurrency === 'CAD' && acct?.currency === 'USD') {
-          baseBook *= rate; baseMarket *= rate;
-        } else if (homeCurrency === 'USD' && acct?.currency === 'CAD') {
-          baseBook /= rate; baseMarket /= rate;
-        }
-      }
-      
-      return { ...h, sec, price, marketValue, baseBook, baseMarket };
+      return { ...h, sec, price, bookVal: rawBookVal, marketValue, baseBook, baseMarket };
     });
 
   const lastSecurityFilterRef = useRef(securityFilter);
@@ -324,6 +317,9 @@ export default function Reports() {
   const portTx = filteredTx.filter(t => t.date >= startDate && t.date <= endDate);
   const totalBook = holdingDetails.reduce((s, h) => s + h.baseBook, 0);
   const totalMkt = holdingDetails.reduce((s, h) => s + h.baseMarket, 0);
+  const nativeBook = holdingDetails.reduce((s, h) => s + h.bookVal, 0);
+  const nativeMarket = holdingDetails.reduce((s, h) => s + h.marketValue, 0);
+  const selectedSec = securityFilter !== 'all' ? (securities || []).find(s => s.id === securityFilter) : null;
   
   let cashTotal = 0;
   if (securityFilter === 'all') {
@@ -595,11 +591,13 @@ export default function Reports() {
     let sells = 0;
     let income = 0;
     for (const t of filteredTx) {
-      if (t.type === 'Buy') {
+      if (t.type === 'Buy' || t.type === 'Reinvested Dividend') {
         buys += t.baseAmount;
-      } else if (t.type === 'Sell') {
+      }
+      if (t.type === 'Sell') {
         sells += t.baseAmount;
-      } else if (INCOME_TYPES.includes(t.type) || t.type === 'Dividend' || t.type === 'Interest') {
+      }
+      if (INCOME_TYPES.includes(t.type) || t.type === 'Dividend' || t.type === 'Interest' || t.type === 'Reinvested Dividend') {
         income += t.baseAmount;
       }
     }
@@ -612,11 +610,11 @@ export default function Reports() {
     }
     let buys = 0;
     for (const t of filteredTx) {
-      if (t.type === 'Buy') {
+      if (t.type === 'Buy' || t.type === 'Reinvested Dividend') {
         buys += t.baseAmount;
       }
     }
-    const denom = totalBook > 0 ? totalBook : (buys > 0 ? buys : 1);
+    const denom = buys > 0 ? buys : (totalBook > 0 ? totalBook : 1);
     return (totalGain / denom) * 100;
   }, [securityFilter, totalGain, totalBook, filteredTx]);
 
@@ -897,6 +895,44 @@ export default function Reports() {
           <TabsTrigger value="taxlots">Tax Lots (FIFO)</TabsTrigger>
         </TabsList>
 
+        {selectedSec && (
+          <div className="mt-4 p-4 rounded-xl border border-border/80 bg-muted/20 flex flex-wrap items-center justify-between gap-3 shadow-xs">
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="font-mono text-base font-bold px-2.5 py-1 rounded-md bg-primary text-primary-foreground tracking-wide">
+                {selectedSec.symbol}
+              </span>
+              <div>
+                <h2 className="text-lg font-bold tracking-tight text-foreground">
+                  {selectedSec.name || selectedSec.symbol}
+                </h2>
+                <div className="flex items-center gap-2 mt-0.5 text-xs text-muted-foreground">
+                  {selectedSec.type && <span>{selectedSec.type}</span>}
+                  {selectedSec.currency && (
+                    <>
+                      <span>•</span>
+                      <span className="font-medium text-foreground/80">{selectedSec.currency}</span>
+                    </>
+                  )}
+                  {selectedSec.exchange && (
+                    <>
+                      <span>•</span>
+                      <span>{selectedSec.exchange}</span>
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setSecurityFilter('all')}
+              className="text-xs h-8 text-muted-foreground hover:text-foreground cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5 mr-1" /> Clear filter
+            </Button>
+          </div>
+        )}
+
         {/* ── Asset Allocation ── */}
         <TabsContent value="allocation" className="mt-4">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -957,10 +993,36 @@ export default function Reports() {
         <TabsContent value="performance" className="mt-4 space-y-5">
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
             {[
-              { label: 'Market Value', value: formatCurrency(totalMkt), sub: null, color: undefined },
-              { label: 'Book Value', value: formatCurrency(totalBook), sub: null, color: undefined },
-              { label: 'Total Gain/Loss', value: `${totalGain >= 0 ? '+' : ''}${formatCurrency(totalGain)}`, sub: formatPercent(totalGainPct), color: totalGain >= 0 ? 'text-emerald-600' : 'text-rose-600' },
-              { label: 'MWR (annualized)', value: mwr !== null ? formatPercent(mwr * 100) : '—', sub: 'Money-weighted return', color: mwr !== null && mwr >= 0 ? 'text-emerald-600' : 'text-rose-600' },
+              { 
+                label: 'Market Value', 
+                value: formatCurrency(totalMkt, homeCurrency), 
+                sub: (selectedSec && selectedSec.currency !== homeCurrency && totalMkt > 0)
+                  ? `${formatCurrency(nativeMarket, selectedSec.currency)} native` 
+                  : null, 
+                color: undefined 
+              },
+              { 
+                label: 'Book Value', 
+                value: formatCurrency(totalBook, homeCurrency), 
+                sub: (selectedSec && totalBook === 0 && filteredTx.some(t => t.type === 'Buy' || t.type === 'Reinvested Dividend'))
+                  ? 'Position closed'
+                  : (selectedSec && selectedSec.currency !== homeCurrency && totalBook > 0
+                    ? `${formatCurrency(nativeBook, selectedSec.currency)} native`
+                    : null), 
+                color: undefined 
+              },
+              { 
+                label: 'Total Gain/Loss', 
+                value: `${totalGain >= 0 ? '+' : ''}${formatCurrency(totalGain, homeCurrency)}`, 
+                sub: formatPercent(totalGainPct), 
+                color: totalGain >= 0 ? 'text-emerald-600' : 'text-rose-600' 
+              },
+              { 
+                label: 'MWR (annualized)', 
+                value: mwr !== null ? formatPercent(mwr * 100) : '—', 
+                sub: 'Money-weighted return', 
+                color: mwr !== null && mwr >= 0 ? 'text-emerald-600' : 'text-rose-600' 
+              },
             ].map(card => (
               <div key={card.label} className="rounded-lg border border-border p-4">
                 <p className="text-xs text-muted-foreground">{card.label}</p>
@@ -977,8 +1039,8 @@ export default function Reports() {
             </div>
             <div className="rounded-lg border border-border p-4">
               <p className="text-xs text-muted-foreground">Total Portfolio Value</p>
-              <p className="text-xl font-bold mt-1 num">{formatCurrency(totalPortfolioValue)}</p>
-              <p className="text-xs text-muted-foreground mt-0.5">incl. {formatCurrency(cashTotal)} cash</p>
+              <p className="text-xl font-bold mt-1 num">{formatCurrency(totalPortfolioValue, homeCurrency)}</p>
+              <p className="text-xs text-muted-foreground mt-0.5">incl. {formatCurrency(cashTotal, homeCurrency)} cash</p>
             </div>
           </div>
           <div className="flex gap-3">

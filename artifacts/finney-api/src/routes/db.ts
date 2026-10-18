@@ -447,12 +447,16 @@ router.put("/:table/bulk", async (req: AuthRequest, res) => {
       }
       const ids = req.body.map(item => item.id).filter(Boolean);
       let oldItems: any[] = [];
-      if (ids.length > 0 && table.id) {
-        oldItems = await db.select().from(table).where(inArray(table.id, ids));
-        await db.delete(table).where(inArray(table.id, ids));
-      }
       const normalizedPayload = normalizeBulkPayload(table, req.body);
-      await db.insert(table).values(normalizedPayload);
+
+      // Execute inside an atomic database transaction to prevent data loss and read race conditions
+      await db.transaction(async (tx) => {
+        if (ids.length > 0 && table.id) {
+          oldItems = await tx.select().from(table).where(inArray(table.id, ids));
+          await tx.delete(table).where(inArray(table.id, ids));
+        }
+        await tx.insert(table).values(normalizedPayload);
+      });
 
       // Audit Log
       await logAudit(req, "bulk_update", tableParam, "bulk", oldItems, req.body);
@@ -653,21 +657,23 @@ router.delete("/:table", async (req: AuthRequest, res) => {
       }
     }
 
-    // Capture old records
+    // Capture and delete atomically
     let oldRecords: any[] = [];
-    let query = db.select().from(table);
-    if (filters.length > 0) {
-      // @ts-ignore
-      query = query.where(filters.length === 1 ? filters[0] : and(...filters));
-    }
-    oldRecords = await query;
+    await db.transaction(async (tx) => {
+      let query = tx.select().from(table);
+      if (filters.length > 0) {
+        // @ts-ignore
+        query = query.where(filters.length === 1 ? filters[0] : and(...filters));
+      }
+      oldRecords = await query;
 
-    if (filters.length > 0) {
-      // @ts-ignore
-      await db.delete(table).where(filters.length === 1 ? filters[0] : and(...filters));
-    } else {
-      await db.delete(table);
-    }
+      if (filters.length > 0) {
+        // @ts-ignore
+        await tx.delete(table).where(filters.length === 1 ? filters[0] : and(...filters));
+      } else {
+        await tx.delete(table);
+      }
+    });
     
     // Audit Log
     await logAudit(req, "bulk_delete", tableParam, "bulk", oldRecords, null);

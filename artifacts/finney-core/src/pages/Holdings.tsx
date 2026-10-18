@@ -700,6 +700,10 @@ export default function Holdings() {
     }
   }
 
+  // Return on Invested Capital (ROIC)
+  const roicDenom = totalBook > 0 ? totalBook : totalCapitalInvested;
+  const roic = roicDenom > 0 ? (totalGain / roicDenom) * 100 : 0;
+
   // Load Historical Prices — include symbols from past holdings (sold-off positions)
   // so Modified Dietz can value the starting portfolio correctly
   const symbolList = useMemo(() => {
@@ -1629,6 +1633,16 @@ export default function Holdings() {
               totalGain >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
             )}>
               {totalGain >= 0 ? '+' : ''}{formatCurrency(totalGain, homeCurrency)}
+            </p>
+          </div>
+          <div>
+            <p className="text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1 flex items-center gap-1">ROIC <span className="text-[9px] lowercase opacity-70">(return on capital)</span></p>
+            <p className={cn(
+              'text-2xl font-extrabold tracking-tight num transition-all duration-300',
+              isBlurred && 'filter blur-md select-none pointer-events-none',
+              roic >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
+            )}>
+              {roic >= 0 ? '+' : ''}{roic.toFixed(2)}%
             </p>
           </div>
           <div className="text-left md:ml-auto">

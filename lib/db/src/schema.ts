@@ -1,4 +1,4 @@
-import { sqliteTable, text, real, integer } from "drizzle-orm/sqlite-core";
+import { sqliteTable, text, real, integer, index } from "drizzle-orm/sqlite-core";
 
 export const users = sqliteTable("users", {
   id: text("id").primaryKey(),
@@ -32,14 +32,20 @@ export const accountPermissions = sqliteTable("account_permissions", {
   userId: text("user_id").notNull(),
   accountId: text("account_id").notNull(),
   permissionLevel: text("permission_level").notNull(), // 'view' or 'edit'
-});
+}, (table) => [
+  index("idx_account_permissions_user_id").on(table.userId),
+  index("idx_account_permissions_account_id").on(table.accountId),
+]);
 
 export const portfolioPermissions = sqliteTable("portfolio_permissions", {
   id: text("id").primaryKey(),
   userId: text("user_id").notNull(),
   portfolioId: text("portfolio_id").notNull(),
   permissionLevel: text("permission_level").notNull(), // 'view' or 'edit'
-});
+}, (table) => [
+  index("idx_portfolio_permissions_user_id").on(table.userId),
+  index("idx_portfolio_permissions_portfolio_id").on(table.portfolioId),
+]);
 
 export const assetCategories = sqliteTable("asset_categories", {
   id: text("id").primaryKey(),
@@ -85,7 +91,12 @@ export const transactions = sqliteTable("transactions", {
   transferAccountId: text("transfer_account_id"),
   transferTransactionId: text("transfer_transaction_id"),
   status: text("status").notNull().default("cleared"),
-});
+}, (table) => [
+  index("idx_transactions_account_id").on(table.accountId),
+  index("idx_transactions_date").on(table.date),
+  index("idx_transactions_security_id").on(table.securityId),
+  index("idx_transactions_transfer_account_id").on(table.transferAccountId),
+]);
 
 export const holdings = sqliteTable("holdings", {
   id: text("id").primaryKey(),
@@ -93,7 +104,10 @@ export const holdings = sqliteTable("holdings", {
   securityId: text("security_id").notNull(),
   shares: real("shares").notNull(),
   averageCost: real("average_cost").notNull(),
-});
+}, (table) => [
+  index("idx_holdings_account_id").on(table.accountId),
+  index("idx_holdings_security_id").on(table.securityId),
+]);
 
 export const contributionRecords = sqliteTable("contribution_records", {
   id: text("id").primaryKey(),
@@ -133,7 +147,11 @@ export const ledgerTransactions = sqliteTable("ledger_transactions", {
   transferAccountId: text("transfer_account_id"),
   importId: text("import_id"),
   createdAt: text("created_at").notNull(),
-});
+}, (table) => [
+  index("idx_ledger_transactions_account_id").on(table.accountId),
+  index("idx_ledger_transactions_date").on(table.date),
+  index("idx_ledger_transactions_transfer_account_id").on(table.transferAccountId),
+]);
 
 export const ledgerSplits = sqliteTable("ledger_splits", {
   id: text("id").primaryKey(),
@@ -143,7 +161,10 @@ export const ledgerSplits = sqliteTable("ledger_splits", {
   amount: real("amount").notNull(),
   memo: text("memo"),
   notes: text("notes"),
-});
+}, (table) => [
+  index("idx_ledger_splits_transaction_id").on(table.transactionId),
+  index("idx_ledger_splits_account_id").on(table.accountId),
+]);
 
 export const ledgerRecurringTransactions = sqliteTable("ledger_recurring_transactions", {
   id: text("id").primaryKey(),
@@ -181,7 +202,10 @@ export const priceCache = sqliteTable("price_cache", {
   changePct: real("change_pct").notNull().default(0),
   currency: text("currency").notNull(),
   fetchedAt: text("fetched_at").notNull(),
-});
+}, (table) => [
+  index("idx_price_cache_symbol").on(table.symbol),
+  index("idx_price_cache_date").on(table.date),
+]);
 
 export const appSettings = sqliteTable("app_settings", {
   id: text("id").primaryKey(), // We will use a single row with id 'default'
@@ -247,5 +271,9 @@ export const auditTrail = sqliteTable("audit_trail", {
   recordId: text("record_id").notNull(),
   oldData: text("old_data"), // JSON
   newData: text("new_data"), // JSON
-});
+}, (table) => [
+  index("idx_audit_trail_timestamp").on(table.timestamp),
+  index("idx_audit_trail_record_id").on(table.recordId),
+  index("idx_audit_trail_table_name").on(table.tableName),
+]);
 

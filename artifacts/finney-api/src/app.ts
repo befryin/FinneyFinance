@@ -6,6 +6,9 @@ import { logger } from "./lib/logger";
 
 const app: Express = express();
 
+// Trust immediate reverse proxy (Nginx container in Docker)
+app.set("trust proxy", 1);
+
 app.use(
   pinoHttp({
     logger,
@@ -34,14 +37,14 @@ const rateLimitStore = new Map<string, RateLimitInfo>();
 
 function createRateLimiter(options: { windowMs: number; max: number; message: string }) {
   return (req: any, res: any, next: any) => {
-    const xForwardedFor = req.headers['x-forwarded-for'];
-    const ip = xForwardedFor 
-      ? (Array.isArray(xForwardedFor) ? xForwardedFor[0] : xForwardedFor.split(',')[0].trim())
-      : req.ip || req.socket.remoteAddress;
+    // When trust proxy is configured, req.ip resolves to the true client IP
+    const ip = req.ip || req.socket.remoteAddress || "unknown";
 
-    // Skip rate limiting for local loopback connections
-    const isLocal = ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1' || ip === 'localhost';
-    if (isLocal) {
+    // Only exempt genuine internal loopback connections that did NOT originate from an external proxy header
+    const isDirectLoopback =
+      (ip === "127.0.0.1" || ip === "::1" || ip === "::ffff:127.0.0.1" || ip === "localhost") &&
+      !req.headers["x-forwarded-for"];
+    if (isDirectLoopback) {
       next();
       return;
     }

@@ -10,7 +10,8 @@ import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 // For now, we store it in a data directory relative to the project root
 const dbPath = process.env.DATABASE_URL || path.resolve(process.cwd(), "../../data/finney.db");
 
-const sqlite = new Database(dbPath, { timeout: 10000 });
+export type SqliteDatabase = Database.Database;
+const sqlite: SqliteDatabase = new Database(dbPath, { timeout: 10000 });
 sqlite.pragma('journal_mode = WAL');
 export const db = drizzle(sqlite, { schema });
 
@@ -64,7 +65,43 @@ export function runMigrations() {
   }
 
   migrate(db, { migrationsFolder });
+  ensureDatabaseIndexes();
 }
 
+export function ensureDatabaseIndexes() {
+  const indexSqls = [
+    "CREATE INDEX IF NOT EXISTS idx_transactions_account_id ON transactions (account_id);",
+    "CREATE INDEX IF NOT EXISTS idx_transactions_date ON transactions (date);",
+    "CREATE INDEX IF NOT EXISTS idx_transactions_security_id ON transactions (security_id);",
+    "CREATE INDEX IF NOT EXISTS idx_transactions_transfer_account_id ON transactions (transfer_account_id);",
+    "CREATE INDEX IF NOT EXISTS idx_ledger_transactions_account_id ON ledger_transactions (account_id);",
+    "CREATE INDEX IF NOT EXISTS idx_ledger_transactions_date ON ledger_transactions (date);",
+    "CREATE INDEX IF NOT EXISTS idx_ledger_transactions_transfer_account_id ON ledger_transactions (transfer_account_id);",
+    "CREATE INDEX IF NOT EXISTS idx_ledger_splits_transaction_id ON ledger_splits (transaction_id);",
+    "CREATE INDEX IF NOT EXISTS idx_ledger_splits_account_id ON ledger_splits (account_id);",
+    "CREATE INDEX IF NOT EXISTS idx_holdings_account_id ON holdings (account_id);",
+    "CREATE INDEX IF NOT EXISTS idx_holdings_security_id ON holdings (security_id);",
+    "CREATE INDEX IF NOT EXISTS idx_account_permissions_user_id ON account_permissions (user_id);",
+    "CREATE INDEX IF NOT EXISTS idx_account_permissions_account_id ON account_permissions (account_id);",
+    "CREATE INDEX IF NOT EXISTS idx_portfolio_permissions_user_id ON portfolio_permissions (user_id);",
+    "CREATE INDEX IF NOT EXISTS idx_portfolio_permissions_portfolio_id ON portfolio_permissions (portfolio_id);",
+    "CREATE INDEX IF NOT EXISTS idx_audit_trail_timestamp ON audit_trail (timestamp);",
+    "CREATE INDEX IF NOT EXISTS idx_audit_trail_record_id ON audit_trail (record_id);",
+    "CREATE INDEX IF NOT EXISTS idx_audit_trail_table_name ON audit_trail (table_name);",
+    "CREATE INDEX IF NOT EXISTS idx_price_cache_symbol ON price_cache (symbol);",
+    "CREATE INDEX IF NOT EXISTS idx_price_cache_date ON price_cache (date);",
+  ];
+
+  for (const sql of indexSqls) {
+    try {
+      sqlite.prepare(sql).run();
+    } catch {
+      // Ignore errors if table does not yet exist or index already exists
+    }
+  }
+}
+
+export { sqlite };
 export * from "./schema";
+
 

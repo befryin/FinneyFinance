@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { db, portfolios, accounts, transactions, holdings, accountPermissions, transactionTypes, securities, assetCategories, appSettings, cdsTaxBreakdowns, ledgerTransactions, ledgerSplits } from "@workspace/db";
+import { db, portfolios, accounts, transactions, holdings, accountPermissions, transactionTypes, securities, assetCategories, appSettings, cdsTaxBreakdowns, ledgerTransactions, ledgerSplits, auditTrail } from "@workspace/db";
 import { eq, inArray, and, gt, ne, or } from "drizzle-orm";
 import { requireAuth, AuthRequest } from "../middlewares/auth";
 import { calculateHoldings } from "@workspace/finance-logic";
@@ -231,9 +231,10 @@ router.post("/accounts/:accountId/transactions", async (req: AuthRequest, res) =
   res.json({ success: true });
 });
 
-export async function recalculateAccountHoldings(accountId: string) {
-  const txs = await db.select().from(transactions).where(eq(transactions.accountId, accountId));
-  const allTxTypes = await db.select().from(transactionTypes);
+export async function recalculateAccountHoldings(accountId: string, txClient?: any) {
+  const client = txClient || db;
+  const txs = await client.select().from(transactions).where(eq(transactions.accountId, accountId));
+  const allTxTypes = await client.select().from(transactionTypes);
   const txTypeMap = new Map<string, typeof allTxTypes[0]>();
   for (const t of allTxTypes) {
     txTypeMap.set(t.name.toLowerCase(), t);
@@ -241,10 +242,10 @@ export async function recalculateAccountHoldings(accountId: string) {
   
   const newHoldings = calculateHoldings(txs as any, accountId, txTypeMap as any);
 
-  await db.delete(holdings).where(eq(holdings.accountId, accountId));
+  await client.delete(holdings).where(eq(holdings.accountId, accountId));
 
   if (newHoldings.length > 0) {
-    await db.insert(holdings).values(newHoldings.map(h => ({
+    await client.insert(holdings).values(newHoldings.map((h: any) => ({
       id: crypto.randomUUID(),
       accountId: h.accountId,
       securityId: h.securityId,
@@ -264,6 +265,108 @@ router.post("/accounts/:accountId/recalculate-holdings", async (req: AuthRequest
 
   await recalculateAccountHoldings(accountId as string);
   res.json({ success: true });
+});
+
+router.post("/transactions/bulk-delete", async (req: AuthRequest, res) => {
+  const { ids } = req.body;
+  if (!Array.isArray(ids) || ids.length === 0) {
+    res.status(400).json({ error: "ids array is required" });
+    return;
+  }
+
+  try {
+    const existingTxs = await db.select().from(transactions).where(inArray(transactions.id, ids));
+    if (existingTxs.length === 0) {
+      res.json({ success: true, count: 0 });
+      return;
+    }
+
+    const accountIds = Array.from(new Set(existingTxs.map(t => t.accountId)));
+    for (const acctId of accountIds) {
+      const canEdit = await checkAccountAccess(req, acctId, "edit");
+      if (!canEdit) {
+        res.status(403).json({ error: `Forbidden: you lack edit access for account ${acctId}` });
+        return;
+      }
+    }
+
+    await db.transaction(async (txClient) => {
+      await txClient.delete(transactions).where(inArray(transactions.id, ids));
+
+      for (const acctId of accountIds) {
+        await recalculateAccountHoldings(acctId, txClient);
+      }
+
+      await txClient.insert(auditTrail).values({
+        id: crypto.randomUUID(),
+        timestamp: new Date().toISOString(),
+        userId: req.user?.id || "anonymous",
+        action: "bulk_delete",
+        tableName: "transactions",
+        recordId: "bulk",
+        oldData: JSON.stringify({ count: existingTxs.length, ids }),
+        newData: null
+      });
+    });
+
+    res.json({ success: true, count: existingTxs.length });
+  } catch (err: any) {
+    logger.error(err, "POST /transactions/bulk-delete failed");
+    res.status(500).json({ error: "Internal Server Error" });
+  }
+});
+
+router.post("/transactions/bulk-update", async (req: AuthRequest, res) => {
+  const { ids, updates } = req.body;
+  if (!Array.isArray(ids) || ids.length === 0 || !updates || typeof updates !== "object") {
+    res.status(400).json({ error: "ids array and updates object are required" });
+    return;
+  }
+
+  try {
+    const existingTxs = await db.select().from(transactions).where(inArray(transactions.id, ids));
+    if (existingTxs.length === 0) {
+      res.json({ success: true, count: 0 });
+      return;
+    }
+
+    const affectedAccountIds = new Set(existingTxs.map(t => t.accountId));
+    if (updates.accountId) {
+      affectedAccountIds.add(updates.accountId);
+    }
+
+    for (const acctId of Array.from(affectedAccountIds)) {
+      const canEdit = await checkAccountAccess(req, acctId, "edit");
+      if (!canEdit) {
+        res.status(403).json({ error: `Forbidden: you lack edit access for account ${acctId}` });
+        return;
+      }
+    }
+
+    await db.transaction(async (txClient) => {
+      await txClient.update(transactions).set(updates).where(inArray(transactions.id, ids));
+
+      for (const acctId of Array.from(affectedAccountIds)) {
+        await recalculateAccountHoldings(acctId, txClient);
+      }
+
+      await txClient.insert(auditTrail).values({
+        id: crypto.randomUUID(),
+        timestamp: new Date().toISOString(),
+        userId: req.user?.id || "anonymous",
+        action: "bulk_update",
+        tableName: "transactions",
+        recordId: "bulk",
+        oldData: JSON.stringify({ count: existingTxs.length, ids }),
+        newData: JSON.stringify(updates)
+      });
+    });
+
+    res.json({ success: true, count: existingTxs.length });
+  } catch (err: any) {
+    logger.error(err, "POST /transactions/bulk-update failed");
+    res.status(500).json({ error: "Internal Server Error" });
+  }
 });
 
 router.post("/accounts/:accountId/clear-transactions", async (req: AuthRequest, res) => {

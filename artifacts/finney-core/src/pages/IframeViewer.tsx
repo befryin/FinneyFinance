@@ -60,7 +60,7 @@ export default function IframeViewer() {
           src={customItem.url}
           className="w-full h-full border-none absolute inset-0"
           title={customItem.label}
-          sandbox="allow-same-origin allow-scripts allow-popups allow-forms allow-downloads"
+          sandbox="allow-scripts allow-popups allow-forms allow-downloads"
         />
       </div>
     </div>

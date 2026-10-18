@@ -63,6 +63,7 @@ export default function Transactions() {
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<string[]>([]);
   const [accountFilter, setAccountFilter] = useState<string[]>([]);
+  const [ownershipFilter, setOwnershipFilter] = useState<string>('all');
   const [securityFilter, setSecurityFilter] = useState<string[]>([]);
   const [yearFilter, setYearFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'imported' | 'cleared'>('all');
@@ -160,6 +161,14 @@ export default function Transactions() {
       .filter(a => hasEditAccessForAccount(a.id))
       .map(a => ({ value: a.id, label: `${a.name} (${a.currency})` }));
   }, [investmentAccounts, accountPermissions, user]);
+
+  const uniqueOwnerships = useMemo(() => {
+    const set = new Set<string>();
+    for (const a of investmentAccounts || []) {
+      if (a.ownership) set.add(a.ownership);
+    }
+    return Array.from(set).sort();
+  }, [investmentAccounts]);
 
   const isLoading = accountsQuery.isLoading || securitiesQuery.isLoading || allTxQuery.isLoading || txTypesQuery.isLoading || assetCategoriesQuery.isLoading;
 
@@ -301,6 +310,10 @@ export default function Transactions() {
   const filtered = useMemo(() => {
     return (allTx || []).filter(t => {
       if (accountFilter.length > 0 && !accountFilter.includes(t.accountId)) return false;
+      if (ownershipFilter !== 'all') {
+        const acct = acctMap.get(t.accountId);
+        if (!acct || acct.ownership !== ownershipFilter) return false;
+      }
       if (statusFilter !== 'all') {
         const tStatus = t.status || 'cleared';
         if (tStatus !== statusFilter) return false;
@@ -361,7 +374,7 @@ export default function Transactions() {
       }
       return 0;
     });
-  }, [allTx, accountFilter, securityFilter, typeFilter, yearFilter, minAmount, maxAmount, startDate, endDate, search, sortCol, sortDir, secMap, acctMap, typeMap]);
+  }, [allTx, accountFilter, ownershipFilter, securityFilter, typeFilter, yearFilter, minAmount, maxAmount, startDate, endDate, search, sortCol, sortDir, secMap, acctMap, typeMap]);
 
   const totalPages = Math.ceil(filtered.length / PAGE_SIZE);
   const paged = filtered.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
@@ -465,22 +478,20 @@ export default function Transactions() {
   async function executeBulkDelete() {
     setBulkDeleteConfirmOpen(false);
     const ids = Array.from(selectedIds);
-    const chunkSize = 20;
-    for (let i = 0; i < ids.length; i += chunkSize) {
-      const chunk = ids.slice(i, i + chunkSize);
-      await Promise.all(chunk.map(id => db.transactions.delete(id)));
+    try {
+      await apiFetch('/finance/transactions/bulk-delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids }),
+      });
+      await queryClient.invalidateQueries({ queryKey: ['transactions'] });
+      await queryClient.invalidateQueries({ queryKey: ['holdings'] });
+      await queryClient.invalidateQueries({ queryKey: ['accounts'] });
+      setSelectedIds(new Set());
+      toast({ title: 'Transactions deleted' });
+    } catch (err: any) {
+      toast({ title: 'Failed to delete transactions', description: err.message, variant: 'destructive' });
     }
-    const accs = new Set(Array.from(selectedIds).map(id => allTx.find(x => x.id === id)?.accountId).filter(Boolean));
-    for (const a of Array.from(accs)) {
-      await apiFetch(`/finance/accounts/${a}/recalculate-holdings`, { method: 'POST' });
-    }
-    
-    await queryClient.invalidateQueries({ queryKey: ['transactions'] });
-    await queryClient.invalidateQueries({ queryKey: ['holdings'] });
-    await queryClient.invalidateQueries({ queryKey: ['accounts'] });
-    
-    setSelectedIds(new Set());
-    toast({ title: 'Transactions deleted' });
   }
 
   async function bulkSave() {
@@ -500,26 +511,23 @@ export default function Transactions() {
     }
 
     const ids = Array.from(selectedIds);
-    const chunkSize = 20;
-    for (let i = 0; i < ids.length; i += chunkSize) {
-      const chunk = ids.slice(i, i + chunkSize);
-      await Promise.all(chunk.map(id => db.transactions.update(id, updates)));
-    }
-    const accs = new Set(Array.from(selectedIds).map(id => allTx.find(x => x.id === id)?.accountId).filter(Boolean));
-    if (updates.accountId) accs.add(updates.accountId);
-    
-    for (const a of Array.from(accs)) {
-      await apiFetch(`/finance/accounts/${a}/recalculate-holdings`, { method: 'POST' });
-    }
+    try {
+      await apiFetch('/finance/transactions/bulk-update', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids, updates }),
+      });
+      await queryClient.invalidateQueries({ queryKey: ['transactions'] });
+      await queryClient.invalidateQueries({ queryKey: ['holdings'] });
+      await queryClient.invalidateQueries({ queryKey: ['accounts'] });
 
-    await queryClient.invalidateQueries({ queryKey: ['transactions'] });
-    await queryClient.invalidateQueries({ queryKey: ['holdings'] });
-    await queryClient.invalidateQueries({ queryKey: ['accounts'] });
-
-    setBulkEditOpen(false);
-    setSelectedIds(new Set());
-    setBulkForm({});
-    toast({ title: 'Transactions updated' });
+      setBulkEditOpen(false);
+      setSelectedIds(new Set());
+      setBulkForm({});
+      toast({ title: 'Transactions updated' });
+    } catch (err: any) {
+      toast({ title: 'Failed to update transactions', description: err.message, variant: 'destructive' });
+    }
   }
 
   const years = Array.from(new Set((allTx || []).map(t => t.date.substring(0, 4)))).sort().reverse();
@@ -918,7 +926,7 @@ export default function Transactions() {
     );
   }
 
-  const isAnyFilterActive = accountFilter.length > 0 || securityFilter.length > 0 || typeFilter.length > 0 || yearFilter !== 'all' || minAmount || maxAmount || startDate || endDate || search || statusFilter !== 'all';
+  const isAnyFilterActive = accountFilter.length > 0 || ownershipFilter !== 'all' || securityFilter.length > 0 || typeFilter.length > 0 || yearFilter !== 'all' || minAmount || maxAmount || startDate || endDate || search || statusFilter !== 'all';
 
   return (
     <div className="p-4 sm:p-6 space-y-4 sm:space-y-5">
@@ -963,7 +971,7 @@ export default function Transactions() {
           )}
           {(!isFilteredBySingleAccount || (selectedAccount && hasEditAccessForAccount(selectedAccount.id))) && (
             <Button size="sm" variant="outline" asChild>
-              <Link href="/import">Import Transactions</Link>
+              <Link href={`/import?type=investment${selectedAccount ? `&account=${encodeURIComponent(selectedAccount.id)}` : ''}`}>Import Transactions</Link>
             </Button>
           )}
           {(!isFilteredBySingleAccount || (selectedAccount && hasEditAccessForAccount(selectedAccount.id))) && (
@@ -1086,6 +1094,20 @@ export default function Transactions() {
           />
         </div>
 
+        {uniqueOwnerships.length > 0 && (
+          <div className="w-36">
+            <Select value={ownershipFilter} onValueChange={v => { setOwnershipFilter(v); setPage(0); }}>
+              <SelectTrigger className="h-8 text-sm"><SelectValue placeholder="All Ownership" /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Ownership</SelectItem>
+                {uniqueOwnerships.map(o => (
+                  <SelectItem key={o} value={o}>{o}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        )}
+
         <div className="w-48">
           <MultiSelect
             options={securityOptions}
@@ -1127,6 +1149,7 @@ export default function Transactions() {
             size="sm"
             onClick={() => {
               setAccountFilter([]);
+              setOwnershipFilter('all');
               setSecurityFilter([]);
               setTypeFilter([]);
               setYearFilter('all');

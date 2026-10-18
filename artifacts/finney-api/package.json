@@ -1,6 +1,6 @@
 {
   "name": "@workspace/finney-api",
-  "version": "1.2.76",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "scripts": {

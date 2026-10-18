@@ -201,11 +201,26 @@ export default function ImportPage() {
   
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
+    const type = params.get('type');
     const acctId = params.get('account');
-    if (acctId && accountsData.some(a => a.id === acctId)) {
-      setSelectedAccountId(acctId);
+
+    if (type === 'banking') {
+      setLocation(`/import-expenses${acctId ? `?account=${encodeURIComponent(acctId)}` : ''}`);
+      return;
     }
-  }, [accountsData]);
+
+    if (acctId && accountsData.length > 0) {
+      const acct = accountsData.find(a => a.id === acctId);
+      if (acct) {
+        const isBanking = ['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit', 'Expenses'].includes(acct.type as string);
+        if (isBanking) {
+          setLocation(`/import-expenses?account=${encodeURIComponent(acctId)}`);
+          return;
+        }
+        setSelectedAccountId(acctId);
+      }
+    }
+  }, [accountsData, setLocation]);
 
   const [newlyCreatedAccount, setNewlyCreatedAccount] = useState<{id: string, name: string, type: string} | null>(null);
   
@@ -1367,7 +1382,7 @@ export default function ImportPage() {
       {step === 'upload' && (
         <div className="space-y-6">
           <div className="space-y-3">
-            <Tabs value="investment" onValueChange={(v) => { if (v === 'banking') setLocation('/import-expenses'); }}>
+            <Tabs value="investment" onValueChange={(v) => { if (v === 'banking') setLocation(`/import-expenses${selectedAccountId ? `?account=${encodeURIComponent(selectedAccountId)}` : ''}`); }}>
               <TabsList>
                 <TabsTrigger value="investment">Investment Import</TabsTrigger>
                 <TabsTrigger value="banking">Banking Import</TabsTrigger>

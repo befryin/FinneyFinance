@@ -311,13 +311,33 @@ export default function ExpenseImport() {
   // Auto-select from URL or first account if none selected
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
+    const type = params.get('type');
     const acctId = params.get('account');
+
+    if (type === 'investment') {
+      setLocation(`/import${acctId ? `?account=${encodeURIComponent(acctId)}` : ''}`);
+      return;
+    }
+
+    if (acctId && accounts.length > 0) {
+      const acct = accounts.find(a => a.id === acctId);
+      if (acct) {
+        const isBanking = ['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit', 'Expenses'].includes(acct.type as string);
+        if (!isBanking) {
+          setLocation(`/import?account=${encodeURIComponent(acctId)}`);
+          return;
+        }
+        setSelectedAccountId(acctId);
+        return;
+      }
+    }
+
     if (acctId && bankingAccounts.some(a => a.id === acctId)) {
       setSelectedAccountId(acctId);
     } else if (!selectedAccountId && bankingAccounts.length > 0) {
       setSelectedAccountId(bankingAccounts[0].id);
     }
-  }, [bankingAccounts, selectedAccountId]);
+  }, [accounts, bankingAccounts, selectedAccountId, setLocation]);
 
   // Selection state
   const [selectedRowIndices, setSelectedRowIndices] = useState<Set<number>>(new Set());
@@ -874,7 +894,7 @@ export default function ExpenseImport() {
 
       {step === 'upload' && (
         <div className="space-y-6">
-          <Tabs value="banking" onValueChange={(v) => { if (v === 'investment') setLocation('/import'); }}>
+          <Tabs value="banking" onValueChange={(v) => { if (v === 'investment') setLocation(`/import${selectedAccountId ? `?account=${encodeURIComponent(selectedAccountId)}` : ''}`); }}>
             <TabsList>
               <TabsTrigger value="investment">Investment Import</TabsTrigger>
               <TabsTrigger value="banking">Banking Import</TabsTrigger>

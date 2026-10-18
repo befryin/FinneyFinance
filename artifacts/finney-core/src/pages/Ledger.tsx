@@ -107,6 +107,7 @@ export default function Ledger() {
   const [form, setForm, clearDraft] = useFormDraft<TransactionForm>('finney_ledger_draft', defaultTxForm);
   const [searchTerm, setSearchTerm] = useState('');
   const [accountFilter, setAccountFilter] = useState<string>('all');
+  const [ownershipFilter, setOwnershipFilter] = useState<string>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [payeeFilter, setPayeeFilter] = useState<string>('all');
   const [yearFilter, setYearFilter] = useState<string>('all');
@@ -273,6 +274,14 @@ export default function Ledger() {
   const bankingAccounts = useMemo(() => {
     return (accounts || []).filter(a => ['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit', 'Expenses'].includes(a.type as string));
   }, [accounts]);
+
+  const uniqueOwnerships = useMemo(() => {
+    const set = new Set<string>();
+    for (const a of bankingAccounts) {
+      if (a.ownership) set.add(a.ownership);
+    }
+    return Array.from(set).sort();
+  }, [bankingAccounts]);
 
   const catMap = new Map((categories || []).map(c => [c.id, c]));
   const accMap = new Map((accounts || []).map(a => [a.id, a]));
@@ -549,6 +558,21 @@ export default function Ledger() {
         return false;
       });
     }
+    if (ownershipFilter !== 'all') {
+      res = res.filter(t => {
+        const acct = accMap.get(t.accountId);
+        if (acct?.ownership === ownershipFilter) return true;
+        if (t.transferAccountId) {
+          const xferAcct = accMap.get(t.transferAccountId);
+          if (xferAcct?.ownership === ownershipFilter) return true;
+        }
+        if (t.isSplit) {
+          const txSplits = splits.filter(s => s.transactionId === t.id);
+          return txSplits.some(s => s.accountId && accMap.get(s.accountId)?.ownership === ownershipFilter);
+        }
+        return false;
+      });
+    }
     if (categoryFilter !== 'all') {
       if (categoryFilter === 'uncategorized') {
         res = res.filter(t => !t.categoryId && !t.isSplit && !t.transferAccountId);
@@ -730,7 +754,7 @@ export default function Ledger() {
     });
     
     return res;
-  }, [transactions, accountFilter, categoryFilter, payeeFilter, yearFilter, searchTerm, startDate, endDate, minAmount, maxAmount, statusFilter, memoSearch, useFuzzySearch, sortCol, sortDir, accMap, catMap, splits]);
+  }, [transactions, accountFilter, ownershipFilter, categoryFilter, payeeFilter, yearFilter, searchTerm, startDate, endDate, minAmount, maxAmount, statusFilter, memoSearch, useFuzzySearch, sortCol, sortDir, accMap, catMap, splits]);
 
   const totalPages = Math.ceil(filteredTx.length / PAGE_SIZE);
   const paginatedTx = useMemo(() => {
@@ -768,8 +792,8 @@ export default function Ledger() {
   }, [filteredTx, accMap]);
 
   const isFiltered = useMemo(() => {
-    return !!(searchTerm || accountFilter !== 'all' || categoryFilter !== 'all' || payeeFilter !== 'all' || yearFilter !== 'all' || startDate || endDate || minAmount || maxAmount || statusFilter !== 'all' || memoSearch || useFuzzySearch);
-  }, [searchTerm, accountFilter, categoryFilter, payeeFilter, yearFilter, startDate, endDate, minAmount, maxAmount, statusFilter, memoSearch, useFuzzySearch]);
+    return !!(searchTerm || accountFilter !== 'all' || ownershipFilter !== 'all' || categoryFilter !== 'all' || payeeFilter !== 'all' || yearFilter !== 'all' || startDate || endDate || minAmount || maxAmount || statusFilter !== 'all' || memoSearch || useFuzzySearch);
+  }, [searchTerm, accountFilter, ownershipFilter, categoryFilter, payeeFilter, yearFilter, startDate, endDate, minAmount, maxAmount, statusFilter, memoSearch, useFuzzySearch]);
 
   const selectedAccount = useMemo(() => {
     return accountFilter !== 'all' ? accounts.find(a => a.id === accountFilter) : null;
@@ -1712,7 +1736,7 @@ export default function Ledger() {
 
               {(accountFilter === 'all' || hasEditAccessForAccount(accountFilter)) && (
                 <Button size="sm" variant="outline" asChild>
-                  <Link href="/import">Import Transactions</Link>
+                  <Link href={`/import-expenses${accountFilter !== 'all' ? `?account=${encodeURIComponent(accountFilter)}` : ''}`}>Import Transactions</Link>
                 </Button>
               )}
 
@@ -2055,6 +2079,20 @@ export default function Ledger() {
             </Select>
           )}
 
+          {uniqueOwnerships.length > 0 && (
+            <Select value={ownershipFilter} onValueChange={v => { setOwnershipFilter(v); setPage(0); }}>
+              <SelectTrigger className="w-[140px] h-9 text-sm">
+                <SelectValue placeholder="All Ownership" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Ownership</SelectItem>
+                {uniqueOwnerships.map(o => (
+                  <SelectItem key={o} value={o}>{o}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+
           <Select value={yearFilter} onValueChange={v => { setYearFilter(v); setPage(0); }}>
             <SelectTrigger className="w-[120px] h-9 text-sm">
               <SelectValue placeholder="All Years" />
@@ -2286,6 +2324,7 @@ export default function Ledger() {
               onClick={() => {
                 setSearchTerm('');
                 setAccountFilter('all');
+                setOwnershipFilter('all');
                 setCategoryFilter('all');
                 setPayeeFilter('all');
                 setYearFilter('all');

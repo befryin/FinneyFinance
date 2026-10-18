@@ -1,5 +1,5 @@
 import { Link, useLocation } from 'wouter';
-import { ChevronRight, ChevronLeft, LogOut, Menu, X, Home, Search, Plus, PieChart, Landmark, Tag, Briefcase, ClipboardList, TrendingUp, BarChart, Cog, History } from 'lucide-react';
+import { ChevronRight, ChevronLeft, LogOut, Menu, X, Home, Search, Plus, PieChart, Landmark, Tag, Briefcase, ClipboardList, TrendingUp, BarChart, Cog, History, Eye, EyeOff, Sun, Moon } from 'lucide-react';
 import React, { useState, Fragment } from 'react';
 import { cn } from '@/lib/utils';
 import { APP_NAME } from '@/config';
@@ -9,6 +9,9 @@ import { DEFAULT_MENU_CONFIG, type MenuItem, type MenuSection } from '../lib/def
 import { getMdiIconPath } from '@/lib/mdiIcons';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { AuditTrailModal } from '@/components/AuditTrailModal';
+import { CommandPalette } from '@/components/CommandPalette';
+import { usePrivacy } from '@/contexts/PrivacyContext';
+import { useTheme } from 'next-themes';
 
 function MdiIcon({ name, className }: { name: string; className?: string }) {
   const path = getMdiIconPath(name);
@@ -24,8 +27,11 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [isMobileOpen, setIsMobileOpen] = useState(false);
   const [isAuditOpen, setIsAuditOpen] = useState(false);
+  const [isCommandOpen, setIsCommandOpen] = useState(false);
   const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
   const { logout, user } = useAuth();
+  const { isMasked, toggleMasking } = usePrivacy();
+  const { theme, setTheme } = useTheme();
 
   const appSettings = useAppSettings();
   const menuConfig = appSettings.data?.menuConfig || DEFAULT_MENU_CONFIG;
@@ -152,8 +158,31 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             <span className="text-sidebar-foreground font-extrabold text-xl tracking-tight">{APP_NAME}</span>
           </Link>
         </div>
-        <div className="text-xs font-medium text-sidebar-foreground/60">
-          {user?.username}
+        <div className="flex items-center gap-1.5">
+          <button
+            onClick={() => setIsCommandOpen(true)}
+            className="p-1.5 rounded-md text-sidebar-foreground/70 hover:text-sidebar-foreground hover:bg-sidebar-accent/50 transition-colors"
+            title="Search or jump to (⌘K)"
+          >
+            <Search className="h-4 w-4" />
+          </button>
+          <button
+            onClick={toggleMasking}
+            className="p-1.5 rounded-md text-sidebar-foreground/70 hover:text-sidebar-foreground hover:bg-sidebar-accent/50 transition-colors"
+            title={isMasked ? "Show Balances (⌘⇧P)" : "Privacy Mode (⌘⇧P)"}
+          >
+            {isMasked ? <EyeOff className="h-4 w-4 text-amber-500" /> : <Eye className="h-4 w-4" />}
+          </button>
+          <button
+            onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+            className="p-1.5 rounded-md text-sidebar-foreground/70 hover:text-sidebar-foreground hover:bg-sidebar-accent/50 transition-colors"
+            title={`Switch to ${theme === 'dark' ? 'Light' : 'Dark'} Mode`}
+          >
+            {theme === 'dark' ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4 text-blue-400" />}
+          </button>
+          <span className="text-xs font-medium text-sidebar-foreground/60 ml-1">
+            {user?.username}
+          </span>
         </div>
       </header>
 
@@ -187,13 +216,40 @@ export default function Layout({ children }: { children: React.ReactNode }) {
                 renderNavGroup(section.title, section.id, section.items || [], false, () => setIsMobileOpen(false))
               )}
             </nav>
-            <div className="px-4 py-4 border-t border-sidebar-border/50 bg-sidebar-accent/10 flex flex-col gap-3">
+            <div className="px-4 py-4 border-t border-sidebar-border/50 bg-sidebar-accent/10 flex flex-col gap-2">
+              <button
+                onClick={() => {
+                  setIsCommandOpen(true);
+                  setIsMobileOpen(false);
+                }}
+                className="flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-300 text-sidebar-foreground/60 hover:text-sidebar-foreground hover:bg-sidebar-accent/30"
+              >
+                <Search className="h-4 w-4 shrink-0" />
+                <span>Search or jump to...</span>
+              </button>
+              <button
+                onClick={() => toggleMasking()}
+                className="flex items-center justify-between px-3 py-2 rounded-lg text-sm font-medium transition-all duration-300 text-sidebar-foreground/60 hover:text-sidebar-foreground hover:bg-sidebar-accent/30"
+              >
+                <div className="flex items-center gap-3">
+                  {isMasked ? <EyeOff className="h-4 w-4 text-amber-500 shrink-0" /> : <Eye className="h-4 w-4 shrink-0" />}
+                  <span>{isMasked ? "Show Balances" : "Privacy Mode"}</span>
+                </div>
+                <span className="text-[10px] font-mono text-sidebar-foreground/50">⌘⇧P</span>
+              </button>
+              <button
+                onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+                className="flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-300 text-sidebar-foreground/60 hover:text-sidebar-foreground hover:bg-sidebar-accent/30"
+              >
+                {theme === 'dark' ? <Sun className="h-4 w-4 text-amber-400 shrink-0" /> : <Moon className="h-4 w-4 text-blue-400 shrink-0" />}
+                <span>{theme === 'dark' ? 'Light Mode' : 'Dark Mode'}</span>
+              </button>
               <button
                 onClick={() => {
                   setIsAuditOpen(true);
                   setIsMobileOpen(false);
                 }}
-                className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all duration-300 text-sidebar-foreground/60 hover:text-sidebar-foreground hover:bg-sidebar-accent/30"
+                className="flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-300 text-sidebar-foreground/60 hover:text-sidebar-foreground hover:bg-sidebar-accent/30"
               >
                 <History className="h-4 w-4 shrink-0" />
                 <span>Activity & Audit</span>
@@ -203,12 +259,12 @@ export default function Layout({ children }: { children: React.ReactNode }) {
                   logout();
                   setIsMobileOpen(false);
                 }}
-                className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all duration-300 text-sidebar-foreground/60 hover:text-rose-500 hover:bg-rose-500/10"
+                className="flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-300 text-sidebar-foreground/60 hover:text-rose-500 hover:bg-rose-500/10"
               >
                 <LogOut className="h-4 w-4 shrink-0" />
                 <span>Log Out</span>
               </button>
-              <div className="flex flex-col items-center justify-center px-2 gap-0.5">
+              <div className="flex flex-col items-center justify-center px-2 gap-0.5 pt-1">
                 <span className="text-sidebar-foreground/60 text-xs font-medium">{user?.username}</span>
                 <span className="text-sidebar-foreground/40 text-[10px] font-mono">v{__APP_VERSION__}</span>
               </div>
@@ -233,25 +289,82 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             </Link>
             <button
               onClick={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
-              className="ml-auto flex items-center justify-center w-6 h-6 rounded-md hover:bg-sidebar-accent/50 text-sidebar-foreground/60 hover:text-sidebar-foreground transition-colors"
+              className="ml-auto flex items-center justify-center w-6 h-6 rounded-md hover:bg-sidebar-accent/50 text-sidebar-foreground/60 hover:text-sidebar-foreground transition-colors cursor-pointer"
             >
               {isSidebarCollapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
             </button>
           </div>
         </div>
+
+        {/* Desktop Omnibox / Search Trigger */}
+        <div className={cn("pt-3 pb-2 border-b border-sidebar-border/30", isSidebarCollapsed ? "px-2 flex justify-center" : "px-3")}>
+          {isSidebarCollapsed ? (
+            <Tooltip delayDuration={0}>
+              <TooltipTrigger asChild>
+                <button
+                  onClick={() => setIsCommandOpen(true)}
+                  className="w-10 h-10 flex items-center justify-center rounded-lg bg-sidebar-accent/30 hover:bg-sidebar-accent/60 border border-sidebar-border/60 text-sidebar-foreground/70 transition-all cursor-pointer"
+                >
+                  <Search className="h-4 w-4" />
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="right" sideOffset={16} className="font-semibold">
+                Search or jump to (⌘K)
+              </TooltipContent>
+            </Tooltip>
+          ) : (
+            <button
+              onClick={() => setIsCommandOpen(true)}
+              className="w-full flex items-center justify-between px-3 py-2 rounded-lg bg-sidebar-accent/30 hover:bg-sidebar-accent/60 border border-sidebar-border/60 text-xs text-sidebar-foreground/70 transition-all shadow-xs group cursor-pointer"
+            >
+              <span className="flex items-center gap-2">
+                <Search className="h-3.5 w-3.5 group-hover:text-primary transition-colors" />
+                <span>Search or jump to...</span>
+              </span>
+              <kbd className="px-1.5 py-0.5 text-[10px] font-mono rounded bg-sidebar-border/60 text-sidebar-foreground/80">⌘K</kbd>
+            </button>
+          )}
+        </div>
+
         <nav className="flex-1 px-3 py-6 space-y-8 overflow-y-auto hover-scrollbar overflow-x-hidden">
           {menuConfig.map((section: any) =>
             renderNavGroup(section.title, section.id, section.items || [], isSidebarCollapsed)
           )}
         </nav>
-        <div className="px-4 py-4 border-t border-sidebar-border/50 bg-sidebar-accent/10 flex flex-col gap-4">
+        <div className="px-3 py-3 border-t border-sidebar-border/50 bg-sidebar-accent/10 flex flex-col gap-1.5">
           {isSidebarCollapsed ? (
             <>
               <Tooltip delayDuration={0}>
                 <TooltipTrigger asChild>
                   <button
+                    onClick={toggleMasking}
+                    className="flex items-center justify-center px-3 py-2 rounded-lg text-sm font-medium transition-all duration-300 text-sidebar-foreground/60 hover:text-sidebar-foreground hover:bg-sidebar-accent/50 cursor-pointer"
+                  >
+                    {isMasked ? <EyeOff className="h-4 w-4 text-amber-500 shrink-0" /> : <Eye className="h-4 w-4 shrink-0" />}
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent side="right" sideOffset={16} className="font-semibold">
+                  {isMasked ? "Show Balances (⌘⇧P)" : "Privacy Mode (⌘⇧P)"}
+                </TooltipContent>
+              </Tooltip>
+              <Tooltip delayDuration={0}>
+                <TooltipTrigger asChild>
+                  <button
+                    onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+                    className="flex items-center justify-center px-3 py-2 rounded-lg text-sm font-medium transition-all duration-300 text-sidebar-foreground/60 hover:text-sidebar-foreground hover:bg-sidebar-accent/50 cursor-pointer"
+                  >
+                    {theme === 'dark' ? <Sun className="h-4 w-4 text-amber-400 shrink-0" /> : <Moon className="h-4 w-4 text-blue-400 shrink-0" />}
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent side="right" sideOffset={16} className="font-semibold">
+                  Toggle {theme === 'dark' ? 'Light' : 'Dark'} Mode
+                </TooltipContent>
+              </Tooltip>
+              <Tooltip delayDuration={0}>
+                <TooltipTrigger asChild>
+                  <button
                     onClick={() => setIsAuditOpen(true)}
-                    className="flex items-center justify-center px-3 py-2 rounded-lg text-sm font-medium transition-all duration-300 text-sidebar-foreground/60 hover:text-sidebar-foreground hover:bg-sidebar-accent/50"
+                    className="flex items-center justify-center px-3 py-2 rounded-lg text-sm font-medium transition-all duration-300 text-sidebar-foreground/60 hover:text-sidebar-foreground hover:bg-sidebar-accent/50 cursor-pointer"
                   >
                     <History className="h-4 w-4 shrink-0" />
                   </button>
@@ -264,7 +377,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
                 <TooltipTrigger asChild>
                   <button
                     onClick={() => logout()}
-                    className="flex items-center justify-center px-3 py-2 rounded-lg text-sm font-medium transition-all duration-300 text-sidebar-foreground/60 hover:text-rose-500 hover:bg-rose-500/10"
+                    className="flex items-center justify-center px-3 py-2 rounded-lg text-sm font-medium transition-all duration-300 text-sidebar-foreground/60 hover:text-rose-500 hover:bg-rose-500/10 cursor-pointer"
                   >
                     <LogOut className="h-4 w-4 shrink-0" />
                   </button>
@@ -277,15 +390,34 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           ) : (
             <>
               <button
+                onClick={toggleMasking}
+                className="flex items-center justify-between px-3 py-2 rounded-lg text-sm font-medium transition-all duration-300 text-sidebar-foreground/60 hover:text-sidebar-foreground hover:bg-sidebar-accent/50 cursor-pointer"
+              >
+                <div className="flex items-center gap-3">
+                  {isMasked ? <EyeOff className="h-4 w-4 text-amber-500 shrink-0" /> : <Eye className="h-4 w-4 shrink-0" />}
+                  <span>{isMasked ? "Show Balances" : "Privacy Mode"}</span>
+                </div>
+                <kbd className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-sidebar-border/40 text-sidebar-foreground/60">⌘⇧P</kbd>
+              </button>
+              <button
+                onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+                className="flex items-center justify-between px-3 py-2 rounded-lg text-sm font-medium transition-all duration-300 text-sidebar-foreground/60 hover:text-sidebar-foreground hover:bg-sidebar-accent/50 cursor-pointer"
+              >
+                <div className="flex items-center gap-3">
+                  {theme === 'dark' ? <Sun className="h-4 w-4 text-amber-400 shrink-0" /> : <Moon className="h-4 w-4 text-blue-400 shrink-0" />}
+                  <span>{theme === 'dark' ? 'Light Mode' : 'Dark Mode'}</span>
+                </div>
+              </button>
+              <button
                 onClick={() => setIsAuditOpen(true)}
-                className="flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-300 text-sidebar-foreground/60 hover:text-sidebar-foreground hover:bg-sidebar-accent/50"
+                className="flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-300 text-sidebar-foreground/60 hover:text-sidebar-foreground hover:bg-sidebar-accent/50 cursor-pointer"
               >
                 <History className="h-4 w-4 shrink-0" />
                 <span>Activity & Audit</span>
               </button>
               <button
                 onClick={() => logout()}
-                className="flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-300 text-sidebar-foreground/60 hover:text-rose-500 hover:bg-rose-500/10"
+                className="flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-300 text-sidebar-foreground/60 hover:text-rose-500 hover:bg-rose-500/10 cursor-pointer"
               >
                 <LogOut className="h-4 w-4 shrink-0" />
                 <span>Log Out</span>
@@ -293,7 +425,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             </>
           )}
           {!isSidebarCollapsed && (
-            <div className="flex flex-col items-center justify-center px-2 gap-1">
+            <div className="flex flex-col items-center justify-center px-2 pt-1 gap-0.5">
               <span className="text-sidebar-foreground/60 text-xs font-medium">{user?.username}</span>
               <span className="text-sidebar-foreground/40 text-[10px] font-mono">v{__APP_VERSION__}</span>
             </div>
@@ -397,6 +529,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
       )}
 
       <AuditTrailModal open={isAuditOpen} onOpenChange={setIsAuditOpen} />
+      <CommandPalette open={isCommandOpen} onOpenChange={setIsCommandOpen} onOpenAuditTrail={() => setIsAuditOpen(true)} />
     </div>
     </TooltipProvider>
   );

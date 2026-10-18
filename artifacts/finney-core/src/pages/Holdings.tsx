@@ -4,6 +4,8 @@ import QueryErrorState from '@/components/QueryErrorState';
 import { useAuth } from '../contexts/AuthContext';
 import { useRefreshTimer } from '../hooks/useRefreshTimer';
 import { usePortfolioBlur } from '../hooks/usePortfolioBlur';
+import { usePrivacy } from '@/contexts/PrivacyContext';
+import { MetricCardSkeleton, TableSkeleton } from '@/components/skeletons/FintechSkeletons';
 import { useQueryClient } from '@tanstack/react-query';
 import { db } from '@/lib/db';
 import { formatCurrency, formatPercent, formatNumber } from '@/lib/csvUtils';
@@ -256,7 +258,9 @@ export default function Holdings() {
   const [consolidated, setConsolidated] = useState(false);
   const [collapsedAccounts, setCollapsedAccounts] = useState<Record<string, boolean>>({});
   const { user } = useAuth();
-  const { isBlurred, toggleBlur } = usePortfolioBlur(user);
+  const { isMasked, toggleMasking } = usePrivacy();
+  const isBlurred = isMasked;
+  const toggleBlur = toggleMasking;
   
   const [selectedSecurity, setSelectedSecurity] = useState<{ symbol: string, name: string } | null>(null);
   const [editSecurityOpen, setEditSecurityOpen] = useState(false);
@@ -1408,18 +1412,17 @@ export default function Holdings() {
   };
 
   if (isLoading) {
-    let loadingMsg = "Loading finance data...";
-    if (portfoliosQuery.isLoading) loadingMsg = "Loading portfolios...";
-    else if (accountsQuery.isLoading) loadingMsg = "Loading accounts...";
-    else if (holdingsQuery.isLoading) loadingMsg = "Loading holdings...";
-    else if (securitiesQuery.isLoading) loadingMsg = "Loading securities...";
-    else if (pricesQuery.isLoading) loadingMsg = "Loading current prices...";
-    else if (allTransactionsQuery.isLoading) loadingMsg = "Loading transactions...";
-    
     return (
-      <div className="p-8 flex flex-col items-center justify-center gap-2 text-sm text-muted-foreground min-h-[200px]">
-        <RefreshCw className="h-6 w-6 animate-spin text-primary" />
-        <span>{loadingMsg}</span>
+      <div className="p-6 space-y-6">
+        <div className="flex items-center justify-between">
+          <div className="space-y-1">
+            <div className="h-7 w-40 bg-muted animate-pulse rounded" />
+            <div className="h-4 w-32 bg-muted/60 animate-pulse rounded" />
+          </div>
+          <div className="h-9 w-32 bg-muted animate-pulse rounded-md" />
+        </div>
+        <MetricCardSkeleton count={5} />
+        <TableSkeleton rows={8} columns={7} />
       </div>
     );
   }

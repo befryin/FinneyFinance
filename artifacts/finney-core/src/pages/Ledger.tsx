@@ -30,6 +30,8 @@ import { LedgerFilters } from '@/components/ledger/LedgerFilters';
 import { LedgerTransactionDialog, type SplitForm, type TransactionForm } from '@/components/ledger/LedgerTransactionDialog';
 import { LedgerReconcileDialog } from '@/components/ledger/LedgerReconcileDialog';
 import { UndoBanner } from '@/components/UndoBanner';
+import { usePrivacy } from '@/contexts/PrivacyContext';
+import { TableSkeleton } from '@/components/skeletons/FintechSkeletons';
 
 const defaultTxForm: TransactionForm = {
   accountId: '', date: new Date().toISOString().split('T')[0], payee: '', amount: 0,
@@ -117,6 +119,7 @@ export default function Ledger() {
   };
   
   // Mobile UI collapsible/toggle states
+  const { isMasked } = usePrivacy();
   const [showMobileStats, setShowMobileStats] = useState(() => localStorage.getItem('finney_show_mobile_stats') !== 'false');
   const [showMobileFilters, setShowMobileFilters] = useState(() => localStorage.getItem('finney_show_mobile_filters') !== 'false');
   const [mobileViewMode, setMobileViewMode] = useState<'cards' | 'table'>(() => (localStorage.getItem('finney_mobile_view_mode') as 'cards' | 'table') || 'cards');
@@ -1670,9 +1673,15 @@ export default function Ledger() {
 
   if (isLoading) {
     return (
-      <div className="p-8 flex flex-col items-center justify-center gap-2 text-sm text-muted-foreground min-h-[400px] bg-[#000B18]">
-        <RefreshCw className="h-8 w-8 animate-spin text-primary" />
-        <span>Loading ledger data...</span>
+      <div className="p-6 space-y-6">
+        <div className="flex items-center justify-between">
+          <div className="space-y-1">
+            <div className="h-7 w-48 bg-muted animate-pulse rounded" />
+            <div className="h-4 w-36 bg-muted/60 animate-pulse rounded" />
+          </div>
+          <div className="h-9 w-32 bg-muted animate-pulse rounded-md" />
+        </div>
+        <TableSkeleton rows={12} columns={8} />
       </div>
     );
   }
@@ -1695,7 +1704,7 @@ export default function Ledger() {
             {selectedAccount && (
               <span className="text-xs sm:text-sm font-semibold text-muted-foreground bg-muted px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-md border">
                 {selectedAccount.name}:{' '}
-                <span className="font-mono text-foreground font-bold">
+                <span className={cn("font-mono text-foreground font-bold transition-all duration-300", isMasked && "filter blur-sm select-none pointer-events-none")}>
                   {(() => {
                     const balance = (selectedAccount.balances?.['CAD'] || 0) + (selectedAccount.balances?.['USD'] || 0);
                     const isExpense = selectedAccount.type === 'Expenses';
@@ -2481,7 +2490,7 @@ export default function Ledger() {
                         <span className="text-muted-foreground">{catDisplay}</span>
                       )}
                     </td>
-                    <td className={cn("px-4 py-3 text-right font-mono font-semibold ledger-col-amount", isExpense ? "text-rose-600 dark:text-rose-400" : "text-emerald-600 dark:text-emerald-400")}>
+                    <td className={cn("px-4 py-3 text-right font-mono font-semibold ledger-col-amount transition-all duration-300", isExpense ? "text-rose-600 dark:text-rose-400" : "text-emerald-600 dark:text-emerald-400", isMasked && "filter blur-sm select-none pointer-events-none")}>
                       {(() => {
                         // When viewing a specific account, show the split amount assigned to this account
                         if (accountFilter !== 'all' && t.isSplit && t.accountId !== accountFilter && !t.transferAccountId) {
@@ -2497,7 +2506,7 @@ export default function Ledger() {
                       })()}
                     </td>
                     {accountFilter !== 'all' && (
-                      <td className="px-4 py-3 text-right font-mono text-muted-foreground whitespace-nowrap ledger-col-balance">
+                      <td className={cn("px-4 py-3 text-right font-mono text-muted-foreground whitespace-nowrap ledger-col-balance transition-all duration-300", isMasked && "filter blur-sm select-none pointer-events-none")}>
                         {formatCurrency(runningBalances.get(t.id) || 0, acc?.currency || 'CAD')}
                       </td>
                     )}

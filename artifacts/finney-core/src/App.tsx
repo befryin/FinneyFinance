@@ -5,6 +5,8 @@ import { Toaster } from '@/components/ui/toaster';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { AuthProvider, useAuth } from '@/contexts/AuthContext';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
+import { ThemeProvider } from 'next-themes';
+import { PrivacyProvider } from '@/contexts/PrivacyContext';
 import Layout from '@/components/Layout';
 
 // Lazy load route pages
@@ -118,14 +120,18 @@ export default function App() {
   return (
     <ErrorBoundary>
       <QueryClientProvider client={queryClient}>
-        <TooltipProvider>
-          <AuthProvider>
-            <WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, '')}>
-              <AppRoutes />
-            </WouterRouter>
-          </AuthProvider>
-          <Toaster />
-        </TooltipProvider>
+        <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
+          <PrivacyProvider>
+            <TooltipProvider>
+              <AuthProvider>
+                <WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, '')}>
+                  <AppRoutes />
+                </WouterRouter>
+              </AuthProvider>
+              <Toaster />
+            </TooltipProvider>
+          </PrivacyProvider>
+        </ThemeProvider>
       </QueryClientProvider>
     </ErrorBoundary>
   );

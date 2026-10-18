@@ -17,6 +17,8 @@ import { useQueryClient } from '@tanstack/react-query';
 import { refreshAllPrices, fetchQuotes, fetchHistoricalPrices } from '@/lib/marketData';
 import { cn, isFutureDate } from '@/lib/utils';
 import { usePortfolioBlur } from '../hooks/usePortfolioBlur';
+import { usePrivacy } from '@/contexts/PrivacyContext';
+import { MetricCardSkeleton, ChartSkeleton, TableSkeleton } from '@/components/skeletons/FintechSkeletons';
 import { useToast } from '@/hooks/use-toast';
 import { BenchmarkChart } from '@/components/BenchmarkChart';
 import {
@@ -42,7 +44,9 @@ export default function Dashboard() {
   const [selectedAccountIds, setSelectedAccountIds] = useState<string[]>([]);
   const [selectedOwnerships, setSelectedOwnerships] = useState<string[]>([]);
   const { user } = useAuth();
-  const { isBlurred, toggleBlur } = usePortfolioBlur(user);
+  const { isMasked, toggleMasking } = usePrivacy();
+  const isBlurred = isMasked;
+  const toggleBlur = toggleMasking;
 
   // FX state
   const [usdCadRate, setUsdCadRate] = useState<number | null>(null);
@@ -398,19 +402,21 @@ export default function Dashboard() {
   const hasActiveFilters = selectedPortfolioIds.length > 0 || selectedAccountIds.length > 0 || selectedOwnerships.length > 0;
 
   if (isLoading) {
-    let loadingMsg = "Loading finance data...";
-    if (portfoliosQuery.isLoading) loadingMsg = "Loading portfolios...";
-    else if (accountsQuery.isLoading) loadingMsg = "Loading accounts...";
-    else if (holdingsQuery.isLoading) loadingMsg = "Loading holdings...";
-    else if (securitiesQuery.isLoading) loadingMsg = "Loading securities...";
-    else if (assetCategoriesQuery.isLoading) loadingMsg = "Loading asset categories...";
-    else if (pricesQuery.isLoading) loadingMsg = "Loading current prices...";
-    else if (allTransactionsQuery.isLoading) loadingMsg = "Loading transactions...";
-    
     return (
-      <div className="p-8 flex flex-col items-center justify-center gap-2 text-sm text-muted-foreground min-h-[200px]">
-        <RefreshCw className="h-6 w-6 animate-spin text-primary" />
-        <span>{loadingMsg}</span>
+      <div className="p-6 space-y-6">
+        <div className="flex items-center justify-between">
+          <div className="space-y-1">
+            <div className="h-7 w-36 bg-muted animate-pulse rounded" />
+            <div className="h-4 w-28 bg-muted/60 animate-pulse rounded" />
+          </div>
+          <div className="h-9 w-32 bg-muted animate-pulse rounded-md" />
+        </div>
+        <MetricCardSkeleton count={6} />
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <ChartSkeleton height="h-72" />
+          <ChartSkeleton height="h-72" />
+        </div>
+        <TableSkeleton rows={5} columns={6} />
       </div>
     );
   }

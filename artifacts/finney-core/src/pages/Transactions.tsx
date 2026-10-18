@@ -26,6 +26,8 @@ import { TransactionFilters } from '@/components/transactions/TransactionFilters
 import { TransactionBulkDialogs } from '@/components/transactions/TransactionBulkDialogs';
 import { TransactionDialog, type TxForm } from '@/components/transactions/TransactionDialog';
 import { UndoBanner } from '@/components/UndoBanner';
+import { usePrivacy } from '@/contexts/PrivacyContext';
+import { TableSkeleton } from '@/components/skeletons/FintechSkeletons';
 
 const TYPE_COLORS: Record<string, string> = {
   Buy: 'bg-blue-100 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800/40',
@@ -61,6 +63,7 @@ const blankForm = (): TxForm => ({
 
 export default function Transactions() {
   const { toast } = useToast();
+  const { isMasked } = usePrivacy();
   const queryClient = useQueryClient();
   const [page, setPage] = useState(0);
   const [search, setSearch] = useState('');
@@ -765,7 +768,18 @@ export default function Transactions() {
   }
 
   if (isLoading) {
-    return <div className="p-8 flex justify-center"><RefreshCw className="h-6 w-6 animate-spin text-muted-foreground" /></div>;
+    return (
+      <div className="p-6 space-y-6">
+        <div className="flex items-center justify-between">
+          <div className="space-y-1">
+            <div className="h-7 w-48 bg-muted animate-pulse rounded" />
+            <div className="h-4 w-36 bg-muted/60 animate-pulse rounded" />
+          </div>
+          <div className="h-9 w-32 bg-muted animate-pulse rounded-md" />
+        </div>
+        <TableSkeleton rows={10} columns={7} />
+      </div>
+    );
   }
 
   const isError = accountsQuery.isError ||
@@ -808,7 +822,7 @@ export default function Transactions() {
               <span className="font-semibold text-foreground">{selectedAccount.name}</span>
               <span className="text-muted-foreground/40">|</span>
               <span className="text-muted-foreground">Cash:</span>
-              <div className="flex gap-3">
+              <div className={cn("flex gap-3", isMasked && "filter blur-sm select-none pointer-events-none")}>
                 {Object.entries(selectedAccount.balances || {}).map(([ccy, val]) => (
                   <span key={ccy} className="font-mono font-medium">{formatCurrency(val, ccy as "CAD" | "USD")}</span>
                 ))}
@@ -979,7 +993,7 @@ export default function Transactions() {
               {subtotalData && Object.keys(subtotalData).map(ccy => {
                 const { gross, net } = subtotalData[ccy];
                 return (
-                  <div key={ccy} className="flex items-center gap-2 px-2.5 py-1 bg-muted/60 dark:bg-muted/30 border border-border rounded-md text-xs font-mono">
+                  <div key={ccy} className={cn("flex items-center gap-2 px-2.5 py-1 bg-muted/60 dark:bg-muted/30 border border-border rounded-md text-xs font-mono transition-all duration-300", isMasked && "filter blur-sm select-none pointer-events-none")}>
                     <span className="font-semibold text-muted-foreground uppercase">{ccy} Sub-total:</span>
                     <span className="font-semibold text-foreground" title="Sum of Gross Amount">
                       Gross: {formatCurrency(gross, ccy as any)}
@@ -1155,8 +1169,8 @@ export default function Transactions() {
                       <Badge className={cn('text-xs border-0 px-1.5 py-0', TYPE_COLORS[t.type] || 'bg-gray-100 text-gray-700')}>{(t.type === 'currency_conversion' || (t.type as string) === 'Currency Conversion') ? 'Currency Conversion' : t.type}</Badge>
                     </td>
                     <td className={cn("px-3 py-2 text-right text-xs font-mono tx-col-shares", mobileViewMode === 'cards' && "hidden md:table-cell")}>{(t.type === 'currency_conversion' || (t.type as string) === 'Currency Conversion') ? '—' : (t.shares != null ? t.shares : '—')}</td>
-                    <td className={cn("px-3 py-2 text-right text-xs font-mono tx-col-price", mobileViewMode === 'cards' && "hidden md:table-cell")}>{(t.type === 'currency_conversion' || (t.type as string) === 'Currency Conversion') ? (t.targetAmount && t.amount ? `${(Math.abs(t.targetAmount) / Math.abs(t.amount)).toFixed(4)} ${t.targetCurrency}/${t.currency}` : '—') : (((t as any).pricePerShare ?? t.price) != null ? formatCurrency(((t as any).pricePerShare ?? t.price), t.currency as "CAD" | "USD") : '—')}</td>
-                    <td className={cn("px-3 py-2 text-right text-xs font-mono tx-col-gross", mobileViewMode === 'cards' && "hidden md:table-cell")}>{(t.type === 'currency_conversion' || (t.type as string) === 'Currency Conversion') ? (
+                    <td className={cn("px-3 py-2 text-right text-xs font-mono tx-col-price transition-all duration-300", mobileViewMode === 'cards' && "hidden md:table-cell", isMasked && "filter blur-sm select-none pointer-events-none")}>{(t.type === 'currency_conversion' || (t.type as string) === 'Currency Conversion') ? (t.targetAmount && t.amount ? `${(Math.abs(t.targetAmount) / Math.abs(t.amount)).toFixed(4)} ${t.targetCurrency}/${t.currency}` : '—') : (((t as any).pricePerShare ?? t.price) != null ? formatCurrency(((t as any).pricePerShare ?? t.price), t.currency as "CAD" | "USD") : '—')}</td>
+                    <td className={cn("px-3 py-2 text-right text-xs font-mono tx-col-gross transition-all duration-300", mobileViewMode === 'cards' && "hidden md:table-cell", isMasked && "filter blur-sm select-none pointer-events-none")}>{(t.type === 'currency_conversion' || (t.type as string) === 'Currency Conversion') ? (
                       <span className="flex flex-col items-end">
                         <span className="text-muted-foreground text-[10px]">{formatCurrency(-Math.abs(t.amount), t.currency as "CAD" | "USD")} ➔</span>
                         <span>{formatCurrency(Math.abs(t.targetAmount || 0), t.targetCurrency as "CAD" | "USD" || 'USD')}</span>
@@ -1167,12 +1181,12 @@ export default function Transactions() {
                         : t.amount,
                       t.currency as "CAD" | "USD"
                     )}</td>
-                    <td className={cn("px-3 py-2 text-right text-xs font-mono tx-col-commission", mobileViewMode === 'cards' && "hidden md:table-cell")}>{t.commission ? formatCurrency(t.commission, t.currency as "CAD" | "USD") : '—'}</td>
-                    <td className={cn("px-3 py-2 text-right text-xs font-mono font-semibold tx-col-net", netVal < 0 ? "text-rose-600 dark:text-rose-400" : "text-emerald-600 dark:text-emerald-400")}>
+                    <td className={cn("px-3 py-2 text-right text-xs font-mono tx-col-commission transition-all duration-300", mobileViewMode === 'cards' && "hidden md:table-cell", isMasked && "filter blur-sm select-none pointer-events-none")}>{t.commission ? formatCurrency(t.commission, t.currency as "CAD" | "USD") : '—'}</td>
+                    <td className={cn("px-3 py-2 text-right text-xs font-mono font-semibold tx-col-net transition-all duration-300", netVal < 0 ? "text-rose-600 dark:text-rose-400" : "text-emerald-600 dark:text-emerald-400", isMasked && "filter blur-sm select-none pointer-events-none")}>
                       {(t.type === 'currency_conversion' || (t.type as string) === 'Currency Conversion') ? '—' : formatCurrency(netVal, t.currency as "CAD" | "USD")}
                     </td>
                     {isFilteredBySingleAccount && !selectedAccount?.isMultiCurrency && (
-                      <td className="px-3 py-2 text-right text-xs font-mono text-muted-foreground tx-col-balance">
+                      <td className={cn("px-3 py-2 text-right text-xs font-mono text-muted-foreground tx-col-balance transition-all duration-300", isMasked && "filter blur-sm select-none pointer-events-none")}>
                         {txBalances.has(t.id) ? (
                           <div className="flex flex-col items-end">
                             {(t.type === 'currency_conversion' || (t.type as string) === 'Currency Conversion') && t.targetCurrency ? (
@@ -1189,10 +1203,10 @@ export default function Transactions() {
                     )}
                     {isFilteredBySingleAccount && selectedAccount?.isMultiCurrency && (
                       <>
-                        <td className="px-3 py-2 text-right text-xs font-mono text-muted-foreground tx-col-balance">
+                        <td className={cn("px-3 py-2 text-right text-xs font-mono text-muted-foreground tx-col-balance transition-all duration-300", isMasked && "filter blur-sm select-none pointer-events-none")}>
                           {txBalances.has(t.id) ? formatCurrency(txBalances.get(t.id)![selectedAccount.currency] || 0, selectedAccount.currency) : '—'}
                         </td>
-                        <td className="px-3 py-2 text-right text-xs font-mono text-muted-foreground tx-col-balance">
+                        <td className={cn("px-3 py-2 text-right text-xs font-mono text-muted-foreground tx-col-balance transition-all duration-300", isMasked && "filter blur-sm select-none pointer-events-none")}>
                           {txBalances.has(t.id) ? formatCurrency(txBalances.get(t.id)![selectedAccount.secondaryCurrency!] || 0, selectedAccount.secondaryCurrency!) : '—'}
                         </td>
                       </>

@@ -18,6 +18,8 @@ import { PieChart, Pie, Cell, Tooltip as RechartsTooltip, ResponsiveContainer, L
 import { TrendingUp, TrendingDown, ArrowRightLeft, DollarSign, Briefcase, Activity, RefreshCw, Eye, EyeOff, ArrowLeft, Tags, Hash, ChevronDown, ChevronRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+import { usePrivacy } from '@/contexts/PrivacyContext';
+import { MetricCardSkeleton, ChartSkeleton, TableSkeleton } from '@/components/skeletons/FintechSkeletons';
 import { fetchQuotes, fetchHistoricalPrices, refreshAllPrices } from '@/lib/marketData';
 import { APP_NAME } from '@/config';
 import { MarketOverview } from '@/components/MarketOverview';
@@ -199,32 +201,9 @@ export default function OverviewDashboard() {
 
   const isLoading = portfoliosQuery.isLoading || accountsQuery.isLoading || holdingsQuery.isLoading || securitiesQuery.isLoading || pricesQuery.isLoading || contributionsQuery.isLoading || categoriesQuery.isLoading || assetCategoriesQuery.isLoading || ledgerTxQuery.isLoading || ledgerSplitsQuery.isLoading || allTransactionsQuery.isLoading || appSettingsQuery.isLoading;
 
-  const [isOverviewBlurred, setIsOverviewBlurred] = useState(true);
-
-  useEffect(() => {
-    if (!user) return;
-    const remember = localStorage.getItem(`finney_${user.id}_remember_blur_state`) === 'true';
-    if (remember) {
-      const saved = localStorage.getItem(`finney_${user.id}_hide_investment_overview`);
-      setIsOverviewBlurred(saved !== 'false');
-    } else {
-      setIsOverviewBlurred(true);
-    }
-  }, [user]);
-
-  const toggleOverviewBlur = () => {
-    setIsOverviewBlurred(prev => {
-      const nextVal = !prev;
-      if (!user) return nextVal;
-      const remember = localStorage.getItem(`finney_${user.id}_remember_blur_state`) === 'true';
-      if (remember) {
-        localStorage.setItem(`finney_${user.id}_hide_investment_overview`, String(nextVal));
-      } else {
-        localStorage.removeItem(`finney_${user.id}_hide_investment_overview`);
-      }
-      return nextVal;
-    });
-  };
+  const { isMasked, toggleMasking } = usePrivacy();
+  const isOverviewBlurred = isMasked;
+  const toggleOverviewBlur = toggleMasking;
 
   const [expandedPortfolios, setExpandedPortfolios] = useState<Set<string>>(new Set());
   const togglePortfolio = (portfolioId: string) => {
@@ -766,21 +745,21 @@ export default function OverviewDashboard() {
   };
 
   if (isLoading) {
-    let loadingMsg = "Loading finance data...";
-    if (portfoliosQuery.isLoading) loadingMsg = "Loading portfolios...";
-    else if (accountsQuery.isLoading) loadingMsg = "Loading accounts...";
-    else if (holdingsQuery.isLoading) loadingMsg = "Loading holdings...";
-    else if (securitiesQuery.isLoading) loadingMsg = "Loading securities...";
-    else if (pricesQuery.isLoading) loadingMsg = "Loading current prices...";
-    else if (contributionsQuery.isLoading) loadingMsg = "Loading contributions...";
-    else if (categoriesQuery.isLoading) loadingMsg = "Loading expense categories...";
-    else if (ledgerTxQuery.isLoading || ledgerSplitsQuery.isLoading) loadingMsg = "Loading ledger transactions...";
-    else if (allTransactionsQuery.isLoading) loadingMsg = "Loading investment transactions...";
-    
     return (
-      <div className="p-8 flex flex-col items-center justify-center gap-2 text-sm text-muted-foreground min-h-[200px]">
-        <RefreshCw className="h-6 w-6 animate-spin text-primary" />
-        <span>{loadingMsg}</span>
+      <div className="p-6 space-y-6">
+        <div className="flex items-center justify-between">
+          <div className="space-y-1">
+            <div className="h-7 w-44 bg-muted animate-pulse rounded" />
+            <div className="h-4 w-32 bg-muted/60 animate-pulse rounded" />
+          </div>
+          <div className="h-9 w-32 bg-muted animate-pulse rounded-md" />
+        </div>
+        <MetricCardSkeleton count={4} />
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <ChartSkeleton height="h-72" />
+          <ChartSkeleton height="h-72" />
+        </div>
+        <TableSkeleton rows={6} columns={5} />
       </div>
     );
   }

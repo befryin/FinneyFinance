@@ -33,9 +33,11 @@ import {
   PlusCircle,
   Receipt,
   Scale,
+  Rows3,
 } from 'lucide-react';
 import { useAccounts, useSecurities } from '@/hooks/useFinanceData';
 import { usePrivacy } from '@/contexts/PrivacyContext';
+import { useDensity } from '@/contexts/DensityContext';
 import { useTheme } from 'next-themes';
 import { formatCurrency } from '@/lib/csvUtils';
 
@@ -53,6 +55,7 @@ export function CommandPalette({
   const [internalOpen, setInternalOpen] = useState(false);
   const [, setLocation] = useLocation();
   const { isMasked, toggleMasking } = usePrivacy();
+  const { density, toggleDensity } = useDensity();
   const { theme, setTheme } = useTheme();
 
   const accountsQuery = useAccounts();
@@ -135,6 +138,13 @@ export function CommandPalette({
             )}
             <span>{isMasked ? 'Reveal Balances' : 'Mask Balances (Privacy Mode)'}</span>
             <CommandShortcut>⌘⇧P</CommandShortcut>
+          </CommandItem>
+          <CommandItem
+            onSelect={() => runCommand(() => toggleDensity())}
+          >
+            <Rows3 className="mr-2 h-4 w-4 text-sky-500" />
+            <span>Table Density: {density === 'compact' ? 'Switch to Standard (44px)' : 'Switch to Compact (28px)'}</span>
+            <CommandShortcut>⌘⇧D</CommandShortcut>
           </CommandItem>
           {onOpenAuditTrail && (
             <CommandItem

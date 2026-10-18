@@ -31,6 +31,7 @@ import { LedgerTransactionDialog, type SplitForm, type TransactionForm } from '@
 import { LedgerReconcileDialog } from '@/components/ledger/LedgerReconcileDialog';
 import { UndoBanner } from '@/components/UndoBanner';
 import { usePrivacy } from '@/contexts/PrivacyContext';
+import { useDensity } from '@/contexts/DensityContext';
 import { TableSkeleton } from '@/components/skeletons/FintechSkeletons';
 import { TransactionInspectorDrawer, type InspectableTransaction } from '@/components/TransactionInspectorDrawer';
 import { FloatingSelectionBar } from '@/components/FloatingSelectionBar';
@@ -135,12 +136,8 @@ export default function Ledger() {
   }, [showMobileFilters]);
 
   // Grid density and side inspector
-  const [density, setDensity] = useState<'standard' | 'compact'>(() => (localStorage.getItem('finney_ledger_density') as 'standard' | 'compact') || 'standard');
+  const { density, setDensity } = useDensity();
   const [inspectingTx, setInspectingTx] = useState<InspectableTransaction | null>(null);
-
-  useEffect(() => {
-    localStorage.setItem('finney_ledger_density', density);
-  }, [density]);
 
   const [location, setLocation] = useLocation();
   

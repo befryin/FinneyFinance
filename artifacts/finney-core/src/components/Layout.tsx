@@ -1,5 +1,5 @@
 import { Link, useLocation } from 'wouter';
-import { ChevronRight, ChevronLeft, LogOut, Menu, X, Home, Search, Plus, PieChart, Landmark, Tag, Briefcase, ClipboardList, TrendingUp, BarChart, Cog, History, Eye, EyeOff, Sun, Moon } from 'lucide-react';
+import { ChevronRight, ChevronLeft, LogOut, Menu, X, Home, Search, Plus, PieChart, Landmark, Tag, Briefcase, ClipboardList, TrendingUp, BarChart, Cog, History, Eye, EyeOff, Sun, Moon, Rows3 } from 'lucide-react';
 import React, { useState, Fragment } from 'react';
 import { cn } from '@/lib/utils';
 import { APP_NAME } from '@/config';
@@ -11,6 +11,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/comp
 import { AuditTrailModal } from '@/components/AuditTrailModal';
 import { CommandPalette } from '@/components/CommandPalette';
 import { usePrivacy } from '@/contexts/PrivacyContext';
+import { useDensity } from '@/contexts/DensityContext';
 import { useTheme } from 'next-themes';
 import { Button } from '@/components/ui/button';
 
@@ -32,6 +33,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
   const { logout, user } = useAuth();
   const { isMasked, toggleMasking } = usePrivacy();
+  const { density, toggleDensity, isCompact } = useDensity();
   const { theme, setTheme } = useTheme();
 
   const appSettings = useAppSettings();
@@ -173,6 +175,13 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             title={isMasked ? "Show Balances (⌘⇧P)" : "Privacy Mode (⌘⇧P)"}
           >
             {isMasked ? <EyeOff className="h-4 w-4 text-amber-500" /> : <Eye className="h-4 w-4" />}
+          </button>
+          <button
+            onClick={toggleDensity}
+            className="p-1.5 rounded-md text-sidebar-foreground/70 hover:text-sidebar-foreground hover:bg-sidebar-accent/50 transition-colors"
+            title={`Row Density: ${density === 'compact' ? 'Compact' : 'Standard'} (⌘⇧D)`}
+          >
+            <Rows3 className={cn("h-4 w-4", isCompact && "text-primary")} />
           </button>
           <button
             onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
@@ -465,6 +474,22 @@ export default function Layout({ children }: { children: React.ReactNode }) {
               {isMasked ? <EyeOff className="h-3.5 w-3.5 text-amber-500" /> : <Eye className="h-3.5 w-3.5" />}
               <span>{isMasked ? "Privacy Mode Active" : "Privacy Mode"}</span>
               <kbd className="px-1 py-0.5 text-[9px] font-mono rounded bg-muted/80 text-muted-foreground border border-border/40 leading-none">⌘⇧P</kbd>
+            </button>
+
+            {/* Global Table Density Toggle */}
+            <button
+              onClick={toggleDensity}
+              className={cn(
+                "flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs font-medium transition-all cursor-pointer border shadow-2xs",
+                isCompact
+                  ? "bg-primary/15 text-primary border-primary/30 hover:bg-primary/20 font-semibold"
+                  : "text-muted-foreground hover:text-foreground border-border/50 hover:bg-muted/50"
+              )}
+              title={`Table Density: ${density === 'compact' ? 'Compact (28px)' : 'Standard (44px)'} (⌘⇧D)`}
+            >
+              <Rows3 className="h-3.5 w-3.5" />
+              <span className="capitalize">{density}</span>
+              <kbd className="px-1 py-0.5 text-[9px] font-mono rounded bg-muted/80 text-muted-foreground border border-border/40 leading-none">⌘⇧D</kbd>
             </button>
 
             {/* Dark / Light Mode Toggle */}

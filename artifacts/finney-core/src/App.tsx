@@ -7,6 +7,7 @@ import { AuthProvider, useAuth } from '@/contexts/AuthContext';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { ThemeProvider } from 'next-themes';
 import { PrivacyProvider } from '@/contexts/PrivacyContext';
+import { DensityProvider } from '@/contexts/DensityContext';
 import Layout from '@/components/Layout';
 
 // Lazy load route pages
@@ -122,14 +123,16 @@ export default function App() {
       <QueryClientProvider client={queryClient}>
         <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
           <PrivacyProvider>
-            <TooltipProvider>
-              <AuthProvider>
-                <WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, '')}>
-                  <AppRoutes />
-                </WouterRouter>
-              </AuthProvider>
-              <Toaster />
-            </TooltipProvider>
+            <DensityProvider>
+              <TooltipProvider>
+                <AuthProvider>
+                  <WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, '')}>
+                    <AppRoutes />
+                  </WouterRouter>
+                </AuthProvider>
+                <Toaster />
+              </TooltipProvider>
+            </DensityProvider>
           </PrivacyProvider>
         </ThemeProvider>
       </QueryClientProvider>

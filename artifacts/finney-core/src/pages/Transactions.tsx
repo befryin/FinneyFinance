@@ -27,6 +27,7 @@ import { TransactionBulkDialogs } from '@/components/transactions/TransactionBul
 import { TransactionDialog, type TxForm } from '@/components/transactions/TransactionDialog';
 import { UndoBanner } from '@/components/UndoBanner';
 import { usePrivacy } from '@/contexts/PrivacyContext';
+import { useDensity } from '@/contexts/DensityContext';
 import { TableSkeleton } from '@/components/skeletons/FintechSkeletons';
 import { TransactionInspectorDrawer, type InspectableTransaction } from '@/components/TransactionInspectorDrawer';
 import { FloatingSelectionBar } from '@/components/FloatingSelectionBar';
@@ -87,12 +88,8 @@ export default function Transactions() {
   const [mobileViewMode, setMobileViewMode] = useState<'cards' | 'table'>(() => (localStorage.getItem('finney_mobile_view_mode') as 'cards' | 'table') || 'cards');
 
   // Grid density and inspector
-  const [density, setDensity] = useState<'standard' | 'compact'>(() => (localStorage.getItem('finney_tx_density') as 'standard' | 'compact') || 'standard');
+  const { density, setDensity } = useDensity();
   const [inspectingTx, setInspectingTx] = useState<InspectableTransaction | null>(null);
-
-  useEffect(() => {
-    localStorage.setItem('finney_tx_density', density);
-  }, [density]);
 
   useEffect(() => {
     localStorage.setItem('finney_mobile_view_mode', mobileViewMode);

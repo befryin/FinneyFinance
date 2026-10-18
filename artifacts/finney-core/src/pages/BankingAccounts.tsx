@@ -134,13 +134,13 @@ export default function BankingAccounts() {
 
   return (
     <div className="p-4 sm:p-6 space-y-4 sm:space-y-5">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex items-center justify-between gap-3">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold">Everyday Banking</h1>
-          <p className="text-muted-foreground text-sm">Manage your checking, savings, and credit cards</p>
+          <p className="text-muted-foreground text-xs sm:text-sm">Manage your checking, savings, and credit cards</p>
         </div>
         {user?.role === 'admin' && (
-          <Button onClick={openNewAccount} size="sm" className="w-full sm:w-auto">
+          <Button onClick={openNewAccount} size="sm" className="h-8 px-2.5 text-xs font-semibold shrink-0">
             <Plus className="h-4 w-4 mr-1" /> Add Account
           </Button>
         )}

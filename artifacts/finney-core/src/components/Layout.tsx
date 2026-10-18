@@ -12,6 +12,7 @@ import { AuditTrailModal } from '@/components/AuditTrailModal';
 import { CommandPalette } from '@/components/CommandPalette';
 import { usePrivacy } from '@/contexts/PrivacyContext';
 import { useDensity } from '@/contexts/DensityContext';
+import { useMobileNavPreferences } from '@/hooks/useMobileNavPreferences';
 import { useTheme } from 'next-themes';
 import { Button } from '@/components/ui/button';
 
@@ -34,6 +35,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   const { logout, user } = useAuth();
   const { isMasked, toggleMasking } = usePrivacy();
   const { density, toggleDensity, isCompact } = useDensity();
+  const { hideLabels } = useMobileNavPreferences();
   const { theme, setTheme } = useTheme();
 
   const appSettings = useAppSettings();
@@ -161,36 +163,43 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             <span className="text-sidebar-foreground font-extrabold text-xl tracking-tight">{APP_NAME}</span>
           </Link>
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1">
           <button
             onClick={() => setIsCommandOpen(true)}
-            className="p-1.5 rounded-md text-sidebar-foreground/70 hover:text-sidebar-foreground hover:bg-sidebar-accent/50 transition-colors"
+            className="h-8 w-8 flex items-center justify-center rounded-lg text-sidebar-foreground/75 hover:text-sidebar-foreground hover:bg-sidebar-accent/50 active:scale-95 transition-all"
             title="Search or jump to (⌘K)"
+            aria-label="Search or jump to"
           >
             <Search className="h-4 w-4" />
           </button>
           <button
             onClick={toggleMasking}
-            className="p-1.5 rounded-md text-sidebar-foreground/70 hover:text-sidebar-foreground hover:bg-sidebar-accent/50 transition-colors"
+            className="h-8 w-8 flex items-center justify-center rounded-lg text-sidebar-foreground/75 hover:text-sidebar-foreground hover:bg-sidebar-accent/50 active:scale-95 transition-all"
             title={isMasked ? "Show Balances (⌘⇧P)" : "Privacy Mode (⌘⇧P)"}
+            aria-label={isMasked ? "Show Balances" : "Privacy Mode"}
           >
             {isMasked ? <EyeOff className="h-4 w-4 text-amber-500" /> : <Eye className="h-4 w-4" />}
           </button>
           <button
             onClick={toggleDensity}
-            className="p-1.5 rounded-md text-sidebar-foreground/70 hover:text-sidebar-foreground hover:bg-sidebar-accent/50 transition-colors"
+            className={cn(
+              "h-8 w-8 flex items-center justify-center rounded-lg text-sidebar-foreground/75 hover:text-sidebar-foreground hover:bg-sidebar-accent/50 active:scale-95 transition-all",
+              isCompact && "text-primary bg-sidebar-accent/30"
+            )}
             title={`Row Density: ${density === 'compact' ? 'Compact' : 'Standard'} (⌘⇧D)`}
+            aria-label={`Row Density: ${density}`}
           >
             <Rows3 className={cn("h-4 w-4", isCompact && "text-primary")} />
           </button>
           <button
             onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-            className="p-1.5 rounded-md text-sidebar-foreground/70 hover:text-sidebar-foreground hover:bg-sidebar-accent/50 transition-colors"
+            className="h-8 w-8 flex items-center justify-center rounded-lg text-sidebar-foreground/75 hover:text-sidebar-foreground hover:bg-sidebar-accent/50 active:scale-95 transition-all"
             title={`Switch to ${theme === 'dark' ? 'Light' : 'Dark'} Mode`}
+            aria-label="Switch Theme"
           >
             {theme === 'dark' ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4 text-blue-400" />}
           </button>
-          <span className="text-xs font-medium text-sidebar-foreground/60 ml-1">
+          <span className="text-xs font-semibold text-sidebar-foreground/60 ml-0.5 truncate max-w-[80px]">
             {user?.username}
           </span>
         </div>
@@ -519,7 +528,10 @@ export default function Layout({ children }: { children: React.ReactNode }) {
 
       {/* Mobile Bottom Navigation Bar */}
       {user && (
-        <div className="md:hidden fixed bottom-4 left-4 right-4 h-16 rounded-2xl bg-sidebar/85 backdrop-blur-md border border-sidebar-border/50 shadow-lg flex items-center justify-around z-30 px-3 pb-safe">
+        <div className={cn(
+          "md:hidden fixed bottom-4 left-4 right-4 rounded-2xl bg-sidebar/90 backdrop-blur-md border border-sidebar-border/50 shadow-lg flex items-center justify-around z-30 px-3 pb-safe transition-all duration-300",
+          hideLabels ? "h-13.5 py-1" : "h-16"
+        )}>
           {(() => {
             // Shortcut options metadata mapping
             const SHORTCUT_METADATA: Record<string, { label: string; path: string; icon: any; color: string }> = {
@@ -572,17 +584,25 @@ export default function Layout({ children }: { children: React.ReactNode }) {
                   <Link
                     key={id}
                     href={item.path}
-                    className="flex flex-col items-center justify-center relative -top-3.5 transform active:scale-95 transition-all duration-200"
+                    title={item.label}
+                    aria-label={item.label}
+                    className={cn(
+                      "flex flex-col items-center justify-center relative transform active:scale-95 transition-all duration-200",
+                      hideLabels ? "-top-2" : "-top-3.5"
+                    )}
                   >
                     <div className={cn(
-                      "w-12 h-12 rounded-full flex items-center justify-center text-white shadow-md border-2 transition-all duration-200",
+                      "rounded-full flex items-center justify-center text-white shadow-md border-2 transition-all duration-200",
+                      hideLabels ? "w-11 h-11" : "w-12 h-12",
                       active 
                         ? "bg-gradient-to-tr from-emerald-500 to-teal-600 border-emerald-400 shadow-emerald-500/30 scale-105" 
                         : "bg-gradient-to-tr from-blue-600 to-indigo-600 border-sidebar shadow-blue-500/20"
                     )}>
-                      <Plus className="h-6 w-6 animate-pulse" style={{ animationDuration: '3s' }} />
+                      <Plus className={cn("animate-pulse", hideLabels ? "h-5 w-5" : "h-6 w-6")} style={{ animationDuration: '3s' }} />
                     </div>
-                    <span className="text-[9px] font-bold tracking-tight mt-0.5 text-sidebar-foreground/60">{item.label}</span>
+                    {!hideLabels && (
+                      <span className="text-[9px] font-bold tracking-tight mt-0.5 text-sidebar-foreground/60">{item.label}</span>
+                    )}
                   </Link>
                 );
               }
@@ -591,15 +611,23 @@ export default function Layout({ children }: { children: React.ReactNode }) {
                 <Link
                   key={id}
                   href={item.path}
+                  title={item.label}
+                  aria-label={item.label}
                   className={cn(
-                    "flex flex-col items-center justify-center flex-1 py-1 gap-1 transition-all duration-200",
+                    "flex flex-col items-center justify-center flex-1 transition-all duration-200 active:scale-95",
+                    hideLabels ? "py-1 gap-0" : "py-1 gap-1",
                     active 
                       ? cn(item.color, "font-semibold scale-105") 
                       : "text-sidebar-foreground/60 hover:text-sidebar-foreground"
                   )}
                 >
-                  <Icon className="h-5 w-5" />
-                  <span className="text-[9px] font-medium tracking-tight">{item.label}</span>
+                  <Icon className={cn("transition-transform", hideLabels ? "h-5.5 w-5.5" : "h-5 w-5")} />
+                  {!hideLabels && (
+                    <span className="text-[9px] font-medium tracking-tight truncate max-w-[64px] text-center">{item.label}</span>
+                  )}
+                  {hideLabels && active && (
+                    <span className="w-1 h-1 rounded-full bg-current mt-0.5" />
+                  )}
                 </Link>
               );
             });

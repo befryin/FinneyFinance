@@ -25,6 +25,7 @@ import { Badge } from '@/components/ui/badge';
 import { SearchableSelect } from '@/components/SearchableSelect';
 import { AuditTrailModal } from '@/components/AuditTrailModal';
 import { useUserLocalStorage } from '../hooks/useUserLocalStorage';
+import { useMobileNavPreferences } from '@/hooks/useMobileNavPreferences';
 import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
 
@@ -668,6 +669,7 @@ export default function SettingsPage() {
   const [newMenuItem, setNewMenuItem] = useState({ label: '', icon: 'web', url: '', openInNewTab: false, sectionId: '' });
 
   // Mobile Bottom Bar Customization states
+  const { hideLabels, setHideLabels } = useMobileNavPreferences();
   const [selectedShortcuts, setSelectedShortcuts] = useState<string[]>([]);
 
   useEffect(() => {
@@ -1752,6 +1754,32 @@ export default function SettingsPage() {
           <div className="grid md:grid-cols-12 gap-5">
             {/* Configuration Checklist */}
             <div className="md:col-span-7 space-y-5">
+              {/* Toolbar Icon-Only Toggle Card */}
+              <Card className="border-border/80 shadow-xs">
+                <CardHeader className="pb-3">
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="space-y-0.5">
+                      <div className="flex items-center gap-2">
+                        <CardTitle className="text-base font-semibold">Toolbar Icon-Only Mode</CardTitle>
+                        {hideLabels && (
+                          <Badge variant="secondary" className="text-[10px] bg-primary/10 text-primary font-medium">
+                            Active
+                          </Badge>
+                        )}
+                      </div>
+                      <CardDescription className="text-xs">
+                        Show navigation and toolbar icons without text labels in mobile toolbar and view options. Maximizes vertical screen space and creates a modern, compact view.
+                      </CardDescription>
+                    </div>
+                    <Switch
+                      checked={hideLabels}
+                      onCheckedChange={(checked) => setHideLabels(checked)}
+                      id="mobile-icon-only-toggle"
+                    />
+                  </div>
+                </CardHeader>
+              </Card>
+
               <Card>
                 <CardHeader className="pb-3">
                   <CardTitle className="text-lg">Mobile Navigation Shortcuts</CardTitle>
@@ -1849,7 +1877,7 @@ export default function SettingsPage() {
                     <div>
                       <h3 className="text-sm font-bold text-white">Everyday Overview</h3>
                       <p className="text-[11px] text-gray-400 mt-1 max-w-[200px] mx-auto">
-                        This preview updates in real-time as you check or uncheck shortcuts.
+                        This preview updates in real-time as you customize shortcuts and toolbar density.
                       </p>
                     </div>
                     <div className="w-full max-w-[180px] h-1.5 bg-gray-800 rounded-full overflow-hidden">
@@ -1858,7 +1886,10 @@ export default function SettingsPage() {
                   </div>
 
                   {/* Mock Floating Bottom Bar */}
-                  <div className="w-full h-16 rounded-xl bg-[#0F172A]/90 border border-gray-800 flex items-center justify-around px-2 relative shadow-lg">
+                  <div className={cn(
+                    "w-full rounded-xl bg-[#0F172A]/90 border border-gray-800 flex items-center justify-around px-2 relative shadow-lg transition-all duration-200",
+                    hideLabels ? "h-12 py-1" : "h-16"
+                  )}>
                     {(() => {
                       const SHORTCUT_METADATA_PREVIEW: Record<string, { label: string; icon: any; color: string }> = {
                         'home': { label: 'Home', icon: Home, color: 'text-blue-500' },
@@ -1884,16 +1915,19 @@ export default function SettingsPage() {
 
                         if (isAddTx) {
                           return (
-                            <div key={id} className="flex flex-col items-center justify-center relative -top-3.5">
+                            <div key={id} className={cn("flex flex-col items-center justify-center relative", hideLabels ? "-top-2" : "-top-3.5")}>
                               <div className={cn(
-                                "w-10 h-10 rounded-full flex items-center justify-center text-white border-2 animate-pulse",
+                                "rounded-full flex items-center justify-center text-white border-2 animate-pulse transition-all",
+                                hideLabels ? "w-9 h-9" : "w-10 h-10",
                                 active 
                                   ? "bg-gradient-to-tr from-emerald-500 to-teal-600 border-emerald-400 shadow-lg shadow-emerald-500/20" 
                                   : "bg-gradient-to-tr from-blue-600 to-indigo-600 border-[#0F172A] shadow-md shadow-blue-500/10"
                               )}>
-                                <Plus className="h-5 w-5" />
+                                <Plus className={hideLabels ? "h-4 w-4" : "h-5 w-5"} />
                               </div>
-                              <span className="text-[8px] font-bold text-gray-400 mt-0.5">{item.label}</span>
+                              {!hideLabels && (
+                                <span className="text-[8px] font-bold text-gray-400 mt-0.5">{item.label}</span>
+                              )}
                             </div>
                           );
                         }
@@ -1902,12 +1936,18 @@ export default function SettingsPage() {
                           <div 
                             key={id} 
                             className={cn(
-                              "flex flex-col items-center justify-center flex-1 py-1 gap-0.5",
+                              "flex flex-col items-center justify-center flex-1 transition-all",
+                              hideLabels ? "py-1 gap-0" : "py-1 gap-0.5",
                               active ? cn(item.color, "font-bold scale-105") : "text-gray-400"
                             )}
                           >
-                            <Icon className="h-4.5 w-4.5" />
-                            <span className="text-[8px] tracking-tight">{item.label}</span>
+                            <Icon className={hideLabels ? "h-5 w-5" : "h-4.5 w-4.5"} />
+                            {!hideLabels && (
+                              <span className="text-[8px] tracking-tight">{item.label}</span>
+                            )}
+                            {hideLabels && active && (
+                              <span className="w-1 h-1 rounded-full bg-current mt-0.5" />
+                            )}
                           </div>
                         );
                       });

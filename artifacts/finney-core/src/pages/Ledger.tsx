@@ -6,7 +6,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useState, useMemo, useEffect, useCallback } from 'react';
 import { db, type LedgerTransaction, type LedgerSplit, type LedgerRecurringTransaction } from '@/lib/db';
 import { formatCurrency } from '@/lib/csvUtils';
-import { Plus, Pencil, Trash2, ReceiptText, ArrowRightLeft, Search, Filter, ChevronDown, ChevronUp, ArrowUpDown, SlidersHorizontal, X, Check, ChevronsUpDown, Copy, Undo2, Download, Tags, Clock, PieChart, Table, LayoutGrid, RefreshCw, FileText } from 'lucide-react';
+import { Plus, Pencil, Trash2, ReceiptText, ArrowRightLeft, Search, Filter, ChevronDown, ChevronUp, ArrowUpDown, SlidersHorizontal, X, Check, ChevronsUpDown, Copy, Undo2, Download, Tags, Clock, PieChart, Table, LayoutGrid, RefreshCw, FileText, Scale, Upload, Rows3 } from 'lucide-react';
 import { Link, useLocation } from 'wouter';
 import { exportCSV } from '@/lib/exportUtils';
 import { Button } from '@/components/ui/button';
@@ -32,6 +32,7 @@ import { LedgerReconcileDialog } from '@/components/ledger/LedgerReconcileDialog
 import { UndoBanner } from '@/components/UndoBanner';
 import { usePrivacy } from '@/contexts/PrivacyContext';
 import { useDensity } from '@/contexts/DensityContext';
+import { useMobileNavPreferences } from '@/hooks/useMobileNavPreferences';
 import { TableSkeleton } from '@/components/skeletons/FintechSkeletons';
 import { TransactionInspectorDrawer, type InspectableTransaction } from '@/components/TransactionInspectorDrawer';
 import { FloatingSelectionBar } from '@/components/FloatingSelectionBar';
@@ -137,6 +138,7 @@ export default function Ledger() {
 
   // Grid density and side inspector
   const { density, setDensity } = useDensity();
+  const { hideLabels } = useMobileNavPreferences();
   const [inspectingTx, setInspectingTx] = useState<InspectableTransaction | null>(null);
 
   const [location, setLocation] = useLocation();
@@ -1763,11 +1765,12 @@ export default function Ledger() {
           </div>
           <p className="text-muted-foreground text-sm">All transactions across your accounts</p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
           {lastMutation && (
-            <Button size="sm" variant="outline" onClick={handleUndo} className="border-amber-500 text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/20 flex items-center gap-1.5">
+            <Button size="sm" variant="outline" onClick={handleUndo} className="h-8 px-2 sm:px-2.5 text-xs border-amber-500 text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/20 flex items-center gap-1.5">
               <Undo2 className="h-3.5 w-3.5" />
-              Undo Last ({lastMutation.type})
+              <span className="hidden sm:inline">Undo Last ({lastMutation.type})</span>
+              <span className="sm:hidden">Undo</span>
             </Button>
           )}
 
@@ -1775,31 +1778,41 @@ export default function Ledger() {
           {viewMode === 'transactions' ? (
             <>
               {(accountFilter === 'all' || hasEditAccessForAccount(accountFilter)) && (
-                <Button onClick={openNew} size="sm" className="bg-primary hover:bg-primary/95 text-primary-foreground font-semibold flex items-center gap-1">
-                  <Plus className="h-4 w-4" /> Add Transaction
+                <Button onClick={openNew} size="sm" className="h-8 px-2.5 text-xs bg-primary hover:bg-primary/95 text-primary-foreground font-semibold flex items-center gap-1.5">
+                  <Plus className="h-4 w-4" />
+                  <span className="hidden sm:inline">Add Transaction</span>
+                  <span className="sm:hidden">Add</span>
                 </Button>
               )}
 
               {(accountFilter === 'all' || hasEditAccessForAccount(accountFilter)) && (
-                <Button size="sm" variant="outline" asChild>
-                  <Link href={`/import-expenses${accountFilter !== 'all' ? `?account=${encodeURIComponent(accountFilter)}` : ''}`}>Import Transactions</Link>
+                <Button size="sm" variant="outline" asChild className="h-8 px-2 sm:px-2.5 text-xs">
+                  <Link href={`/import-expenses${accountFilter !== 'all' ? `?account=${encodeURIComponent(accountFilter)}` : ''}`}>
+                    <Upload className="h-3.5 w-3.5 sm:mr-1" />
+                    <span className="hidden sm:inline">Import Transactions</span>
+                    <span className="sm:hidden">Import</span>
+                  </Link>
                 </Button>
               )}
 
               <Button
                 size="sm"
                 variant="outline"
+                className="h-8 px-2 sm:px-2.5 text-xs"
                 onClick={() => setReconcileOpen(true)}
                 disabled={accountFilter === 'all' || !hasEditAccessForAccount(accountFilter)}
                 title={accountFilter === 'all' ? "Select a single account to reconcile" : !hasEditAccessForAccount(accountFilter) ? "You do not have permission to reconcile this account" : "Reconcile account"}
               >
-                Reconcile
+                <Scale className="h-3.5 w-3.5 sm:mr-1" />
+                <span className="hidden sm:inline">Reconcile</span>
               </Button>
             </>
           ) : (
             (accountFilter === 'all' || hasEditAccessForAccount(accountFilter)) && (
-              <Button onClick={openNewRecurring} size="sm" className="bg-primary hover:bg-primary/95 text-primary-foreground font-semibold flex items-center gap-1">
-                <Plus className="h-4 w-4" /> Add Schedule
+              <Button onClick={openNewRecurring} size="sm" className="h-8 px-2.5 text-xs bg-primary hover:bg-primary/95 text-primary-foreground font-semibold flex items-center gap-1.5">
+                <Plus className="h-4 w-4" />
+                <span className="hidden sm:inline">Add Schedule</span>
+                <span className="sm:hidden">Add</span>
               </Button>
             )
           )}
@@ -1807,8 +1820,10 @@ export default function Ledger() {
           {/* Utilities Dropdown */}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button size="sm" variant="outline" className="flex items-center gap-1">
-                Utilities <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
+              <Button size="sm" variant="outline" className="h-8 px-2 sm:px-2.5 text-xs flex items-center gap-1">
+                <SlidersHorizontal className="h-3.5 w-3.5 sm:mr-1" />
+                <span className="hidden sm:inline">Utilities</span>
+                <ChevronDown className="h-3 w-3 text-muted-foreground" />
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-56">
@@ -1841,12 +1856,12 @@ export default function Ledger() {
             </DropdownMenuContent>
           </DropdownMenu>
 
-          {/* Density Toggle Button (Universal) */}
+          {/* Universal Density Toggle */}
           <Button
             variant="outline"
             size="sm"
             className={cn(
-              "h-8 px-2.5 gap-1.5 text-xs rounded-md transition-all cursor-pointer",
+              "h-8 px-2 sm:px-2.5 gap-1 text-xs rounded-md transition-all cursor-pointer",
               density === 'compact'
                 ? "bg-primary/10 text-primary font-semibold border-primary/40"
                 : "text-muted-foreground hover:bg-muted"
@@ -1854,9 +1869,10 @@ export default function Ledger() {
             onClick={() => setDensity(density === 'compact' ? 'standard' : 'compact')}
             title={density === 'compact' ? "Switch to standard row height (44px)" : "Switch to compact row height (28px)"}
           >
-            <span className="text-muted-foreground text-[10px] uppercase font-bold tracking-tight">Density:</span>
-            <span className="font-mono text-xs font-semibold">
-              {density === 'compact' ? 'Compact' : 'Standard'}
+            <Rows3 className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline text-muted-foreground text-[10px] uppercase font-bold tracking-tight">Density:</span>
+            <span className="font-mono text-xs font-semibold capitalize">
+              {density}
             </span>
           </Button>
         </div>
@@ -2052,57 +2068,67 @@ export default function Ledger() {
           )}
           
           {/* Mobile view controls */}
-          <div className="flex md:hidden items-center justify-between bg-muted/40 p-2 rounded-lg border border-border/80 text-xs mb-3 shadow-xs">
-            <span className="font-semibold text-muted-foreground ml-1">View Options</span>
-            <div className="flex items-center gap-1.5">
+          <div className="flex md:hidden items-center justify-between bg-muted/40 p-1.5 sm:p-2 rounded-lg border border-border/80 text-xs mb-3 shadow-xs gap-1">
+            <span className="font-semibold text-muted-foreground text-[11px] ml-1 shrink-0">
+              {hideLabels ? "View" : "View Options"}
+            </span>
+            <div className="flex items-center gap-1 shrink-0">
               <Button
                 variant="ghost"
                 size="sm"
                 className={cn(
-                  "h-8 px-2.5 gap-1 text-xs rounded-md transition-all",
+                  "h-7.5 rounded-md transition-all active:scale-95",
+                  hideLabels ? "w-8 p-0 flex items-center justify-center" : "px-2 gap-1 text-xs",
                   showMobileStats 
-                    ? "bg-primary/10 text-primary hover:bg-primary/20 dark:bg-primary/20 dark:text-primary-foreground" 
+                    ? "bg-primary/10 text-primary hover:bg-primary/20 dark:bg-primary/20 dark:text-primary-foreground font-semibold" 
                     : "text-muted-foreground hover:bg-muted"
                 )}
                 onClick={() => setShowMobileStats(!showMobileStats)}
                 title="Toggle summary cards"
+                aria-label="Toggle Stats"
               >
                 <PieChart className="h-3.5 w-3.5" />
-                <span>Stats</span>
+                {!hideLabels && <span>Stats</span>}
               </Button>
 
               <Button
                 variant="ghost"
                 size="sm"
                 className={cn(
-                  "h-8 px-2.5 gap-1 text-xs rounded-md transition-all",
+                  "h-7.5 rounded-md transition-all active:scale-95",
+                  hideLabels ? "w-8 p-0 flex items-center justify-center" : "px-2 gap-1 text-xs",
                   showMobileFilters 
-                    ? "bg-primary/10 text-primary hover:bg-primary/20 dark:bg-primary/20 dark:text-primary-foreground" 
+                    ? "bg-primary/10 text-primary hover:bg-primary/20 dark:bg-primary/20 dark:text-primary-foreground font-semibold" 
                     : "text-muted-foreground hover:bg-muted"
                 )}
                 onClick={() => setShowMobileFilters(!showMobileFilters)}
                 title="Toggle search and filters"
+                aria-label="Toggle Filters"
               >
                 <Filter className="h-3.5 w-3.5" />
-                <span>Filters</span>
+                {!hideLabels && <span>Filters</span>}
               </Button>
 
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-8 px-2.5 gap-1 text-xs rounded-md transition-all text-muted-foreground hover:bg-muted"
+                className={cn(
+                  "h-7.5 rounded-md transition-all text-muted-foreground hover:bg-muted active:scale-95",
+                  hideLabels ? "w-8 p-0 flex items-center justify-center" : "px-2 gap-1 text-xs"
+                )}
                 onClick={() => setMobileViewMode(mobileViewMode === 'cards' ? 'table' : 'cards')}
                 title={mobileViewMode === 'cards' ? "Switch to Table view" : "Switch to Cards view"}
+                aria-label="Toggle Table or Cards view"
               >
                 {mobileViewMode === 'cards' ? (
                   <>
                     <Table className="h-3.5 w-3.5" />
-                    <span>Table</span>
+                    {!hideLabels && <span>Table</span>}
                   </>
                 ) : (
                   <>
                     <LayoutGrid className="h-3.5 w-3.5" />
-                    <span>Cards</span>
+                    {!hideLabels && <span>Cards</span>}
                   </>
                 )}
               </Button>
@@ -2111,17 +2137,22 @@ export default function Ledger() {
                 variant="ghost"
                 size="sm"
                 className={cn(
-                  "h-8 px-2.5 gap-1.5 text-xs rounded-md transition-all cursor-pointer",
+                  "h-7.5 rounded-md transition-all cursor-pointer active:scale-95",
+                  hideLabels ? "w-8 p-0 flex items-center justify-center" : "px-2 gap-1 text-xs",
                   density === 'compact'
                     ? "bg-primary/10 text-primary font-semibold"
                     : "text-muted-foreground hover:bg-muted"
                 )}
                 onClick={() => setDensity(density === 'compact' ? 'standard' : 'compact')}
                 title={density === 'compact' ? "Switch to standard row height (44px)" : "Switch to compact row height (28px)"}
+                aria-label="Toggle Table Density"
               >
-                <span className="font-mono text-[10px] uppercase font-bold tracking-tight">
-                  {density === 'compact' ? 'Compact' : 'Standard'}
-                </span>
+                <Rows3 className="h-3.5 w-3.5" />
+                {!hideLabels && (
+                  <span className="font-mono text-[10px] uppercase font-bold tracking-tight">
+                    {density === 'compact' ? 'Compact' : 'Standard'}
+                  </span>
+                )}
               </Button>
             </div>
           </div>

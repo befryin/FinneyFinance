@@ -206,6 +206,12 @@
                 linear-gradient(to bottom right, rgba(99, 102, 241, 0.25), rgba(16, 185, 129, 0.15), transparent) border-box;
     border: 1px solid transparent;
   }
+  .btn-mobile-compact {
+    @apply h-8 px-2.5 text-xs font-semibold rounded-lg active:scale-95 transition-all;
+  }
+  .btn-mobile-icon {
+    @apply h-8 w-8 p-0 flex items-center justify-center rounded-lg active:scale-95 transition-all;
+  }
 }
 
 .hide-scrollbar::-webkit-scrollbar { display: none; }

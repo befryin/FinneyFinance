@@ -1458,7 +1458,7 @@ export default function Holdings() {
 
   return (
     <div className="p-4 sm:p-6 space-y-4 sm:space-y-5">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex items-center justify-between gap-3">
         <div className="flex flex-col gap-0.5">
           <div className="flex items-center gap-2">
             <h1 className="text-xl sm:text-2xl font-bold">Holdings</h1>
@@ -1483,13 +1483,14 @@ export default function Holdings() {
               <Hash className="h-3.5 w-3.5" />
             </button>
           </div>
-          <p className="text-muted-foreground text-sm">Book value vs. market value across all accounts</p>
+          <p className="text-muted-foreground text-xs sm:text-sm">Book value vs. market value across all accounts</p>
         </div>
-        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
-          {timeAgo && <span className="text-xs text-muted-foreground whitespace-nowrap">Refreshed {timeAgo}</span>}
-          <Button variant="outline" size="sm" onClick={handleRefresh} disabled={refreshing} data-testid="button-refresh-holdings" className="w-full sm:w-auto">
-            <RefreshCw className={cn('h-3.5 w-3.5 mr-1.5', refreshing && 'animate-spin')} />
-            Refresh Prices
+        <div className="flex items-center gap-2 shrink-0">
+          {timeAgo && <span className="hidden sm:inline text-xs text-muted-foreground whitespace-nowrap">Refreshed {timeAgo}</span>}
+          <Button variant="outline" size="sm" onClick={handleRefresh} disabled={refreshing} data-testid="button-refresh-holdings" className="h-8 px-2.5 text-xs font-semibold shrink-0">
+            <RefreshCw className={cn('h-3.5 w-3.5 sm:mr-1.5', refreshing && 'animate-spin')} />
+            <span className="hidden sm:inline">Refresh Prices</span>
+            <span className="sm:hidden">Refresh</span>
           </Button>
         </div>
       </div>

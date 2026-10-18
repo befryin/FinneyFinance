@@ -1,5 +1,5 @@
 import { Link, useLocation } from 'wouter';
-import { ChevronRight, ChevronLeft, LogOut, Menu, X, Home, Search, Plus, PieChart, Landmark, Tag, Briefcase, ClipboardList, TrendingUp, BarChart, Cog } from 'lucide-react';
+import { ChevronRight, ChevronLeft, LogOut, Menu, X, Home, Search, Plus, PieChart, Landmark, Tag, Briefcase, ClipboardList, TrendingUp, BarChart, Cog, History } from 'lucide-react';
 import React, { useState, Fragment } from 'react';
 import { cn } from '@/lib/utils';
 import { APP_NAME } from '@/config';
@@ -8,6 +8,7 @@ import { useAppSettings } from '../hooks/useFinanceData';
 import { DEFAULT_MENU_CONFIG, type MenuItem, type MenuSection } from '../lib/defaultMenu';
 import { getMdiIconPath } from '@/lib/mdiIcons';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
+import { AuditTrailModal } from '@/components/AuditTrailModal';
 
 function MdiIcon({ name, className }: { name: string; className?: string }) {
   const path = getMdiIconPath(name);
@@ -22,6 +23,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   const [location] = useLocation();
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [isMobileOpen, setIsMobileOpen] = useState(false);
+  const [isAuditOpen, setIsAuditOpen] = useState(false);
   const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
   const { logout, user } = useAuth();
 
@@ -188,6 +190,16 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             <div className="px-4 py-4 border-t border-sidebar-border/50 bg-sidebar-accent/10 flex flex-col gap-3">
               <button
                 onClick={() => {
+                  setIsAuditOpen(true);
+                  setIsMobileOpen(false);
+                }}
+                className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all duration-300 text-sidebar-foreground/60 hover:text-sidebar-foreground hover:bg-sidebar-accent/30"
+              >
+                <History className="h-4 w-4 shrink-0" />
+                <span>Activity & Audit</span>
+              </button>
+              <button
+                onClick={() => {
                   logout();
                   setIsMobileOpen(false);
                 }}
@@ -234,27 +246,51 @@ export default function Layout({ children }: { children: React.ReactNode }) {
         </nav>
         <div className="px-4 py-4 border-t border-sidebar-border/50 bg-sidebar-accent/10 flex flex-col gap-4">
           {isSidebarCollapsed ? (
-            <Tooltip delayDuration={0}>
-              <TooltipTrigger asChild>
-                <button
-                  onClick={() => logout()}
-                  className="flex items-center justify-center px-3 py-2.5 rounded-lg text-sm font-medium transition-all duration-300 text-sidebar-foreground/60 hover:text-rose-500 hover:bg-rose-500/10"
-                >
-                  <LogOut className="h-4 w-4 shrink-0" />
-                </button>
-              </TooltipTrigger>
-              <TooltipContent side="right" sideOffset={16} className="font-semibold">
-                Log Out
-              </TooltipContent>
-            </Tooltip>
+            <>
+              <Tooltip delayDuration={0}>
+                <TooltipTrigger asChild>
+                  <button
+                    onClick={() => setIsAuditOpen(true)}
+                    className="flex items-center justify-center px-3 py-2 rounded-lg text-sm font-medium transition-all duration-300 text-sidebar-foreground/60 hover:text-sidebar-foreground hover:bg-sidebar-accent/50"
+                  >
+                    <History className="h-4 w-4 shrink-0" />
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent side="right" sideOffset={16} className="font-semibold">
+                  Activity & Audit Trail
+                </TooltipContent>
+              </Tooltip>
+              <Tooltip delayDuration={0}>
+                <TooltipTrigger asChild>
+                  <button
+                    onClick={() => logout()}
+                    className="flex items-center justify-center px-3 py-2 rounded-lg text-sm font-medium transition-all duration-300 text-sidebar-foreground/60 hover:text-rose-500 hover:bg-rose-500/10"
+                  >
+                    <LogOut className="h-4 w-4 shrink-0" />
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent side="right" sideOffset={16} className="font-semibold">
+                  Log Out
+                </TooltipContent>
+              </Tooltip>
+            </>
           ) : (
-            <button
-              onClick={() => logout()}
-              className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all duration-300 text-sidebar-foreground/60 hover:text-rose-500 hover:bg-rose-500/10"
-            >
-              <LogOut className="h-4 w-4 shrink-0" />
-              <span>Log Out</span>
-            </button>
+            <>
+              <button
+                onClick={() => setIsAuditOpen(true)}
+                className="flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-300 text-sidebar-foreground/60 hover:text-sidebar-foreground hover:bg-sidebar-accent/50"
+              >
+                <History className="h-4 w-4 shrink-0" />
+                <span>Activity & Audit</span>
+              </button>
+              <button
+                onClick={() => logout()}
+                className="flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-300 text-sidebar-foreground/60 hover:text-rose-500 hover:bg-rose-500/10"
+              >
+                <LogOut className="h-4 w-4 shrink-0" />
+                <span>Log Out</span>
+              </button>
+            </>
           )}
           {!isSidebarCollapsed && (
             <div className="flex flex-col items-center justify-center px-2 gap-1">
@@ -359,6 +395,8 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           })()}
         </div>
       )}
+
+      <AuditTrailModal open={isAuditOpen} onOpenChange={setIsAuditOpen} />
     </div>
     </TooltipProvider>
   );

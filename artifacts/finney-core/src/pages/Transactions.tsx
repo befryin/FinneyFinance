@@ -1,5 +1,4 @@
 import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useTransactionTypes, useAssetCategories, useAccountPermissions } from '../hooks/useFinanceData';
-import { fetchQuotes, searchSymbols } from '../lib/marketData';
 import { useFormDraft } from '../hooks/useFormDraft';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState, useMemo, useEffect, useCallback } from 'react';
@@ -23,28 +22,32 @@ import { useToast } from '@/hooks/use-toast';
 import { cn, isFutureDate, hasEditAccessForAccount as hasEditAccess } from '@/lib/utils';
 import { SearchableSelect } from '@/components/SearchableSelect';
 import { MultiSelect } from '@/components/MultiSelect';
+import { TransactionFilters } from '@/components/transactions/TransactionFilters';
+import { TransactionBulkDialogs } from '@/components/transactions/TransactionBulkDialogs';
+import { TransactionDialog, type TxForm } from '@/components/transactions/TransactionDialog';
+import { UndoBanner } from '@/components/UndoBanner';
 
 const TYPE_COLORS: Record<string, string> = {
-  Buy: 'bg-blue-100 text-blue-700', Sell: 'bg-rose-100 text-rose-700',
-  Dividend: 'bg-emerald-100 text-emerald-700', Interest: 'bg-emerald-100 text-emerald-700',
-  currency_conversion: 'bg-purple-100 text-purple-700',
-  'Currency Conversion': 'bg-purple-100 text-purple-700',
-  Contribution: 'bg-violet-100 text-violet-700', Withdrawal: 'bg-orange-100 text-orange-700',
-  Distribution: 'bg-amber-100 text-amber-700', 'Return of Capital': 'bg-gray-100 text-gray-700',
-  'Capital Gain Distribution': 'bg-yellow-100 text-yellow-700', Fee: 'bg-red-100 text-red-700',
-  'Reinvested Dividend': 'bg-teal-100 text-teal-700',
-  'Transfer In': 'bg-cyan-100 text-cyan-700', 'Transfer Out': 'bg-pink-100 text-pink-700',
-  Cash: 'bg-green-100 text-green-700',
-  'Stock Lending': 'bg-amber-100 text-amber-700',
+  Buy: 'bg-blue-100 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800/40',
+  Sell: 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800/40',
+  Dividend: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800/40',
+  Interest: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800/40',
+  currency_conversion: 'bg-purple-100 text-purple-700 dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-800/40',
+  'Currency Conversion': 'bg-purple-100 text-purple-700 dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-800/40',
+  Contribution: 'bg-violet-100 text-violet-700 dark:bg-violet-950/60 dark:text-violet-300 dark:border-violet-800/40',
+  Withdrawal: 'bg-orange-100 text-orange-700 dark:bg-orange-950/60 dark:text-orange-300 dark:border-orange-800/40',
+  Distribution: 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800/40',
+  'Return of Capital': 'bg-gray-100 text-gray-700 dark:bg-zinc-800 dark:text-zinc-300 dark:border-zinc-700',
+  'Capital Gain Distribution': 'bg-yellow-100 text-yellow-700 dark:bg-yellow-950/60 dark:text-yellow-300 dark:border-yellow-800/40',
+  Fee: 'bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300 dark:border-red-800/40',
+  'Reinvested Dividend': 'bg-teal-100 text-teal-700 dark:bg-teal-950/60 dark:text-teal-300 dark:border-teal-800/40',
+  'Transfer In': 'bg-cyan-100 text-cyan-700 dark:bg-cyan-950/60 dark:text-cyan-300 dark:border-cyan-800/40',
+  'Transfer Out': 'bg-pink-100 text-pink-700 dark:bg-pink-950/60 dark:text-pink-300 dark:border-pink-800/40',
+  Cash: 'bg-green-100 text-green-700 dark:bg-green-950/60 dark:text-green-300 dark:border-green-800/40',
+  'Stock Lending': 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800/40',
 };
 
 const PAGE_SIZE = 50;
-
-type TxForm = Omit<Transaction, 'id' | 'createdAt'> & { 
-  id?: string;
-  transferAccountId?: string;
-  transferTransactionId?: string;
-};
 
 const blankForm = (): TxForm => ({
   accountId: '', securityId: '', date: new Date().toISOString().split('T')[0],
@@ -174,58 +177,6 @@ export default function Transactions() {
 
   const secMap = useMemo(() => new Map((securities || []).map(s => [s.id, s])), [securities]);
   const acctMap = useMemo(() => new Map((accounts || []).map(a => [a.id, a])), [accounts]);
-
-  // Add custom security dialog state
-  const [newSecDialog, setNewSecDialog] = useState<{ open: boolean; symbol: string } | null>(null);
-  const [newSecName, setNewSecName] = useState('');
-  const [newSecCurrency, setNewSecCurrency] = useState<'CAD' | 'USD'>('USD');
-  const [newSecType, setNewSecType] = useState<'Stock' | 'ETF' | 'Mutual Fund' | 'Bond' | 'GIC' | 'Cash' | 'Other'>('ETF');
-  const [isFetchingQuote, setIsFetchingQuote] = useState(false);
-  const [isSavingNewSec, setIsSavingNewSec] = useState(false);
-
-  useEffect(() => {
-    if (newSecDialog?.open && newSecDialog.symbol) {
-      const cleanSymbol = newSecDialog.symbol.trim().toUpperCase();
-      setNewSecName(cleanSymbol);
-      setNewSecCurrency(cleanSymbol.endsWith('.TO') ? 'CAD' : 'USD');
-      setNewSecType('ETF');
-      setIsFetchingQuote(true);
-
-      fetchQuotes([cleanSymbol])
-        .then(quotes => {
-          const quote = quotes.find(q => q.symbol.toUpperCase() === cleanSymbol);
-          if (quote && quote.currency) {
-            const cur = quote.currency.toUpperCase();
-            if (cur === 'CAD' || cur === 'USD') {
-              setNewSecCurrency(cur as 'CAD' | 'USD');
-            }
-          }
-        })
-        .catch(err => {
-          console.warn("Failed to auto-fetch Yahoo Quote for security:", err);
-        });
-
-      searchSymbols(cleanSymbol)
-        .then(results => {
-          const res = results.find(r => r.symbol.toUpperCase() === cleanSymbol);
-          if (res) {
-            if (res.shortname) setNewSecName(res.shortname);
-            if (res.type) {
-              const typeLower = res.type.toLowerCase();
-              if (typeLower.includes('equity')) setNewSecType('Stock');
-              else if (typeLower.includes('etf')) setNewSecType('ETF');
-              else if (typeLower.includes('mutualfund')) setNewSecType('Mutual Fund');
-            }
-          }
-        })
-        .catch(err => {
-          console.warn("Failed to search Yahoo symbol info:", err);
-        })
-        .finally(() => {
-          setIsFetchingQuote(false);
-        });
-    }
-  }, [newSecDialog]);
 
   const txTypeOptions = useMemo(() => {
     return dynamicTxTypes.map(t => ({ value: t, label: t }));
@@ -550,7 +501,7 @@ export default function Transactions() {
       ...t, 
       notes: (t as any).description ?? t.notes,
       price: (t as any).pricePerShare ?? t.price
-    });
+    } as unknown as TxForm);
     setDialogOpen(true);
   }
 
@@ -561,7 +512,7 @@ export default function Transactions() {
       notes: (t as any).description ?? t.notes,
       price: (t as any).pricePerShare ?? t.price,
       transferTransactionId: undefined // Clear link to make it independent duplicate unless user links it
-    });
+    } as unknown as TxForm);
     setDialogOpen(true);
     toast({ title: 'Pre-filled for duplication' });
   }
@@ -626,90 +577,6 @@ export default function Transactions() {
       setLastMutation(null);
     } catch (err: any) {
       toast({ title: 'Undo failed', description: err.message, variant: 'destructive' });
-    }
-  }
-
-  function handleAmountChange(val: string) {
-    const amount = parseFloat(val) || 0;
-    setForm(f => {
-      const next = { ...f, amount };
-      if (next.shares && !next.price) next.price = amount / next.shares;
-      else if (next.price && !next.shares) next.shares = amount / next.price;
-      else if (next.shares && next.price) next.price = amount / next.shares;
-      return next;
-    });
-  }
-
-  function handleSharesChange(val: string) {
-    const shares = val ? parseFloat(val) : undefined;
-    setForm(f => {
-      const next = { ...f, shares };
-      if (shares && next.price) next.amount = shares * next.price;
-      else if (shares && next.amount && !next.price) next.price = next.amount / shares;
-      return next;
-    });
-  }
-
-  function handlePriceChange(val: string) {
-    const price = val ? parseFloat(val) : undefined;
-    setForm(f => {
-      const next = { ...f, price };
-      if (price && next.shares) next.amount = next.shares * price;
-      else if (price && next.amount && !next.shares) next.shares = next.amount / price;
-      return next;
-    });
-  }
-
-  async function saveNewSecurity() {
-    if (!newSecDialog?.symbol || !newSecName.trim() || isSavingNewSec) return;
-    setIsSavingNewSec(true);
-    const cleanSymbol = newSecDialog.symbol.trim().toUpperCase();
-    const cleanName = newSecName.trim();
-
-    try {
-      const conflict = securities.find((s: any) => s.symbol.toUpperCase() === cleanSymbol);
-      if (conflict) {
-        setForm(f => ({ ...f, securityId: conflict.id, currency: conflict.currency }));
-        setNewSecDialog(null);
-        toast({ title: "Security already exists", description: `Selected existing entry for ${cleanSymbol}.` });
-        return;
-      }
-
-      const otherCatId = assetCategories.find((c: any) => c.name.toLowerCase() === 'other')?.id || 'other';
-      const newSecId = crypto.randomUUID();
-      const newSec = {
-        id: newSecId,
-        symbol: cleanSymbol,
-        name: cleanName,
-        type: newSecType,
-        currency: newSecCurrency,
-        assetClass: 'Other',
-        assetAllocations: JSON.stringify([{ categoryId: otherCatId, weight: 1.0 }])
-      };
-
-      await db.securities.add(newSec);
-
-      apiFetch(`/finance/securities/${newSecId}/refresh-yahoo-data`, { method: 'POST' })
-        .catch(err => console.warn("Auto Yahoo allocation load failed:", err));
-
-      await queryClient.invalidateQueries({ queryKey: ['securities'] });
-      await queryClient.invalidateQueries({ queryKey: ['prices'] });
-
-      setForm(f => ({ ...f, securityId: newSecId, currency: newSecCurrency }));
-      setNewSecDialog(null);
-
-      toast({
-        title: "Security created",
-        description: `Successfully created ${cleanSymbol} — ${cleanName}`,
-      });
-    } catch (err: any) {
-      toast({
-        title: "Failed to create security",
-        description: err.message,
-        variant: "destructive"
-      });
-    } finally {
-      setIsSavingNewSec(false);
     }
   }
 
@@ -1041,132 +908,52 @@ export default function Transactions() {
       </div>
 
       {/* Filters */}
-      <div className={cn("flex flex-wrap gap-2.5 items-center animate-in fade-in duration-200", !showMobileFilters && "hidden md:flex")}>
-        <div className="relative">
-          <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
-          <Input className="pl-8 w-48 h-8 text-sm" placeholder="Search symbol, name..." data-testid="input-search-transactions" value={search} onChange={e => { setSearch(e.target.value); setPage(0); }} />
-        </div>
-        
-        <Popover>
-          <PopoverTrigger asChild>
-            <Button variant="outline" size="sm" className="h-8 border-dashed">
-              <Filter className="h-3.5 w-3.5 mr-2" />
-              Advanced
-              {(minAmount || maxAmount || startDate || endDate) && (
-                <Badge variant="secondary" className="ml-2 px-1 text-[10px] h-4 leading-none">Active</Badge>
-              )}
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent className="w-80 p-4" align="start">
-            <div className="space-y-4">
-              <h4 className="font-medium text-sm">Advanced Filters</h4>
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <Label className="text-xs">Min Amount</Label>
-                  <Input type="number" className="h-8 text-xs" value={minAmount} onChange={e => setMinAmount(e.target.value)} placeholder="0.00" />
-                </div>
-                <div className="space-y-1">
-                  <Label className="text-xs">Max Amount</Label>
-                  <Input type="number" className="h-8 text-xs" value={maxAmount} onChange={e => setMaxAmount(e.target.value)} placeholder="0.00" />
-                </div>
-                <div className="space-y-1">
-                  <Label className="text-xs">Start Date</Label>
-                  <Input type="date" className="h-8 text-xs" value={startDate} onChange={e => setStartDate(e.target.value)} />
-                </div>
-                <div className="space-y-1">
-                  <Label className="text-xs">End Date</Label>
-                  <Input type="date" className="h-8 text-xs" value={endDate} onChange={e => setEndDate(e.target.value)} />
-                </div>
-              </div>
-              <Button size="sm" variant="outline" className="w-full" onClick={() => { setMinAmount(''); setMaxAmount(''); setStartDate(''); setEndDate(''); }}>
-                Clear Advanced
-              </Button>
-            </div>
-          </PopoverContent>
-        </Popover>
-
-        <div className="w-44">
-          <MultiSelect
-            options={(investmentAccounts || []).map(a => ({ value: a.id, label: a.name }))}
-            value={accountFilter}
-            onValueChange={v => { setAccountFilter(v); setPage(0); }}
-            placeholder="All Accounts"
-          />
-        </div>
-
-        {uniqueOwnerships.length > 0 && (
-          <div className="w-36">
-            <Select value={ownershipFilter} onValueChange={v => { setOwnershipFilter(v); setPage(0); }}>
-              <SelectTrigger className="h-8 text-sm"><SelectValue placeholder="All Ownership" /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All Ownership</SelectItem>
-                {uniqueOwnerships.map(o => (
-                  <SelectItem key={o} value={o}>{o}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-        )}
-
-        <div className="w-48">
-          <MultiSelect
-            options={securityOptions}
-            value={securityFilter}
-            onValueChange={v => { setSecurityFilter(v); setPage(0); }}
-            placeholder="All Securities"
-          />
-        </div>
-
-        <div className="w-40">
-          <MultiSelect
-            options={txTypeOptions}
-            value={typeFilter}
-            onValueChange={v => { setTypeFilter(v); setPage(0); }}
-            placeholder="All Types"
-          />
-        </div>
-
-        <Select value={yearFilter} onValueChange={v => { setYearFilter(v); setPage(0); }}>
-          <SelectTrigger className="w-28 h-8 text-sm" data-testid="select-year-tx-filter"><SelectValue placeholder="All Years" /></SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All Years</SelectItem>
-            {years.map(y => <SelectItem key={y} value={y}>{y}</SelectItem>)}
-          </SelectContent>
-        </Select>
-
-        <Select value={statusFilter} onValueChange={v => { setStatusFilter(v as any); setPage(0); }}>
-          <SelectTrigger className="w-40 h-8 text-sm"><SelectValue placeholder="All Statuses" /></SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All Statuses</SelectItem>
-            <SelectItem value="imported">Imported (Pending Approval)</SelectItem>
-            <SelectItem value="cleared">Approved / Cleared</SelectItem>
-          </SelectContent>
-        </Select>
-
-        {isAnyFilterActive && (
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              setAccountFilter([]);
-              setOwnershipFilter('all');
-              setSecurityFilter([]);
-              setTypeFilter([]);
-              setYearFilter('all');
-              setStatusFilter('all');
-              setMinAmount('');
-              setMaxAmount('');
-              setStartDate('');
-              setEndDate('');
-              setSearch('');
-              setPage(0);
-            }}
-            className="h-8 px-2 text-xs text-muted-foreground hover:text-foreground"
-          >
-            Clear Filters
-          </Button>
-        )}
-      </div>
+      <TransactionFilters
+        search={search}
+        onSearchChange={v => { setSearch(v); setPage(0); }}
+        minAmount={minAmount}
+        onMinAmountChange={setMinAmount}
+        maxAmount={maxAmount}
+        onMaxAmountChange={setMaxAmount}
+        startDate={startDate}
+        onStartDateChange={setStartDate}
+        endDate={endDate}
+        onEndDateChange={setEndDate}
+        onClearAdvanced={() => { setMinAmount(''); setMaxAmount(''); setStartDate(''); setEndDate(''); }}
+        accountFilter={accountFilter}
+        onAccountFilterChange={v => { setAccountFilter(v); setPage(0); }}
+        investmentAccounts={investmentAccounts}
+        ownershipFilter={ownershipFilter}
+        onOwnershipFilterChange={v => { setOwnershipFilter(v); setPage(0); }}
+        uniqueOwnerships={uniqueOwnerships}
+        securityFilter={securityFilter}
+        onSecurityFilterChange={v => { setSecurityFilter(v); setPage(0); }}
+        securityOptions={securityOptions}
+        typeFilter={typeFilter}
+        onTypeFilterChange={v => { setTypeFilter(v); setPage(0); }}
+        txTypeOptions={txTypeOptions}
+        yearFilter={yearFilter}
+        onYearFilterChange={v => { setYearFilter(v); setPage(0); }}
+        years={years}
+        statusFilter={statusFilter}
+        onStatusFilterChange={v => { setStatusFilter(v); setPage(0); }}
+        isAnyFilterActive={!!isAnyFilterActive}
+        onClearAllFilters={() => {
+          setAccountFilter([]);
+          setOwnershipFilter('all');
+          setSecurityFilter([]);
+          setTypeFilter([]);
+          setYearFilter('all');
+          setStatusFilter('all');
+          setMinAmount('');
+          setMaxAmount('');
+          setStartDate('');
+          setEndDate('');
+          setSearch('');
+          setPage(0);
+        }}
+        className={!showMobileFilters ? "hidden md:flex" : undefined}
+      />
 
       <div className="flex flex-col md:flex-row gap-4 items-start md:items-center justify-between mt-4">
         <div className="flex items-center gap-2">
@@ -1446,359 +1233,50 @@ export default function Transactions() {
         </div>
       )}
 
-      {/* Bulk Delete Confirm Dialog */}
-      <Dialog open={bulkDeleteConfirmOpen} onOpenChange={setBulkDeleteConfirmOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Confirm Bulk Delete</DialogTitle>
-          </DialogHeader>
-          <div className="py-2 text-sm text-muted-foreground">
-            Are you sure you want to delete the {selectedIds.size} selected transaction{selectedIds.size !== 1 ? 's' : ''}? This action cannot be undone.
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setBulkDeleteConfirmOpen(false)}>Cancel</Button>
-            <Button variant="destructive" onClick={executeBulkDelete}>Delete</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {/* Bulk Operations Dialogs */}
+      <TransactionBulkDialogs
+        bulkDeleteConfirmOpen={bulkDeleteConfirmOpen}
+        setBulkDeleteConfirmOpen={setBulkDeleteConfirmOpen}
+        selectedCount={selectedIds.size}
+        onExecuteBulkDelete={executeBulkDelete}
+        bulkEditOpen={bulkEditOpen}
+        setBulkEditOpen={setBulkEditOpen}
+        bulkForm={bulkForm}
+        setBulkForm={setBulkForm}
+        investmentAccounts={investmentAccounts}
+        bulkInvestmentAccountOptions={bulkInvestmentAccountOptions}
+        dynamicTxTypes={dynamicTxTypes}
+        securities={securities}
+        onBulkSave={bulkSave}
+      />
 
-      {/* Bulk Edit Dialog */}
-      <Dialog open={bulkEditOpen} onOpenChange={setBulkEditOpen}>
-        <DialogContent className="max-w-[450px] max-h-[90vh] overflow-y-auto">
-          <DialogHeader><DialogTitle>Bulk Edit Transactions</DialogTitle></DialogHeader>
-          <div className="space-y-4 py-2">
-            <div className="space-y-1.5">
-              <Label>Account</Label>
-              {investmentAccounts.length > 5 ? (
-                <SearchableSelect
-                  options={bulkInvestmentAccountOptions}
-                  value={bulkForm.accountId || ''}
-                  onValueChange={v => setBulkForm(f => ({ ...f, accountId: v }))}
-                  placeholder="Leave unchanged"
-                />
-              ) : (
-                <Select value={bulkForm.accountId} onValueChange={v => setBulkForm(f => ({ ...f, accountId: v }))}>
-                  <SelectTrigger><SelectValue placeholder="Leave unchanged" /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="unchanged">— No Change —</SelectItem>
-                    {investmentAccounts.map(a => <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>)}
-                  </SelectContent>
-                </Select>
-              )}
-            </div>
-            <div className="space-y-1.5">
-              <Label>Type</Label>
-              <Select value={bulkForm.type} onValueChange={v => setBulkForm(f => ({ ...f, type: v as any }))}>
-                <SelectTrigger><SelectValue placeholder="Leave unchanged" /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="unchanged">— No Change —</SelectItem>
-                  {dynamicTxTypes.map(t => <SelectItem key={t} value={t}>{t}</SelectItem>)}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1.5">
-              <Label>Date</Label>
-              <Input type="date" value={bulkForm.date || ''} onChange={e => setBulkForm(f => ({ ...f, date: e.target.value }))} />
-              <p className="text-[10px] text-muted-foreground">Leave empty to keep existing dates</p>
-            </div>
-            <div className="space-y-1.5">
-              <Label>Security (Symbol / Name)</Label>
-              <SearchableSelect
-                options={[
-                  { value: 'unchanged', label: '— No Change —' },
-                  { value: 'none', label: 'None (clear security)' },
-                  ...(securities || []).map(s => ({ value: s.id, label: `${s.symbol} — ${s.name}` }))
-                ]}
-                value={bulkForm.securityId || 'unchanged'}
-                onValueChange={v => setBulkForm(f => ({ ...f, securityId: v }))}
-                placeholder="Leave unchanged"
-                searchPlaceholder="Search securities..."
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label>Currency</Label>
-              <Select value={bulkForm.currency} onValueChange={v => setBulkForm(f => ({ ...f, currency: v }))}>
-                <SelectTrigger><SelectValue placeholder="Leave unchanged" /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="unchanged">— No Change —</SelectItem>
-                  <SelectItem value="CAD">CAD</SelectItem>
-                  <SelectItem value="USD">USD</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setBulkEditOpen(false)}>Cancel</Button>
-            <Button onClick={bulkSave}>Apply to {selectedIds.size} items</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {/* Add / Edit Transaction & New Security Dialog */}
+      <TransactionDialog
+        open={dialogOpen}
+        onOpenChange={setDialogOpen}
+        form={form}
+        setForm={setForm}
+        isSaving={isSaving}
+        onSave={saveTx}
+        addAnother={addAnother}
+        setAddAnother={setAddAnother}
+        investmentAccounts={investmentAccounts}
+        dialogInvestmentAccountOptions={dialogInvestmentAccountOptions}
+        allTx={allTx}
+        txTypeOptions={txTypeOptions}
+        securityOptions={securityOptions}
+        securities={securities}
+        typeMap={typeMap}
+      />
 
-      {/* Add/Edit Dialog */}
-      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="max-w-[500px] max-h-[90vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>{form.id ? 'Edit Transaction' : 'New Transaction'}</DialogTitle>
-          </DialogHeader>
-
-          {/* Account Context Visual Highlight Block */}
-          <div className="bg-emerald-500/10 dark:bg-emerald-500/20 border-2 border-emerald-500/30 p-3 rounded-lg space-y-1.5 -mx-1 mt-1">
-            <Label className="text-emerald-700 dark:text-emerald-400 font-bold text-xs uppercase tracking-wider">Account</Label>
-            {investmentAccounts.length > 5 ? (
-              <SearchableSelect
-                options={dialogInvestmentAccountOptions}
-                value={form.accountId}
-                onValueChange={v => setForm(f => {
-                  const recentTx = allTx.find(x => x.accountId === v);
-                  const defaultCurrency = recentTx ? recentTx.currency : 'CAD';
-                  return { ...f, accountId: v, currency: defaultCurrency as any };
-                })}
-                placeholder="Select account"
-                className="font-semibold text-foreground bg-background border-emerald-500/30"
-              />
-            ) : (
-              <Select value={form.accountId} onValueChange={v => setForm(f => {
-                const recentTx = allTx.find(x => x.accountId === v);
-                const defaultCurrency = recentTx ? recentTx.currency : 'CAD';
-                return { ...f, accountId: v, currency: defaultCurrency as any };
-              })}>
-                <SelectTrigger className="font-semibold text-foreground bg-background border-emerald-500/30" data-testid="select-tx-account">
-                  <SelectValue placeholder="Select account" />
-                </SelectTrigger>
-                <SelectContent>
-                  {investmentAccounts.map(a => <SelectItem key={a.id} value={a.id} className="font-semibold">{a.name} ({a.currency})</SelectItem>)}
-                </SelectContent>
-              </Select>
-            )}
-          </div>
-
-          <div className="grid grid-cols-2 gap-3 py-2">
-            <div className="space-y-1.5">
-              <Label>Date</Label>
-              <Input type="date" data-testid="input-tx-date" value={form.date.split('T')[0]} onChange={e => setForm(f => ({ ...f, date: e.target.value }))} />
-            </div>
-            
-            <div className="space-y-1.5">
-              <Label>Transaction Type</Label>
-              <SearchableSelect
-                options={txTypeOptions}
-                value={form.type}
-                onValueChange={v => setForm(f => ({ ...f, type: v as Transaction['type'] }))}
-                placeholder="Select type..."
-                searchPlaceholder="Search type..."
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <Label>{(form.type === 'currency_conversion' || form.type === 'Currency Conversion') ? 'Source Currency (From)' : 'Currency'}</Label>
-              <Select value={form.currency} onValueChange={v => setForm(f => ({ ...f, currency: v as any }))}>
-                <SelectTrigger data-testid="select-tx-currency"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="CAD">CAD</SelectItem>
-                  <SelectItem value="USD">USD</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="space-y-1.5">
-              <Label>{(form.type === 'currency_conversion' || form.type === 'Currency Conversion') ? 'Source Amount' : 'Amount'}</Label>
-              <Input type="number" step="0.01" data-testid="input-tx-amount" value={form.amount} onChange={e => handleAmountChange(e.target.value)} />
-            </div>
-
-            {(form.type === 'currency_conversion' || form.type === 'Currency Conversion') && (
-              <>
-                <div className="space-y-1.5">
-                  <Label>Target Currency (To)</Label>
-                  <Select value={form.targetCurrency} onValueChange={v => setForm(f => ({ ...f, targetCurrency: v as any }))}>
-                    <SelectTrigger data-testid="select-tx-target-currency"><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="CAD">CAD</SelectItem>
-                      <SelectItem value="USD">USD</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-1.5">
-                  <Label>Target Amount (Received)</Label>
-                  <Input type="number" step="0.01" data-testid="input-tx-target-amount" value={form.targetAmount || ''} onChange={e => setForm(f => ({ ...f, targetAmount: parseFloat(e.target.value) || 0 }))} />
-                </div>
-              </>
-            )}
-
-            {(form.type === 'Transfer In' || form.type === 'Transfer Out') && (
-              <div className="col-span-2 space-y-1.5 bg-cyan-500/5 dark:bg-cyan-500/10 border border-cyan-500/20 p-2.5 rounded-md">
-                <Label className="text-cyan-700 dark:text-cyan-400 font-semibold text-xs">Transfer Destination/Source Account</Label>
-                {investmentAccounts.filter(a => a.id !== form.accountId).length > 5 ? (
-                  <SearchableSelect
-                    options={investmentAccounts.filter(a => a.id !== form.accountId).map(a => ({ value: a.id, label: `${a.name} (${a.currency})` }))}
-                    value={form.transferAccountId || ''}
-                    onValueChange={v => setForm(f => ({ ...f, transferAccountId: v }))}
-                    placeholder="Select opposing account"
-                    className="border-cyan-500/30 bg-background"
-                  />
-                ) : (
-                  <Select value={form.transferAccountId || ''} onValueChange={v => setForm(f => ({ ...f, transferAccountId: v }))}>
-                    <SelectTrigger className="border-cyan-500/30 bg-background"><SelectValue placeholder="Select opposing account" /></SelectTrigger>
-                    <SelectContent>
-                      {investmentAccounts.filter(a => a.id !== form.accountId).map(a => (
-                        <SelectItem key={a.id} value={a.id}>{a.name} ({a.currency})</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                )}
-                <p className="text-[10px] text-muted-foreground mt-1">Creating a transfer will automatically create a matching transaction in the target account.</p>
-              </div>
-            )}
-
-            <div className="col-span-2 space-y-1.5">
-              <Label>Security (optional)</Label>
-              <SearchableSelect
-                options={securityOptions}
-                value={form.securityId || ''}
-                onValueChange={v => {
-                  if (v && !securities.some(s => s.id === v)) {
-                    setNewSecDialog({ open: true, symbol: v });
-                  } else {
-                    const secId = v === '' ? undefined : v;
-                    const sec = securities?.find(s => s.id === secId);
-                    setForm(f => ({ ...f, securityId: secId, currency: sec && sec.currency ? (sec.currency as 'CAD'|'USD') : f.currency }));
-                  }
-                }}
-                allowCustom
-                placeholder="Select security (or none)"
-                searchPlaceholder="Search security..."
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <Label>Shares (optional)</Label>
-              <Input type="number" step="0.0001" data-testid="input-tx-shares" value={form.shares ?? ''} onChange={e => handleSharesChange(e.target.value)} />
-            </div>
-            <div className="space-y-1.5">
-              <Label>Price/Share (optional)</Label>
-              <Input type="number" step="0.0001" data-testid="input-tx-price" value={form.price ?? ''} onChange={e => handlePriceChange(e.target.value)} />
-            </div>
-            <div className="space-y-1.5">
-              <Label>Commission (optional)</Label>
-              <Input type="number" step="0.01" data-testid="input-tx-commission" value={form.commission ?? ''} onChange={e => setForm(f => ({ ...f, commission: e.target.value ? parseFloat(e.target.value) : undefined }))} />
-            </div>
-            {form.type !== 'currency_conversion' && form.type !== 'Currency Conversion' && (
-              <div className="space-y-1.5">
-                <Label>Net Amount (Cash Impact)</Label>
-                <Input type="text" disabled value={(() => {
-                  const amt = Math.abs(form.amount || 0);
-                  const c = Math.abs(form.commission || 0);
-                  let net = amt;
-                  const type = form.type || '';
-                  const tDef = typeMap.get(type.toLowerCase());
-                  if (tDef) {
-                    if (tDef.cashImpact === 'decrease') {
-                      net = amt + c;
-                      net = -net;
-                    } else if (tDef.cashImpact === 'increase') {
-                      net = (amt - c);
-                    } else {
-                      net = -c;
-                    }
-                  }
-                  if (!form.amount && !form.commission && form.amount !== 0) return '';
-                  return formatCurrency(net, form.currency as "CAD" | "USD");
-                })()} className="bg-muted text-muted-foreground font-mono text-xs" />
-              </div>
-            )}
-            <div className="space-y-1.5">
-              <Label>Tax Year (optional)</Label>
-              <Input type="number" data-testid="input-tx-taxyear" value={form.taxYear ?? ''} onChange={e => setForm(f => ({ ...f, taxYear: e.target.value ? parseInt(e.target.value) : undefined }))} />
-            </div>
-            <div className="col-span-2 space-y-1.5">
-              <Label>Notes</Label>
-              <Input data-testid="input-tx-notes" value={form.notes || ''} onChange={e => setForm(f => ({ ...f, notes: e.target.value }))} />
-            </div>
-          </div>
-          <DialogFooter className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between w-full border-t pt-4">
-            <div className="flex items-center gap-2">
-              <Checkbox id="add-another" checked={addAnother} onCheckedChange={(checked) => setAddAnother(!!checked)} />
-              <Label htmlFor="add-another" className="text-xs text-muted-foreground select-none cursor-pointer">Add another after saving</Label>
-            </div>
-            <div className="flex gap-2 justify-end w-full sm:w-auto">
-              <Button variant="outline" onClick={() => setDialogOpen(false)} className="flex-1 sm:flex-initial">Cancel</Button>
-              <Button onClick={saveTx} disabled={isSaving} data-testid="button-save-tx" className="flex-1 sm:flex-initial">{isSaving ? 'Saving...' : 'Save'}</Button>
-            </div>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog open={!!newSecDialog?.open} onOpenChange={(o) => !o && setNewSecDialog(null)}>
-        <DialogContent className="max-w-[450px]">
-          <DialogHeader>
-            <DialogTitle>Add New Security</DialogTitle>
-            <p className="text-sm text-muted-foreground">
-              Create a new security configuration. Ticker information will be auto-loaded if available on Yahoo Finance.
-            </p>
-          </DialogHeader>
-          <div className="space-y-4 py-4">
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <Label htmlFor="new-sec-symbol" className="text-xs">Ticker Symbol</Label>
-                <Input
-                  id="new-sec-symbol"
-                  disabled
-                  value={newSecDialog?.symbol || ''}
-                />
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="new-sec-name" className="text-xs">Security Name</Label>
-                <Input
-                  id="new-sec-name"
-                  placeholder={isFetchingQuote ? "Loading quote name..." : "e.g. Manulife US REIT"}
-                  value={newSecName}
-                  onChange={(e) => setNewSecName(e.target.value)}
-                  disabled={isFetchingQuote}
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <Label htmlFor="new-sec-type" className="text-xs">Security Type</Label>
-                <Select value={newSecType} onValueChange={(v: any) => setNewSecType(v)}>
-                  <SelectTrigger id="new-sec-type">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="Stock">Stock</SelectItem>
-                    <SelectItem value="ETF">ETF</SelectItem>
-                    <SelectItem value="Mutual Fund">Mutual Fund</SelectItem>
-                    <SelectItem value="Bond">Bond</SelectItem>
-                    <SelectItem value="GIC">GIC</SelectItem>
-                    <SelectItem value="Other">Other</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="new-sec-currency" className="text-xs">Currency</Label>
-                <Select value={newSecCurrency} onValueChange={(v: any) => setNewSecCurrency(v)}>
-                  <SelectTrigger id="new-sec-currency">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="CAD">CAD</SelectItem>
-                    <SelectItem value="USD">USD</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-            <p className="text-[10px] text-muted-foreground mt-2">
-              Note: This will automatically allocate 100% of the asset distribution to the "Other" category. You can modify allocations later on the Settings or Target Allocation pages.
-            </p>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setNewSecDialog(null)}>Cancel</Button>
-            <Button onClick={saveNewSecurity} disabled={isSavingNewSec || isFetchingQuote || !newSecName.trim()}>
-              {isSavingNewSec ? "Saving..." : "Add Security"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {/* Floating Undo Banner */}
+      {lastMutation && (
+        <UndoBanner
+          label={`Transaction ${lastMutation.type}`}
+          onUndo={handleUndo}
+          onDismiss={() => setLastMutation(null)}
+        />
+      )}
     </div>
   );
 }

@@ -26,19 +26,10 @@ import { SearchableSelect } from '@/components/SearchableSelect';
 import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet';
 import Categories from '@/pages/Categories';
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu';
-
-type SplitForm = { categoryId: string; amount: number; memo: string; accountId?: string };
-type TransactionForm = {
-  accountId: string;
-  date: string;
-  payee: string;
-  amount: number;
-  categoryId: string; // 'split' if it's a split, 'transfer' if it's a transfer
-  transferAccountId: string;
-  memo: string;
-  status: 'cleared' | 'pending' | 'reconciled' | 'imported';
-  splits: SplitForm[];
-};
+import { LedgerFilters } from '@/components/ledger/LedgerFilters';
+import { LedgerTransactionDialog, type SplitForm, type TransactionForm } from '@/components/ledger/LedgerTransactionDialog';
+import { LedgerReconcileDialog } from '@/components/ledger/LedgerReconcileDialog';
+import { UndoBanner } from '@/components/UndoBanner';
 
 const defaultTxForm: TransactionForm = {
   accountId: '', date: new Date().toISOString().split('T')[0], payee: '', amount: 0,
@@ -2044,358 +2035,66 @@ export default function Ledger() {
             </div>
           </div>
 
-          <div className={cn("space-y-3 bg-card p-3 rounded-lg border shadow-sm", !showMobileFilters && "hidden md:block")}>
-        <div className="flex flex-wrap gap-3 items-center">
-          <div className="relative flex-1 min-w-[200px]">
-            <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-            <Input 
-              id="ledger-search-input"
-              placeholder="Search payee or memo..." 
-              className="pl-8 h-9 text-sm" 
-              value={searchTerm} 
-              onChange={(e) => { setSearchTerm(e.target.value); setPage(0); }} 
-            />
-          </div>
-          
-          {bankingAccounts.length > 5 ? (
-            <SearchableSelect
-              options={filterAccountOptions}
-              value={accountFilter}
-              onValueChange={v => { setAccountFilter(v); setPage(0); }}
-              placeholder="All Accounts"
-              className="w-[180px] h-9 text-sm"
-            />
-          ) : (
-            <Select value={accountFilter} onValueChange={v => { setAccountFilter(v); setPage(0); }}>
-              <SelectTrigger className="w-[180px] h-9 text-sm">
-                <SelectValue placeholder="All Accounts" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All Accounts</SelectItem>
-                {bankingAccounts.map(a => (
-                  <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          )}
-
-          {uniqueOwnerships.length > 0 && (
-            <Select value={ownershipFilter} onValueChange={v => { setOwnershipFilter(v); setPage(0); }}>
-              <SelectTrigger className="w-[140px] h-9 text-sm">
-                <SelectValue placeholder="All Ownership" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All Ownership</SelectItem>
-                {uniqueOwnerships.map(o => (
-                  <SelectItem key={o} value={o}>{o}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          )}
-
-          <Select value={yearFilter} onValueChange={v => { setYearFilter(v); setPage(0); }}>
-            <SelectTrigger className="w-[120px] h-9 text-sm">
-              <SelectValue placeholder="All Years" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All Years</SelectItem>
-              {uniqueYears.map(y => (
-                <SelectItem key={y} value={y}>{y}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          
-          <div className="flex items-center gap-1">
-            <Popover open={categoryOpen} onOpenChange={setCategoryOpen}>
-              <PopoverTrigger asChild>
-                <Button
-                  variant="outline"
-                  role="combobox"
-                  aria-expanded={categoryOpen}
-                  className="w-[180px] h-9 justify-between text-left font-normal text-sm"
-                >
-                  <span className="truncate">
-                    {categoryFilter === 'all'
-                      ? 'All Categories'
-                      : categoryFilter === 'uncategorized'
-                        ? 'Uncategorized'
-                        : categoryFilter === 'split'
-                          ? 'Split'
-                          : categoryFilter === 'transfer'
-                            ? 'Transfer'
-                            : categories.find(c => c.id === categoryFilter)
-                              ? (() => {
-                                  const c = categories.find(c => c.id === categoryFilter)!;
-                                  return c.group === c.name ? c.name : `${c.group}:${c.name}`;
-                                })()
-                              : 'All Categories'}
-                  </span>
-                  <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent className="w-[200px] p-0 resize overflow-hidden min-h-[200px] h-[350px] max-h-[80vh] flex flex-col" align="start">
-                <Command className="flex-1 flex flex-col h-full overflow-hidden">
-                  <CommandInput placeholder="Search categories..." />
-                  <CommandList className="max-h-none flex-1">
-                    <CommandEmpty>No category found.</CommandEmpty>
-                    <CommandGroup className="overflow-y-auto">
-                      <CommandItem
-                        value="all"
-                        onSelect={() => {
-                          setCategoryFilter('all');
-                          setPage(0);
-                          setCategoryOpen(false);
-                        }}
-                      >
-                        <Check
-                          className={cn(
-                            "mr-2 h-4 w-4",
-                            categoryFilter === 'all' ? "opacity-100" : "opacity-0"
-                          )}
-                        />
-                        All Categories
-                      </CommandItem>
-                      <CommandItem
-                        value="uncategorized"
-                        onSelect={() => {
-                          setCategoryFilter('uncategorized');
-                          setPage(0);
-                          setCategoryOpen(false);
-                        }}
-                      >
-                        <Check
-                          className={cn(
-                            "mr-2 h-4 w-4",
-                            categoryFilter === 'uncategorized' ? "opacity-100" : "opacity-0"
-                          )}
-                        />
-                        Uncategorized
-                      </CommandItem>
-                      <CommandItem
-                        value="split"
-                        onSelect={() => {
-                          setCategoryFilter('split');
-                          setPage(0);
-                          setCategoryOpen(false);
-                        }}
-                      >
-                        <Check
-                          className={cn(
-                            "mr-2 h-4 w-4",
-                            categoryFilter === 'split' ? "opacity-100" : "opacity-0"
-                          )}
-                        />
-                        Split
-                      </CommandItem>
-                      <CommandItem
-                        value="transfer"
-                        onSelect={() => {
-                          setCategoryFilter('transfer');
-                          setPage(0);
-                          setCategoryOpen(false);
-                        }}
-                      >
-                        <Check
-                          className={cn(
-                            "mr-2 h-4 w-4",
-                            categoryFilter === 'transfer' ? "opacity-100" : "opacity-0"
-                          )}
-                        />
-                        Transfer
-                      </CommandItem>
-                      {sortedCategoriesForDropdown.map(c => (
-                        <CommandItem
-                          key={c.id}
-                          value={`${c.group}:${c.name}`}
-                          onSelect={() => {
-                            setCategoryFilter(c.id);
-                            setPage(0);
-                            setCategoryOpen(false);
-                          }}
-                        >
-                          <Check
-                            className={cn(
-                              "mr-2 h-4 w-4",
-                              categoryFilter === c.id ? "opacity-100" : "opacity-0"
-                            )}
-                          />
-                          <span className="truncate">
-                            {c.group === c.name ? c.name : `${c.group}:${c.name}`}
-                          </span>
-                        </CommandItem>
-                      ))}
-                    </CommandGroup>
-                  </CommandList>
-                </Command>
-              </PopoverContent>
-            </Popover>
-
-            <Sheet>
-              <SheetTrigger asChild>
-                <Button variant="outline" size="icon" className="h-9 w-9 shrink-0" title="Manage Categories">
-                  <Tags className="h-4 w-4 text-muted-foreground hover:text-foreground" />
-                </Button>
-              </SheetTrigger>
-              <SheetContent side="right" className="w-[90vw] sm:max-w-3xl overflow-y-auto p-0">
-                <Categories />
-              </SheetContent>
-            </Sheet>
-          </div>
-
-          <Popover open={payeeOpen} onOpenChange={setPayeeOpen}>
-            <PopoverTrigger asChild>
-              <Button
-                variant="outline"
-                role="combobox"
-                aria-expanded={payeeOpen}
-                className="w-[180px] h-9 justify-between text-left font-normal text-sm"
-              >
-                <span className="truncate">
-                  {payeeFilter === 'all' ? 'All Payees' : payeeFilter}
-                </span>
-                <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent className="w-[200px] p-0 resize overflow-hidden min-h-[200px] h-[350px] max-h-[80vh] flex flex-col" align="start">
-              <Command className="flex-1 flex flex-col h-full overflow-hidden">
-                <CommandInput placeholder="Search payees..." />
-                <CommandList className="max-h-none flex-1">
-                  <CommandEmpty>No payee found.</CommandEmpty>
-                  <CommandGroup className="overflow-y-auto">
-                    <CommandItem
-                      value="all"
-                      onSelect={() => {
-                        setPayeeFilter('all');
-                        setPage(0);
-                        setPayeeOpen(false);
-                      }}
-                    >
-                      <Check
-                        className={cn(
-                          "mr-2 h-4 w-4",
-                          payeeFilter === 'all' ? "opacity-100" : "opacity-0"
-                        )}
-                      />
-                      All Payees
-                    </CommandItem>
-                    {uniquePayees.map((p) => (
-                      <CommandItem
-                        key={p}
-                        value={p}
-                        onSelect={() => {
-                          setPayeeFilter(p);
-                          setPage(0);
-                          setPayeeOpen(false);
-                        }}
-                      >
-                        <Check
-                          className={cn(
-                            "mr-2 h-4 w-4",
-                            payeeFilter === p ? "opacity-100" : "opacity-0"
-                          )}
-                        />
-                        <span className="truncate">{p}</span>
-                      </CommandItem>
-                    ))}
-                  </CommandGroup>
-                </CommandList>
-              </Command>
-            </PopoverContent>
-          </Popover>
-
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-9 text-xs"
-            onClick={() => setAdvancedSearchOpen(!advancedSearchOpen)}
-          >
-            <SlidersHorizontal className="h-4 w-4 mr-2" />
-            Advanced
-            {(startDate || endDate || minAmount || maxAmount || statusFilter !== 'all' || memoSearch || useFuzzySearch) && (
-              <Badge className="ml-2 px-1 text-[10px] h-4 leading-none bg-primary text-primary-foreground">Active</Badge>
-            )}
-          </Button>
-
-          {isFiltered && (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-9 text-xs text-muted-foreground"
-              onClick={() => {
-                setSearchTerm('');
-                setAccountFilter('all');
-                setOwnershipFilter('all');
-                setCategoryFilter('all');
-                setPayeeFilter('all');
-                setYearFilter('all');
-                setStartDate('');
-                setEndDate('');
-                setMinAmount('');
-                setMaxAmount('');
-                setStatusFilter('all');
-                setMemoSearch('');
-                setUseFuzzySearch(false);
-                setPage(0);
-              }}
-            >
-              <X className="h-4 w-4 mr-1.5" /> Clear Filters
-            </Button>
-          )}
-        </div>
-
-        {advancedSearchOpen && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 pt-3 border-t border-dashed animate-in fade-in slide-in-from-top-1 duration-200">
-            <div className="space-y-1">
-              <Label className="text-[10px] font-semibold text-muted-foreground uppercase">Start Date</Label>
-              <Input type="date" className="h-8 text-xs" value={startDate} onChange={e => { setStartDate(e.target.value); setPage(0); }} />
-            </div>
-            <div className="space-y-1">
-              <Label className="text-[10px] font-semibold text-muted-foreground uppercase">End Date</Label>
-              <Input type="date" className="h-8 text-xs" value={endDate} onChange={e => { setEndDate(e.target.value); setPage(0); }} />
-            </div>
-            <div className="space-y-1">
-              <Label className="text-[10px] font-semibold text-muted-foreground uppercase">Min Amount</Label>
-              <Input type="number" step="0.01" placeholder="0.00" className="h-8 text-xs" value={minAmount} onChange={e => { setMinAmount(e.target.value); setPage(0); }} />
-            </div>
-            <div className="space-y-1">
-              <Label className="text-[10px] font-semibold text-muted-foreground uppercase">Max Amount</Label>
-              <Input type="number" step="0.01" placeholder="0.00" className="h-8 text-xs" value={maxAmount} onChange={e => { setMaxAmount(e.target.value); setPage(0); }} />
-            </div>
-            <div className="space-y-1">
-              <Label className="text-[10px] font-semibold text-muted-foreground uppercase">Memo Content</Label>
-              <Input placeholder="Search memo text..." className="h-8 text-xs" value={memoSearch} onChange={e => { setMemoSearch(e.target.value); setPage(0); }} />
-            </div>
-            <div className="space-y-1">
-              <Label className="text-[10px] font-semibold text-muted-foreground uppercase">Status</Label>
-              <Select value={statusFilter} onValueChange={v => { setStatusFilter(v); setPage(0); }}>
-                <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All Statuses</SelectItem>
-                  <SelectItem value="imported">Imported (Pending Approval)</SelectItem>
-                  <SelectItem value="cleared">Cleared</SelectItem>
-                  <SelectItem value="reconciled">Reconciled</SelectItem>
-                  <SelectItem value="pending">Pending</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="flex items-center space-x-2 pt-4">
-              <Checkbox 
-                id="ledger-fuzzy-search" 
-                checked={useFuzzySearch} 
-                onCheckedChange={(checked) => { setUseFuzzySearch(!!checked); setPage(0); }} 
-              />
-              <div className="grid gap-1 leading-none">
-                <Label htmlFor="ledger-fuzzy-search" className="text-[10px] font-semibold text-muted-foreground cursor-pointer uppercase">
-                  Fuzzy Search
-                </Label>
-                <p className="text-[9px] text-muted-foreground font-normal">
-                  Includes category, amount, splits.
-                </p>
-              </div>
-            </div>
-          </div>
-        )}
-      </div>
+          <LedgerFilters
+            searchTerm={searchTerm}
+            setSearchTerm={setSearchTerm}
+            accountFilter={accountFilter}
+            setAccountFilter={setAccountFilter}
+            bankingAccounts={bankingAccounts}
+            filterAccountOptions={filterAccountOptions}
+            ownershipFilter={ownershipFilter}
+            setOwnershipFilter={setOwnershipFilter}
+            uniqueOwnerships={uniqueOwnerships}
+            yearFilter={yearFilter}
+            setYearFilter={setYearFilter}
+            uniqueYears={uniqueYears}
+            categoryFilter={categoryFilter}
+            setCategoryFilter={setCategoryFilter}
+            categoryOpen={categoryOpen}
+            setCategoryOpen={setCategoryOpen}
+            categories={categories}
+            sortedCategoriesForDropdown={sortedCategoriesForDropdown}
+            payeeFilter={payeeFilter}
+            setPayeeFilter={setPayeeFilter}
+            payeeOpen={payeeOpen}
+            setPayeeOpen={setPayeeOpen}
+            uniquePayees={uniquePayees}
+            advancedSearchOpen={advancedSearchOpen}
+            setAdvancedSearchOpen={setAdvancedSearchOpen}
+            startDate={startDate}
+            setStartDate={setStartDate}
+            endDate={endDate}
+            setEndDate={setEndDate}
+            minAmount={minAmount}
+            setMinAmount={setMinAmount}
+            maxAmount={maxAmount}
+            setMaxAmount={setMaxAmount}
+            statusFilter={statusFilter}
+            setStatusFilter={setStatusFilter}
+            memoSearch={memoSearch}
+            setMemoSearch={setMemoSearch}
+            useFuzzySearch={useFuzzySearch}
+            setUseFuzzySearch={setUseFuzzySearch}
+            isFiltered={isFiltered}
+            onClearFilters={() => {
+              setSearchTerm('');
+              setAccountFilter('all');
+              setOwnershipFilter('all');
+              setCategoryFilter('all');
+              setPayeeFilter('all');
+              setYearFilter('all');
+              setStartDate('');
+              setEndDate('');
+              setMinAmount('');
+              setMaxAmount('');
+              setStatusFilter('all');
+              setMemoSearch('');
+              setUseFuzzySearch(false);
+              setPage(0);
+            }}
+            setPage={setPage}
+            className={!showMobileFilters ? "hidden md:block" : undefined}
+          />
 
       {selectedTxIds.size > 0 && (
         <div className="bg-blue-50/40 border border-blue-200 dark:border-blue-800/60 dark:bg-blue-950/10 p-4 rounded-lg flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-sm animate-in fade-in duration-200">
@@ -2834,230 +2533,26 @@ export default function Ledger() {
         </>
       )}
 
-      {/* Add / Edit Dialog */}
-      <Dialog open={dialog.open} onOpenChange={o => setDialog({ open: o })}>
-        <DialogContent className="max-w-[500px] max-h-[90vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>{dialog.editing ? 'Edit Transaction' : 'New Transaction'}</DialogTitle>
-          </DialogHeader>
-
-          {/* Account Context Visual Highlight Block */}
-          <div className="bg-purple-500/10 dark:bg-purple-500/20 border-2 border-purple-500/30 p-3.5 rounded-lg space-y-1.5 -mx-1 mt-1">
-            <Label className="text-purple-700 dark:text-purple-400 font-bold text-xs uppercase tracking-wider">Account</Label>
-            {bankingAccounts.length > 5 ? (
-              <SearchableSelect
-                options={dialogAccountOptions}
-                value={form.accountId}
-                onValueChange={v => {
-                  const acct = (accounts || []).find(a => a.id === v);
-                  const isExpense = acct && (acct.type === 'Expenses' || acct.type === 'Credit Card');
-                  if (isExpense) setAmountSign('negative');
-                  let amt = form.amount;
-                  if (isExpense && amt > 0) amt = -amt;
-                  else if (!isExpense && amt < 0) amt = Math.abs(amt);
-                  setForm(f => ({ ...f, accountId: v, amount: amt }));
-                }}
-                placeholder="Select account"
-                className="font-semibold text-foreground bg-background border-purple-500/30"
-              />
-            ) : (
-              <Select value={form.accountId} onValueChange={v => {
-                const acct = (accounts || []).find(a => a.id === v);
-                const isExpense = acct && (acct.type === 'Expenses' || acct.type === 'Credit Card');
-                if (isExpense) setAmountSign('negative');
-                // Flip sign if switching to/from expense account
-                let amt = form.amount;
-                if (isExpense && amt > 0) amt = -amt;
-                else if (!isExpense && amt < 0) amt = Math.abs(amt);
-                setForm(f => ({ ...f, accountId: v, amount: amt }));
-              }}>
-                <SelectTrigger className="font-semibold text-foreground bg-background border-purple-500/30">
-                  <SelectValue placeholder="Select account" />
-                </SelectTrigger>
-                <SelectContent>
-                  {bankingAccounts.map(a => <SelectItem key={a.id} value={a.id} className="font-semibold">{a.name} ({a.currency})</SelectItem>)}
-                </SelectContent>
-              </Select>
-            )}
-          </div>
-
-          <div className="grid grid-cols-2 gap-4 py-4">
-            <div className="space-y-2 col-span-2">
-              <Label>Payee</Label>
-              <SearchableSelect
-                options={payeeOptions}
-                value={form.payee}
-                onValueChange={v => setForm(f => ({ ...f, payee: v }))}
-                allowCustom
-                placeholder="Select or type payee..."
-                searchPlaceholder="Search payees..."
-              />
-            </div>
-            
-            <div className="space-y-2">
-              <Label>Date</Label>
-              <Input type="date" value={form.date} onChange={e => setForm(f => ({ ...f, date: e.target.value }))} />
-            </div>
-
-            <div className="space-y-2">
-              {(() => {
-                const selectedAcct = (accounts || []).find(a => a.id === form.accountId);
-                const isExpenseAcct = selectedAcct && (selectedAcct.type === 'Expenses' || selectedAcct.type === 'Credit Card');
-                if (isExpenseAcct) {
-                  return (
-                    <>
-                      <Label>Amount</Label>
-                      <div className="flex gap-1.5 items-center">
-                        <Button
-                          type="button"
-                          variant={amountSign === 'negative' ? 'default' : 'outline'}
-                          size="sm"
-                          className={cn('w-10 h-9 text-base font-bold shrink-0', amountSign === 'negative' ? 'bg-rose-600 hover:bg-rose-700 border-rose-600' : 'text-emerald-600 border-emerald-400 hover:bg-emerald-50')}
-                          onClick={() => {
-                            const newSign = amountSign === 'negative' ? 'positive' : 'negative';
-                            setAmountSign(newSign);
-                            setForm(f => ({ ...f, amount: newSign === 'negative' ? -Math.abs(f.amount) : Math.abs(f.amount) }));
-                          }}
-                          title={amountSign === 'negative' ? 'Expense (click for refund/credit)' : 'Refund/Credit (click for expense)'}
-                        >
-                          {amountSign === 'negative' ? '−' : '+'}
-                        </Button>
-                        <MathInput
-                          value={Math.abs(form.amount)}
-                          onValueChange={(val) => {
-                            const abs = Math.abs(val);
-                            setForm(f => ({ ...f, amount: amountSign === 'negative' ? -abs : abs }));
-                          }}
-                          placeholder="50.00"
-                          className="flex-1"
-                        />
-                      </div>
-                      <p className="text-[10px] text-muted-foreground">
-                        {amountSign === 'negative' ? '🔴 Expense — click − to mark as refund/credit' : '🟢 Refund/Credit — click + to mark as expense'}
-                      </p>
-                    </>
-                  );
-                }
-                return (
-                  <>
-                    <Label>Amount</Label>
-                    <MathInput
-                      value={form.amount}
-                      onValueChange={(val) => setForm(f => ({ ...f, amount: val }))}
-                      placeholder="-50.00 or 10+15"
-                    />
-                    <p className="text-[10px] text-muted-foreground">Tip: You can use math operators like 10+15</p>
-                  </>
-                );
-              })()}
-            </div>
-
-            <div className="space-y-2 col-span-2">
-              <Label>Category</Label>
-              <SearchableSelect
-                options={categoryOptions}
-                value={form.categoryId}
-                onValueChange={v => setForm(f => ({ ...f, categoryId: v }))}
-                placeholder="Select category..."
-                searchPlaceholder="Search or type Group:Name to create..."
-                onCreateNew={handleCreateCategory}
-              />
-            </div>
-
-            {form.categoryId === 'transfer' && (
-              <div className="space-y-2 col-span-2 bg-muted/50 p-3 rounded-md border border-border/50">
-                <Label>Transfer Account</Label>
-                <SearchableSelect
-                  options={(accounts || []).filter(a => a.id !== form.accountId).map(a => ({ value: a.id, label: `${a.name} (${a.currency})` }))}
-                  value={form.transferAccountId}
-                  onValueChange={v => setForm(f => ({ ...f, transferAccountId: v }))}
-                  placeholder="Select opposing account..."
-                  searchPlaceholder="Search accounts..."
-                />
-              </div>
-            )}
-
-            {form.categoryId === 'split' && (
-              <div className="space-y-4 col-span-2 bg-muted/30 p-4 rounded-md border border-border/50">
-                <div className="flex items-center justify-between">
-                  <h4 className="text-sm font-semibold">Splits</h4>
-                  <span className="text-xs text-muted-foreground">
-                    Remaining: {formatCurrency(form.amount - form.splits.reduce((sum, split) => sum + (split.amount || 0), 0))}
-                  </span>
-                </div>
-                {form.splits.map((split, i) => (
-                  <div key={i} className="space-y-1.5 p-2.5 rounded-md bg-background/60 border border-border/30">
-                    <div className="flex gap-2 items-start">
-                      <div className="flex-1 space-y-1">
-                        <SearchableSelect
-                          options={plainCategoryOptions}
-                          value={split.categoryId}
-                          onValueChange={v => updateSplit(i, 'categoryId', v)}
-                          placeholder="Select category..."
-                          searchPlaceholder="Search or create..."
-                          className="h-8 text-xs py-0"
-                          onCreateNew={handleCreateCategory}
-                        />
-                      </div>
-                      <div className="w-24 space-y-1">
-                        <MathInput 
-                          value={split.amount} 
-                          onValueChange={v => updateSplit(i, 'amount', v)} 
-                          className="h-8 text-xs"
-                        />
-                      </div>
-                      <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive" onClick={() => setForm(f => ({...f, splits: f.splits.filter((_, idx) => idx !== i)}))}>
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
-                    </div>
-                    <div className="flex gap-2 items-center mt-1.5">
-                      <span className="text-[10px] text-muted-foreground uppercase tracking-wider font-medium shrink-0 w-12">Account</span>
-                      <Select value={split.accountId || '__parent__'} onValueChange={v => updateSplit(i, 'accountId', v === '__parent__' ? '' : v)}>
-                        <SelectTrigger className="h-7 text-xs flex-1">
-                          <SelectValue placeholder="Parent account" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="__parent__" className="text-xs">Parent account (default)</SelectItem>
-                          {bankingAccounts.filter(a => a.id !== form.accountId).map(a => (
-                            <SelectItem key={a.id} value={a.id} className="text-xs">{a.name} ({a.currency})</SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    <div className="flex gap-2 items-center mt-1.5">
-                      <span className="text-[10px] text-muted-foreground uppercase tracking-wider font-medium shrink-0 w-12">Memo</span>
-                      <Input 
-                        value={split.memo || ''} 
-                        onChange={e => updateSplit(i, 'memo', e.target.value)}
-                        className="h-7 text-xs flex-1"
-                        placeholder="Split memo..."
-                      />
-                    </div>
-                  </div>
-                ))}
-                <Button type="button" variant="outline" size="sm" onClick={addSplit} className="w-full text-xs h-8">
-                  <Plus className="h-3 w-3 mr-1" /> Add Split Line
-                </Button>
-              </div>
-            )}
-
-            <div className="space-y-2 col-span-2">
-              <Label>Memo / Notes</Label>
-              <Input value={form.memo} onChange={e => setForm(f => ({ ...f, memo: e.target.value }))} placeholder="Optional notes" />
-            </div>
-          </div>
-          <DialogFooter className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between w-full border-t pt-4">
-            <div className="flex items-center gap-2">
-              <Checkbox id="ledger-add-another" checked={addAnother} onCheckedChange={(checked) => setAddAnother(!!checked)} />
-              <Label htmlFor="ledger-add-another" className="text-xs text-muted-foreground select-none cursor-pointer">Add another after saving</Label>
-            </div>
-            <div className="flex gap-2 justify-end w-full sm:w-auto">
-              <Button variant="outline" onClick={() => setDialog({ open: false })} className="flex-1 sm:flex-initial">Cancel</Button>
-              <Button onClick={save} className="flex-1 sm:flex-initial">Save Transaction</Button>
-            </div>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {/* Add / Edit Transaction Dialog */}
+      <LedgerTransactionDialog
+        open={dialog.open}
+        onOpenChange={o => setDialog({ open: o })}
+        editing={dialog.editing}
+        form={form}
+        setForm={setForm}
+        amountSign={amountSign}
+        setAmountSign={setAmountSign}
+        bankingAccounts={bankingAccounts}
+        accounts={accounts}
+        dialogAccountOptions={dialogAccountOptions}
+        payeeOptions={payeeOptions}
+        categoryOptions={categoryOptions}
+        plainCategoryOptions={plainCategoryOptions}
+        handleCreateCategory={handleCreateCategory}
+        addAnother={addAnother}
+        setAddAnother={setAddAnother}
+        onSave={save}
+      />
 
       {/* Recurring Schedule Add / Edit Dialog */}
       <Dialog open={recurringDialog.open} onOpenChange={o => setRecurringDialog({ open: o })}>
@@ -3424,186 +2919,42 @@ export default function Ledger() {
       </Dialog>
 
       {/* Reconciliation Dialog */}
-      <Dialog open={reconcileOpen} onOpenChange={(open) => {
-        if (!open) {
-          setReconcileStep('details');
-          setReconcileClearedIds(new Set());
-          setStatementEndingBalance('');
-        }
-        setReconcileOpen(open);
-      }}>
-        <DialogContent className="sm:max-w-2xl max-h-[90vh] flex flex-col p-6">
-          <DialogHeader>
-            <DialogTitle>Reconcile Account: {accMap.get(accountFilter)?.name || ''}</DialogTitle>
-          </DialogHeader>
+      <LedgerReconcileDialog
+        open={reconcileOpen}
+        onOpenChange={(open) => {
+          if (!open) {
+            setReconcileStep('details');
+            setReconcileClearedIds(new Set());
+            setStatementEndingBalance('');
+          }
+          setReconcileOpen(open);
+        }}
+        accountName={accMap.get(accountFilter)?.name || ''}
+        currency={(accMap.get(accountFilter)?.currency as 'CAD' | 'USD') || 'CAD'}
+        reconcileStep={reconcileStep}
+        setReconcileStep={setReconcileStep}
+        reconciledBalance={reconciledBalance}
+        statementDate={statementDate}
+        setStatementDate={setStatementDate}
+        statementEndingBalance={statementEndingBalance}
+        setStatementEndingBalance={setStatementEndingBalance}
+        onStartReconciliation={startReconciliation}
+        clearedBalance={clearedBalance}
+        diff={diff}
+        unreconciledTx={unreconciledTx}
+        reconcileClearedIds={reconcileClearedIds}
+        setReconcileClearedIds={setReconcileClearedIds}
+        onFinishReconciliation={finishReconciliation}
+      />
 
-          {reconcileStep === 'details' ? (
-            <div className="space-y-4 py-4">
-              <p className="text-xs text-muted-foreground">
-                To reconcile your account, enter the statement ending date and the ending balance from your bank statement.
-              </p>
-              
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-1.5">
-                  <Label>Beginning Balance</Label>
-                  <Input
-                    type="text"
-                    disabled
-                    value={formatCurrency(reconciledBalance, accMap.get(accountFilter)?.currency || 'CAD')}
-                    className="font-mono bg-muted"
-                  />
-                  <p className="text-[10px] text-muted-foreground">Sum of previously reconciled transactions.</p>
-                </div>
-                
-                <div className="space-y-1.5">
-                  <Label>Statement Ending Date</Label>
-                  <Input
-                    type="date"
-                    value={statementDate}
-                    onChange={e => setStatementDate(e.target.value)}
-                  />
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <Label>Statement Ending Balance</Label>
-                <Input
-                  type="number"
-                  step="0.01"
-                  placeholder="0.00"
-                  value={statementEndingBalance}
-                  onChange={e => setStatementEndingBalance(e.target.value)}
-                  className="font-mono"
-                />
-              </div>
-
-              <DialogFooter className="pt-4 border-t">
-                <Button variant="outline" onClick={() => setReconcileOpen(false)}>Cancel</Button>
-                <Button 
-                  onClick={startReconciliation}
-                  disabled={!statementEndingBalance || isNaN(parseFloat(statementEndingBalance))}
-                >
-                  Start Reconciliation
-                </Button>
-              </DialogFooter>
-            </div>
-          ) : (
-            <div className="flex-1 flex flex-col min-h-0">
-              {/* Reconciliation Info Panels */}
-              <div className="grid grid-cols-4 gap-2 bg-muted/40 p-3 rounded-lg border text-xs font-mono mb-4">
-                <div className="flex flex-col">
-                  <span className="text-[10px] text-muted-foreground uppercase">Statement Ending</span>
-                  <span className="font-semibold">{formatCurrency(parseFloat(statementEndingBalance) || 0, accMap.get(accountFilter)?.currency || 'CAD')}</span>
-                </div>
-                <div className="flex flex-col">
-                  <span className="text-[10px] text-muted-foreground uppercase">Cleared Balance</span>
-                  <span className="font-semibold">{formatCurrency(clearedBalance, accMap.get(accountFilter)?.currency || 'CAD')}</span>
-                </div>
-                <div className="flex flex-col">
-                  <span className="text-[10px] text-muted-foreground uppercase">Beginning Bal.</span>
-                  <span className="font-semibold text-muted-foreground">{formatCurrency(reconciledBalance, accMap.get(accountFilter)?.currency || 'CAD')}</span>
-                </div>
-                <div className="flex flex-col">
-                  <span className="text-[10px] text-muted-foreground uppercase">Difference</span>
-                  <span className={cn(
-                    "font-bold",
-                    Math.abs(diff) < 0.005 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"
-                  )}>
-                    {formatCurrency(diff, accMap.get(accountFilter)?.currency || 'CAD')}
-                  </span>
-                </div>
-              </div>
-
-              {/* Transactions List */}
-              <div className="flex-1 overflow-y-auto pr-1 space-y-2 mb-4 border rounded-lg p-2 max-h-[350px]">
-                <div className="flex justify-between items-center px-1 text-[10px] font-bold text-muted-foreground uppercase tracking-wider">
-                  <span>Match to Bank Statement</span>
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setReconcileClearedIds(new Set(unreconciledTx.map(t => t.id)))}
-                      className="text-blue-600 hover:underline cursor-pointer"
-                    >
-                      Clear All
-                    </button>
-                    <span>|</span>
-                    <button
-                      type="button"
-                      onClick={() => setReconcileClearedIds(new Set())}
-                      className="text-blue-600 hover:underline cursor-pointer"
-                    >
-                      Clear None
-                    </button>
-                  </div>
-                </div>
-
-                <div className="divide-y divide-border/50 text-xs">
-                  {unreconciledTx.length === 0 ? (
-                    <div className="text-center py-8 text-muted-foreground">All transactions reconciled!</div>
-                  ) : (
-                    unreconciledTx.map(t => {
-                      const isChecked = reconcileClearedIds.has(t.id);
-                      const isExpense = t.amount < 0;
-                      return (
-                        <div key={t.id} className="py-2 flex items-center justify-between gap-3 hover:bg-muted/10 px-1 rounded transition-colors">
-                          <div className="flex items-center gap-2.5 flex-1 min-w-0">
-                            <Checkbox
-                              checked={isChecked}
-                              onCheckedChange={(checked) => {
-                                setReconcileClearedIds(prev => {
-                                  const next = new Set(prev);
-                                  if (checked) {
-                                    next.add(t.id);
-                                  } else {
-                                    next.delete(t.id);
-                                  }
-                                  return next;
-                                });
-                              }}
-                            />
-                            <div className="min-w-0 flex-1">
-                              <div className="font-semibold truncate">{t.payee}</div>
-                              <div className="text-[10px] text-muted-foreground flex gap-2 mt-0.5">
-                                <span>{t.date}</span>
-                                <span>•</span>
-                                <span>{t.status === 'imported' ? 'Imported' : 'Cleared'}</span>
-                              </div>
-                            </div>
-                          </div>
-                          <span className={cn(
-                            "font-mono font-semibold text-right",
-                            isExpense ? "text-rose-600 dark:text-rose-400" : "text-emerald-600 dark:text-emerald-400"
-                          )}>
-                            {isExpense ? '' : '+'}{formatCurrency(t.amount, accMap.get(accountFilter)?.currency || 'CAD')}
-                          </span>
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
-              </div>
-
-              <DialogFooter className="flex flex-col sm:flex-row gap-2 mt-auto border-t pt-4">
-                <Button variant="outline" onClick={() => setReconcileStep('details')} className="flex-1 sm:flex-initial">
-                  Back
-                </Button>
-                <div className="flex gap-2 sm:ml-auto w-full sm:w-auto">
-                  <Button variant="outline" onClick={() => setReconcileOpen(false)} className="flex-1 sm:flex-initial">
-                    Cancel
-                  </Button>
-                  <Button 
-                    onClick={finishReconciliation}
-                    disabled={Math.abs(diff) >= 0.005}
-                    className="flex-1 sm:flex-initial"
-                  >
-                    Finish Reconciliation
-                  </Button>
-                </div>
-              </DialogFooter>
-            </div>
-          )}
-        </DialogContent>
-      </Dialog>
+      {/* Floating Undo Banner */}
+      {lastMutation && (
+        <UndoBanner
+          label={`Transaction ${lastMutation.type}`}
+          onUndo={handleUndo}
+          onDismiss={() => setLastMutation(null)}
+        />
+      )}
     </div>
   );
 }

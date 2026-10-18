@@ -17,6 +17,7 @@ import { Label } from '@/components/ui/label';
 import { PieChart, Pie, Cell, Tooltip as RechartsTooltip, ResponsiveContainer, Legend, LineChart, Line, XAxis, YAxis, CartesianGrid, Area, AreaChart, ComposedChart, Bar } from 'recharts';
 import { TrendingUp, TrendingDown, ArrowRightLeft, DollarSign, Briefcase, Activity, RefreshCw, Eye, EyeOff, ArrowLeft, Tags, Hash, ChevronDown, ChevronRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
 import { usePrivacy } from '@/contexts/PrivacyContext';
 import { MetricCardSkeleton, ChartSkeleton, TableSkeleton } from '@/components/skeletons/FintechSkeletons';
@@ -28,7 +29,7 @@ import { Switch } from '@/components/ui/switch';
 import { useShowFullNumbers } from '@/hooks/useShowFullNumbers';
 import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet';
 import Categories from '@/pages/Categories';
-import { NetWorthSparkline } from '@/components/NetWorthSparkline';
+import { NetWorthSparkline, type ScrubPoint } from '@/components/NetWorthSparkline';
 
 const CHART_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#ef4444', '#06b6d4', '#ec4899', '#84cc16'];
 
@@ -46,6 +47,10 @@ export default function OverviewDashboard() {
   const [isRefreshingPrices, setIsRefreshingPrices] = useState(false);
   
   const [usdCadRate, setUsdCadRate] = useState<number | null>(null);
+
+  // Phase 3: Interactive scrub and donut telemetry
+  const [scrubbedNetWorth, setScrubbedNetWorth] = useState<ScrubPoint | null>(null);
+  const [hoveredExpenseSlice, setHoveredExpenseSlice] = useState<{ name: string; value: number; percent?: number } | null>(null);
 
   const handleRefreshPrices = async () => {
     setIsRefreshingPrices(true);
@@ -669,6 +674,42 @@ export default function OverviewDashboard() {
     ? (todayChangeNetWorth / (totalNetWorth - todayChangeNetWorth)) * 100
     : 0;
 
+  const cashFlowMetrics = useMemo(() => {
+    const income = bankingData.totalIncome;
+    const expenses = bankingData.totalExpenses;
+    const net = bankingData.netCashFlow;
+    const totalCash = bankingData.totalCash + (investmentData.cashTotal || 0);
+
+    const savingsRate = income > 0 ? (net / income) * 100 : 0;
+    const expenseRatio = income > 0 ? Math.min(100, Math.max(0, (expenses / income) * 100)) : 100;
+    
+    // Estimate monthly burn from expenses given current period
+    let monthsInPeriod = 1;
+    if (period === 'thisMonth' || period === 'lastMonth') {
+      monthsInPeriod = 1;
+    } else if (period === 'ytd') {
+      monthsInPeriod = Math.max(1, new Date().getMonth() + 1);
+    } else if (period === 'lastYear' || period === 'all') {
+      monthsInPeriod = 12;
+    } else {
+      const diffMs = Math.abs(dateRange.end.getTime() - dateRange.start.getTime());
+      monthsInPeriod = Math.max(1, Math.round(diffMs / (1000 * 60 * 60 * 24 * 30.4)));
+    }
+    const monthlyBurn = expenses / monthsInPeriod;
+    const runwayMonths = monthlyBurn > 0 ? totalCash / monthlyBurn : null;
+
+    return {
+      income,
+      expenses,
+      net,
+      totalCash,
+      savingsRate,
+      expenseRatio,
+      monthlyBurn,
+      runwayMonths,
+    };
+  }, [bankingData, investmentData.cashTotal, period, dateRange]);
+
   const accMap = new Map((accounts || []).map(a => [a.id, a]));
   
   const drillDownDetails = useMemo(() => {
@@ -851,30 +892,49 @@ export default function OverviewDashboard() {
                   "text-2xl sm:text-3xl font-extrabold tracking-tight num transition-all duration-300 truncate block",
                   isNetWorthBlurred && "filter blur-md select-none pointer-events-none"
                 )}>
-                  {formatCurrency(totalNetWorth, homeCurrency)}
+                  {formatCurrency(scrubbedNetWorth ? scrubbedNetWorth.value : totalNetWorth, homeCurrency)}
                 </span>
-                {Math.abs(todayChangeNetWorth) >= 0.01 && (
-                  <div className="mt-1">
+                {scrubbedNetWorth ? (
+                  <div className="mt-1 flex items-center gap-1.5 flex-wrap">
+                    <span className="text-[10px] uppercase tracking-wider font-mono px-2 py-0.5 rounded-full bg-white/20 text-white font-bold backdrop-blur-md">
+                      {scrubbedNetWorth.displayTime}
+                    </span>
                     <span className={cn(
                       "text-xs font-bold px-2 py-0.5 rounded-full inline-flex items-center gap-0.5 backdrop-blur-md",
-                      isNetWorthBlurred && "filter blur-md select-none pointer-events-none",
-                      todayChangeNetWorth >= 0
+                      scrubbedNetWorth.value >= totalNetWorth
                         ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
                         : "bg-rose-500/20 text-rose-300 border border-rose-500/30"
                     )}>
-                      {todayChangeNetWorth >= 0 ? (
-                        <TrendingUp className="h-3 w-3 shrink-0 text-emerald-300" />
-                      ) : (
-                        <TrendingDown className="h-3 w-3 shrink-0 text-rose-300" />
-                      )}
                       <span>
-                        {todayChangeNetWorth >= 0 ? '+' : ''}
-                        {formatCurrency(todayChangeNetWorth, homeCurrency)}
-                        {' '}
-                        ({formatPercent(todayChangeNetWorthPct)})
+                        {scrubbedNetWorth.value - totalNetWorth >= 0 ? '+' : ''}
+                        {formatCurrency(scrubbedNetWorth.value - totalNetWorth, homeCurrency)} vs now
                       </span>
                     </span>
                   </div>
+                ) : (
+                  Math.abs(todayChangeNetWorth) >= 0.01 && (
+                    <div className="mt-1">
+                      <span className={cn(
+                        "text-xs font-bold px-2 py-0.5 rounded-full inline-flex items-center gap-0.5 backdrop-blur-md",
+                        isNetWorthBlurred && "filter blur-md select-none pointer-events-none",
+                        todayChangeNetWorth >= 0
+                          ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
+                          : "bg-rose-500/20 text-rose-300 border border-rose-500/30"
+                      )}>
+                        {todayChangeNetWorth >= 0 ? (
+                          <TrendingUp className="h-3 w-3 shrink-0 text-emerald-300" />
+                        ) : (
+                          <TrendingDown className="h-3 w-3 shrink-0 text-rose-300" />
+                        )}
+                        <span>
+                          {todayChangeNetWorth >= 0 ? '+' : ''}
+                          {formatCurrency(todayChangeNetWorth, homeCurrency)}
+                          {' '}
+                          ({formatPercent(todayChangeNetWorthPct)})
+                        </span>
+                      </span>
+                    </div>
+                  )
                 )}
               </div>
 
@@ -888,6 +948,7 @@ export default function OverviewDashboard() {
                 currentNetWorth={totalNetWorth}
                 usdCadRate={usdCadRate}
                 isBlurred={isNetWorthBlurred}
+                onScrub={setScrubbedNetWorth}
               />
             </div>
             <p className="text-xs text-white/70 mt-2 font-medium flex items-center justify-between">
@@ -933,6 +994,81 @@ export default function OverviewDashboard() {
           </CardContent>
         </Card>
       </div>
+
+      {/* Cash Flow Runway & Inflow-Outflow Visual Breakdown */}
+      <Card className="glass-card border border-border/60 overflow-hidden bg-card/60 backdrop-blur-md">
+        <CardContent className="p-4 sm:p-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
+            <div className="flex items-center gap-2">
+              <div className="p-1.5 rounded-md bg-primary/10 text-primary">
+                <ArrowRightLeft className="h-4 w-4" />
+              </div>
+              <div>
+                <h4 className="text-sm font-bold tracking-tight">Cash Flow Runway & Allocation</h4>
+                <p className="text-[11px] text-muted-foreground">Inflows, operational outflows, and liquid runway cushion</p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 flex-wrap">
+              {cashFlowMetrics.runwayMonths !== null && (
+                <Badge variant="outline" className={cn(
+                  "font-mono text-xs font-semibold px-2.5 py-1 border",
+                  cashFlowMetrics.runwayMonths >= 6 
+                    ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20" 
+                    : cashFlowMetrics.runwayMonths >= 3
+                    ? "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20"
+                    : "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20"
+                )}>
+                  Runway: {cashFlowMetrics.runwayMonths >= 60 ? '5+ yrs' : `${cashFlowMetrics.runwayMonths.toFixed(1)} mos`} cash buffer
+                </Badge>
+              )}
+              <Badge variant="outline" className={cn(
+                "font-mono text-xs font-semibold px-2.5 py-1 border",
+                cashFlowMetrics.savingsRate >= 20
+                  ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20"
+                  : cashFlowMetrics.savingsRate > 0
+                  ? "bg-sky-500/10 text-sky-600 dark:text-sky-400 border-sky-500/20"
+                  : "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20"
+              )}>
+                Savings Rate: {cashFlowMetrics.savingsRate.toFixed(1)}%
+              </Badge>
+            </div>
+          </div>
+
+          {/* Proportional Inflow vs Outflow Visual Bar */}
+          <div className="space-y-1.5">
+            <div className="h-3 w-full bg-muted/60 rounded-full overflow-hidden flex p-0.5">
+              <div 
+                className="h-full bg-rose-500 rounded-l-full transition-all duration-500"
+                style={{ width: `${Math.min(100, Math.max(3, cashFlowMetrics.expenseRatio))}%` }}
+                title={`Expenses: ${formatCurrency(cashFlowMetrics.expenses, homeCurrency)} (${cashFlowMetrics.expenseRatio.toFixed(1)}%)`}
+              />
+              {cashFlowMetrics.savingsRate > 0 && (
+                <div 
+                  className="h-full bg-emerald-500 rounded-r-full transition-all duration-500"
+                  style={{ width: `${Math.min(100, Math.max(3, 100 - cashFlowMetrics.expenseRatio))}%` }}
+                  title={`Savings Surplus: ${formatCurrency(cashFlowMetrics.net, homeCurrency)} (${cashFlowMetrics.savingsRate.toFixed(1)}%)`}
+                />
+              )}
+            </div>
+            <div className="flex items-center justify-between text-[11px] text-muted-foreground font-mono pt-0.5 flex-wrap gap-2">
+              <span className="flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full bg-rose-500 inline-block" />
+                Expenses: <strong className="text-foreground">{formatCurrency(cashFlowMetrics.expenses, homeCurrency)}</strong>
+              </span>
+              <span className="flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full bg-emerald-500 inline-block" />
+                {cashFlowMetrics.net >= 0 ? 'Surplus:' : 'Deficit:'}{' '}
+                <strong className={cn(cashFlowMetrics.net >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400")}>
+                  {formatCurrency(cashFlowMetrics.net, homeCurrency)}
+                </strong>
+              </span>
+              <span className="flex items-center gap-1.5">
+                Total Cash: <strong className="text-foreground">{formatCurrency(cashFlowMetrics.totalCash, homeCurrency)}</strong>
+              </span>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         
@@ -999,9 +1135,19 @@ export default function OverviewDashboard() {
                       Back
                     </button>
                     <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-0">
-                      <div className="text-center px-4">
-                        <p className="text-xs text-muted-foreground uppercase tracking-wider font-semibold truncate max-w-[150px]">{selectedCategory}</p>
-                        <p className="text-base font-bold num">{formatCurrency(drillDownDetails?.total || 0, homeCurrency)}</p>
+                      <div className="text-center px-4 max-w-[150px]">
+                        {hoveredExpenseSlice ? (
+                          <div className="transition-all animate-in fade-in zoom-in-95 duration-150">
+                            <p className="text-[11px] font-semibold text-rose-500 truncate">{hoveredExpenseSlice.name}</p>
+                            <p className="text-sm sm:text-base font-extrabold num text-foreground">{formatCurrency(hoveredExpenseSlice.value, homeCurrency)}</p>
+                            <p className="text-[10px] font-mono font-bold text-muted-foreground">{hoveredExpenseSlice.percent?.toFixed(1)}%</p>
+                          </div>
+                        ) : (
+                          <>
+                            <p className="text-xs text-muted-foreground uppercase tracking-wider font-semibold truncate max-w-[150px]">{selectedCategory}</p>
+                            <p className="text-base font-bold num">{formatCurrency(drillDownDetails?.total || 0, homeCurrency)}</p>
+                          </>
+                        )}
                       </div>
                     </div>
                     <ResponsiveContainer width="100%" height="100%">
@@ -1011,6 +1157,13 @@ export default function OverviewDashboard() {
                           cx="50%" cy="50%" 
                           innerRadius="48%" outerRadius="80%" 
                           dataKey="value" stroke="none"
+                          onMouseEnter={(entry: any) => {
+                            const subTotal = subCategoryPieData.reduce((s, e) => s + e.value, 0);
+                            const val = Number(entry.value) || 0;
+                            const pct = subTotal > 0 ? (val / subTotal) * 100 : 0;
+                            setHoveredExpenseSlice({ name: entry.name, value: val, percent: pct });
+                          }}
+                          onMouseLeave={() => setHoveredExpenseSlice(null)}
                           className="cursor-pointer"
                           label={({ percent }) => percent > 0.03 ? `${(percent * 100).toFixed(0)}%` : ''}
                         >
@@ -1034,37 +1187,62 @@ export default function OverviewDashboard() {
                     </ResponsiveContainer>
                   </>
                 ) : (
-                  <ResponsiveContainer width="100%" height="100%">
-                    <PieChart>
-                      <Pie 
-                        data={bankingData.expensesByCategory} 
-                        cx="50%" cy="50%" 
-                        innerRadius="48%" outerRadius="80%" 
-                        dataKey="value" stroke="none"
-                        onClick={(data) => {
-                          setSelectedCategory(selectedCategory === data.name ? null : data.name);
-                        }}
-                        className="cursor-pointer"
-                        label={({ percent }) => percent > 0.03 ? `${(percent * 100).toFixed(0)}%` : ''}
-                      >
-                        {bankingData.expensesByCategory.map((entry, i) => (
-                          <Cell 
-                            key={i} 
-                            fill={CHART_COLORS[i % CHART_COLORS.length]} 
-                            opacity={selectedCategory ? (selectedCategory === entry.name ? 1 : 0.3) : 1}
-                            className="transition-opacity duration-300"
-                          />
-                        ))}
-                      </Pie>
-                      <RechartsTooltip 
-                        formatter={(value: number, name: string) => {
-                          const pct = totalExpensesValue > 0 ? (value / totalExpensesValue) * 100 : 0;
-                          return [`${formatCurrency(value, homeCurrency)} (${pct.toFixed(1)}%)`, name];
-                        }} 
-                        contentStyle={{ fontSize: 12, borderRadius: 6 }} 
-                      />
-                    </PieChart>
-                  </ResponsiveContainer>
+                  <>
+                    <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-0">
+                      <div className="text-center px-4 max-w-[150px]">
+                        {hoveredExpenseSlice ? (
+                          <div className="transition-all animate-in fade-in zoom-in-95 duration-150">
+                            <p className="text-[11px] font-semibold text-rose-500 truncate">{hoveredExpenseSlice.name}</p>
+                            <p className="text-sm sm:text-base font-extrabold num text-foreground">{formatCurrency(hoveredExpenseSlice.value, homeCurrency)}</p>
+                            <p className="text-[10px] font-mono font-bold text-muted-foreground">{hoveredExpenseSlice.percent?.toFixed(1)}%</p>
+                          </div>
+                        ) : (
+                          <>
+                            <p className="text-[10px] text-muted-foreground uppercase tracking-wider font-semibold">Total Expenses</p>
+                            <p className="text-sm sm:text-base font-bold num">{formatCurrency(totalExpensesValue, homeCurrency)}</p>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                    <ResponsiveContainer width="100%" height="100%">
+                      <PieChart>
+                        <Pie 
+                          data={bankingData.expensesByCategory} 
+                          cx="50%" cy="50%" 
+                          innerRadius="48%" outerRadius="80%" 
+                          dataKey="value" stroke="none"
+                          onClick={(data) => {
+                            setSelectedCategory(selectedCategory === data.name ? null : data.name);
+                            setHoveredExpenseSlice(null);
+                          }}
+                          onMouseEnter={(entry: any) => {
+                            const val = Number(entry.value) || 0;
+                            const pct = totalExpensesValue > 0 ? (val / totalExpensesValue) * 100 : 0;
+                            setHoveredExpenseSlice({ name: entry.name, value: val, percent: pct });
+                          }}
+                          onMouseLeave={() => setHoveredExpenseSlice(null)}
+                          className="cursor-pointer"
+                          label={({ percent }) => percent > 0.03 ? `${(percent * 100).toFixed(0)}%` : ''}
+                        >
+                          {bankingData.expensesByCategory.map((entry, i) => (
+                            <Cell 
+                              key={i} 
+                              fill={CHART_COLORS[i % CHART_COLORS.length]} 
+                              opacity={selectedCategory ? (selectedCategory === entry.name ? 1 : 0.3) : 1}
+                              className="transition-opacity duration-300"
+                            />
+                          ))}
+                        </Pie>
+                        <RechartsTooltip 
+                          formatter={(value: number, name: string) => {
+                            const pct = totalExpensesValue > 0 ? (value / totalExpensesValue) * 100 : 0;
+                            return [`${formatCurrency(value, homeCurrency)} (${pct.toFixed(1)}%)`, name];
+                          }} 
+                          contentStyle={{ fontSize: 12, borderRadius: 6 }} 
+                        />
+                      </PieChart>
+                    </ResponsiveContainer>
+                  </>
                 )}
               </div>
             ) : (

@@ -6,7 +6,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useState, useMemo, useEffect, useCallback } from 'react';
 import { db, type LedgerTransaction, type LedgerSplit, type LedgerRecurringTransaction } from '@/lib/db';
 import { formatCurrency } from '@/lib/csvUtils';
-import { Plus, Pencil, Trash2, ReceiptText, ArrowRightLeft, Search, Filter, ChevronDown, ChevronUp, ArrowUpDown, SlidersHorizontal, X, Check, ChevronsUpDown, Copy, Undo2, Download, Tags, Clock, PieChart, Table, LayoutGrid, RefreshCw } from 'lucide-react';
+import { Plus, Pencil, Trash2, ReceiptText, ArrowRightLeft, Search, Filter, ChevronDown, ChevronUp, ArrowUpDown, SlidersHorizontal, X, Check, ChevronsUpDown, Copy, Undo2, Download, Tags, Clock, PieChart, Table, LayoutGrid, RefreshCw, FileText } from 'lucide-react';
 import { Link, useLocation } from 'wouter';
 import { exportCSV } from '@/lib/exportUtils';
 import { Button } from '@/components/ui/button';
@@ -32,6 +32,8 @@ import { LedgerReconcileDialog } from '@/components/ledger/LedgerReconcileDialog
 import { UndoBanner } from '@/components/UndoBanner';
 import { usePrivacy } from '@/contexts/PrivacyContext';
 import { TableSkeleton } from '@/components/skeletons/FintechSkeletons';
+import { TransactionInspectorDrawer, type InspectableTransaction } from '@/components/TransactionInspectorDrawer';
+import { FloatingSelectionBar } from '@/components/FloatingSelectionBar';
 
 const defaultTxForm: TransactionForm = {
   accountId: '', date: new Date().toISOString().split('T')[0], payee: '', amount: 0,
@@ -132,9 +134,13 @@ export default function Ledger() {
     localStorage.setItem('finney_show_mobile_filters', String(showMobileFilters));
   }, [showMobileFilters]);
 
+  // Grid density and side inspector
+  const [density, setDensity] = useState<'standard' | 'compact'>(() => (localStorage.getItem('finney_ledger_density') as 'standard' | 'compact') || 'standard');
+  const [inspectingTx, setInspectingTx] = useState<InspectableTransaction | null>(null);
+
   useEffect(() => {
-    localStorage.setItem('finney_mobile_view_mode', mobileViewMode);
-  }, [mobileViewMode]);
+    localStorage.setItem('finney_ledger_density', density);
+  }, [density]);
 
   const [location, setLocation] = useLocation();
   
@@ -754,6 +760,49 @@ export default function Ledger() {
   const paginatedTx = useMemo(() => {
     return filteredTx.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
   }, [filteredTx, page]);
+
+  const selectedTxSum = useMemo(() => {
+    if (selectedTxIds.size === 0) return 0;
+    let sum = 0;
+    for (const t of filteredTx) {
+      if (selectedTxIds.has(t.id)) sum += t.amount;
+    }
+    return sum;
+  }, [selectedTxIds, filteredTx]);
+
+  const handleInspect = (t: LedgerTransaction) => {
+    const acc = accMap.get(t.accountId);
+    const cat = catMap.get(t.categoryId || '');
+    const targetAcc = t.transferAccountId ? accMap.get(t.transferAccountId) : undefined;
+    const txSplits = t.isSplit
+      ? splits
+          .filter(s => s.transactionId === t.id)
+          .map(s => ({
+            id: s.id,
+            categoryName: catMap.get(s.categoryId)?.name,
+            amount: s.amount,
+            memo: s.memo || undefined,
+          }))
+      : undefined;
+
+    setInspectingTx({
+      id: t.id,
+      kind: 'ledger',
+      date: t.date,
+      amount: t.amount,
+      currency: acc?.currency || 'CAD',
+      accountId: t.accountId,
+      accountName: acc?.name,
+      payee: t.payee,
+      memo: t.memo || undefined,
+      categoryName: cat?.name || (t.isSplit ? 'Split' : t.transferAccountId ? 'Transfer' : 'Uncategorized'),
+      status: t.status,
+      isSplit: t.isSplit,
+      splits: txSplits,
+      transferAccountName: targetAcc?.name,
+      runningBalance: runningBalances.get(t.id),
+    });
+  };
 
   const subTotals = useMemo(() => {
     const totals: Record<string, number> = {};
@@ -2041,6 +2090,23 @@ export default function Ledger() {
                   </>
                 )}
               </Button>
+
+              <Button
+                variant="ghost"
+                size="sm"
+                className={cn(
+                  "h-8 px-2.5 gap-1.5 text-xs rounded-md transition-all cursor-pointer",
+                  density === 'compact'
+                    ? "bg-primary/10 text-primary font-semibold"
+                    : "text-muted-foreground hover:bg-muted"
+                )}
+                onClick={() => setDensity(density === 'compact' ? 'standard' : 'compact')}
+                title={density === 'compact' ? "Switch to standard row height (44px)" : "Switch to compact row height (28px)"}
+              >
+                <span className="font-mono text-[10px] uppercase font-bold tracking-tight">
+                  {density === 'compact' ? 'Compact' : 'Standard'}
+                </span>
+              </Button>
             </div>
           </div>
 
@@ -2426,6 +2492,15 @@ export default function Ledger() {
                               <Check className="h-3.5 w-3.5" />
                             </Button>
                           )}
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-7 w-7 text-muted-foreground hover:text-foreground opacity-0 group-hover:opacity-100 transition-opacity"
+                            onClick={() => handleInspect(t)}
+                            title="Inspect Details"
+                          >
+                            <FileText className="h-3.5 w-3.5" />
+                          </Button>
                           <Button variant="ghost" size="icon" className="h-7 w-7 opacity-0 group-hover:opacity-100 transition-opacity" onClick={() => {
                               if ((t as any).isSplitItem) {
                                  const parent = transactions.find(x => x.id === (t as any).originalTransactionId);
@@ -2441,10 +2516,20 @@ export default function Ledger() {
                           </Button>
                         </div>
                       ) : (
-                        <span className="text-xs text-muted-foreground">View Only</span>
+                        <div className="flex items-center justify-center">
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-7 w-7 text-muted-foreground hover:text-foreground"
+                            onClick={() => handleInspect(t)}
+                            title="Inspect Details"
+                          >
+                            <FileText className="h-3.5 w-3.5" />
+                          </Button>
+                        </div>
                       )}
                     </td>
-                    <td className="px-4 py-3 text-center whitespace-nowrap ledger-col-status">
+                    <td className={cn("px-4 text-center whitespace-nowrap ledger-col-status", density === 'compact' ? "py-1.5 text-xs" : "py-3")}>
                       {t.status === 'reconciled' ? (
                         <span className="inline-flex items-center justify-center h-5 w-5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-400" title="Reconciled">
                           <Check className="h-3 w-3" strokeWidth={3} />
@@ -2463,7 +2548,7 @@ export default function Ledger() {
                         </span>
                       )}
                     </td>
-                    <td className="px-4 py-3 whitespace-nowrap ledger-col-date">
+                    <td className={cn("px-4 whitespace-nowrap ledger-col-date", density === 'compact' ? "py-1.5 text-xs font-mono" : "py-3")}>
                       <div className="flex items-center gap-1.5">
                         {isFuture && (
                           <Badge variant="outline" className="bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20 px-1 py-0 text-[10px] font-semibold flex items-center gap-0.5">
@@ -2474,10 +2559,14 @@ export default function Ledger() {
                         <span className={cn(isFuture && "text-amber-600 dark:text-amber-400 font-semibold")}>{t.date}</span>
                       </div>
                     </td>
-                    <td className="px-4 py-3 ledger-col-account">{acc?.name || 'Unknown'}</td>
-                    <td className="px-4 py-3 font-medium ledger-col-payee">
-                      {t.payee}
-                      {t.memo && <div className="text-xs text-muted-foreground font-normal mt-0.5">{t.memo}</div>}
+                    <td className={cn("px-4 ledger-col-account", density === 'compact' ? "py-1.5 text-xs" : "py-3")}>{acc?.name || 'Unknown'}</td>
+                    <td
+                      className={cn("px-4 font-medium ledger-col-payee cursor-pointer group-hover:text-primary transition-colors", density === 'compact' ? "py-1.5 text-xs" : "py-3")}
+                      onClick={() => handleInspect(t)}
+                      title="Click to inspect transaction details"
+                    >
+                      <span className="hover:underline">{t.payee}</span>
+                      {t.memo && <div className="text-[11px] text-muted-foreground font-normal mt-0.5 line-clamp-1">{t.memo}</div>}
                     </td>
                     <td className="px-4 py-3 ledger-col-category">
                       {t.isSplit ? (
@@ -2964,6 +3053,37 @@ export default function Ledger() {
           onDismiss={() => setLastMutation(null)}
         />
       )}
+
+      {/* Floating Selection Telemetry & Bulk Actions */}
+      <FloatingSelectionBar
+        selectedCount={selectedTxIds.size}
+        totalAmount={selectedTxSum}
+        currency={selectedAccount?.currency || 'CAD'}
+        onClear={() => setSelectedTxIds(new Set())}
+        onBulkEdit={() => setBulkFields({ date: false, payee: false, category: false, account: false })}
+        onBulkDelete={handleBulkDelete}
+      />
+
+      {/* Slide-over Transaction Inspector Drawer */}
+      <TransactionInspectorDrawer
+        open={!!inspectingTx}
+        onOpenChange={(open) => {
+          if (!open) setInspectingTx(null);
+        }}
+        transaction={inspectingTx}
+        onEdit={(tx) => {
+          const orig = transactions.find(x => x.id === tx.id);
+          if (orig) openEdit(orig);
+        }}
+        onDuplicate={(tx) => {
+          const orig = transactions.find(x => x.id === tx.id);
+          if (orig) duplicateTx(orig);
+        }}
+        onDelete={(tx) => {
+          const orig = transactions.find(x => x.id === tx.id);
+          if (orig) remove(orig);
+        }}
+      />
     </div>
   );
 }

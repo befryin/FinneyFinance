@@ -53,6 +53,9 @@ export default function Dashboard() {
   const [fxAmount, setFxAmount] = useState('');
   const [fxDirection, setFxDirection] = useState<'CAD_TO_USD' | 'USD_TO_CAD'>('CAD_TO_USD');
 
+  // Donut chart hover telemetry
+  const [hoveredAllocationSlice, setHoveredAllocationSlice] = useState<{ name: string; value: number; percent?: number } | null>(null);
+
   const queryClient = useQueryClient();
 
   const portfoliosQuery = usePortfolios();
@@ -748,9 +751,19 @@ export default function Dashboard() {
             {allocationData.length > 0 ? (
               <div className="h-[320px] sm:h-[360px] w-full relative flex items-center justify-center">
                 <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-0">
-                  <div className="text-center px-4">
-                    <p className="text-[10px] text-muted-foreground uppercase tracking-wider font-semibold">Total Value</p>
-                    <p className="text-sm sm:text-base font-bold num">{formatCurrency(totalAllocationValue, homeCurrency as "CAD" | "USD")}</p>
+                  <div className="text-center px-4 max-w-[150px]">
+                    {hoveredAllocationSlice ? (
+                      <div className="transition-all animate-in fade-in zoom-in-95 duration-150">
+                        <p className="text-[11px] font-semibold text-primary truncate">{hoveredAllocationSlice.name}</p>
+                        <p className="text-sm sm:text-base font-extrabold num text-foreground">{formatCurrency(hoveredAllocationSlice.value, homeCurrency as "CAD" | "USD")}</p>
+                        <p className="text-[10px] font-mono font-bold text-muted-foreground">{hoveredAllocationSlice.percent?.toFixed(1)}%</p>
+                      </div>
+                    ) : (
+                      <>
+                        <p className="text-[10px] text-muted-foreground uppercase tracking-wider font-semibold">Total Value</p>
+                        <p className="text-sm sm:text-base font-bold num">{formatCurrency(totalAllocationValue, homeCurrency as "CAD" | "USD")}</p>
+                      </>
+                    )}
                   </div>
                 </div>
                 <ResponsiveContainer width="100%" height="100%">
@@ -763,6 +776,12 @@ export default function Dashboard() {
                       outerRadius="80%" 
                       dataKey="value" 
                       stroke="none"
+                      onMouseEnter={(entry: any) => {
+                        const val = Number(entry.value) || 0;
+                        const pct = totalAllocationValue > 0 ? (val / totalAllocationValue) * 100 : 0;
+                        setHoveredAllocationSlice({ name: entry.name, value: val, percent: pct });
+                      }}
+                      onMouseLeave={() => setHoveredAllocationSlice(null)}
                       label={({ percent }) => percent > 0.03 ? `${(percent * 100).toFixed(0)}%` : ''}
                     >
                       {allocationData.map((_, i) => (

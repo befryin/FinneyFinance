@@ -24,6 +24,12 @@ interface AccountItem {
   portfolioId?: string | null;
 }
 
+export type ScrubPoint = {
+  value: number;
+  displayTime: string;
+  time: string;
+};
+
 interface Props {
   holdings: HoldingItem[];
   securities: SecurityItem[];
@@ -34,6 +40,7 @@ interface Props {
   currentNetWorth: number;
   usdCadRate: number | null;
   isBlurred?: boolean;
+  onScrub?: (point: ScrubPoint | null) => void;
 }
 
 type SeriesPoint = { date: string; close: number };
@@ -72,13 +79,18 @@ export function NetWorthSparkline({
   homeCurrency,
   currentNetWorth,
   usdCadRate,
-  isBlurred = false
+  isBlurred = false,
+  onScrub
 }: Props) {
   const [period, setPeriod] = useState<SparklinePeriod>('5d');
   const [chartData, setChartData] = useState<Array<{ time: string; value: number; displayTime: string }>>([]);
   const [loading, setLoading] = useState(false);
   const cacheRef = useRef<Record<string, Array<{ time: string; value: number; displayTime: string }>>>({});
   const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    onScrub?.(null);
+  }, [period, onScrub]);
 
   // Active positions consolidated by symbol
   const positions = useMemo(() => {
@@ -251,7 +263,18 @@ export function NetWorthSparkline({
         ) : chartData.length > 1 ? (
           <>
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={chartData} margin={{ top: 2, right: 2, left: 2, bottom: 2 }}>
+              <AreaChart
+                data={chartData}
+                margin={{ top: 2, right: 2, left: 2, bottom: 2 }}
+                onMouseMove={(e: any) => {
+                  if (e && e.activePayload && e.activePayload.length > 0 && e.activePayload[0].payload) {
+                    onScrub?.(e.activePayload[0].payload);
+                  }
+                }}
+                onMouseLeave={() => {
+                  onScrub?.(null);
+                }}
+              >
                 <defs>
                   <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
                     <stop offset="0%" stopColor={strokeColor} stopOpacity={0.45} />

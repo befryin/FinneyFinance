@@ -9,7 +9,7 @@ import { apiFetch } from '@/lib/api';
 import { calculateRunningBalances, getChronologicalOrder, sortTransactionsChronologically } from '@workspace/finance-logic';
 import { Link } from 'wouter';
 import { useAuth } from '../contexts/AuthContext';
-import { Plus, Pencil, Trash2, Search, Filter, ArrowUpDown, ChevronDown, ChevronUp, RefreshCw, Copy, Undo2, Check, Clock, PieChart, Table, LayoutGrid } from "lucide-react";
+import { Plus, Pencil, Trash2, Search, Filter, ArrowUpDown, ChevronDown, ChevronUp, RefreshCw, Copy, Undo2, Check, Clock, PieChart, Table, LayoutGrid, FileText } from "lucide-react";
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
@@ -28,6 +28,8 @@ import { TransactionDialog, type TxForm } from '@/components/transactions/Transa
 import { UndoBanner } from '@/components/UndoBanner';
 import { usePrivacy } from '@/contexts/PrivacyContext';
 import { TableSkeleton } from '@/components/skeletons/FintechSkeletons';
+import { TransactionInspectorDrawer, type InspectableTransaction } from '@/components/TransactionInspectorDrawer';
+import { FloatingSelectionBar } from '@/components/FloatingSelectionBar';
 
 const TYPE_COLORS: Record<string, string> = {
   Buy: 'bg-blue-100 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800/40',
@@ -84,13 +86,13 @@ export default function Transactions() {
   const [showMobileFilters, setShowMobileFilters] = useState(() => localStorage.getItem('finney_show_mobile_filters') !== 'false');
   const [mobileViewMode, setMobileViewMode] = useState<'cards' | 'table'>(() => (localStorage.getItem('finney_mobile_view_mode') as 'cards' | 'table') || 'cards');
 
-  useEffect(() => {
-    localStorage.setItem('finney_show_mobile_stats', String(showMobileStats));
-  }, [showMobileStats]);
+  // Grid density and inspector
+  const [density, setDensity] = useState<'standard' | 'compact'>(() => (localStorage.getItem('finney_tx_density') as 'standard' | 'compact') || 'standard');
+  const [inspectingTx, setInspectingTx] = useState<InspectableTransaction | null>(null);
 
   useEffect(() => {
-    localStorage.setItem('finney_show_mobile_filters', String(showMobileFilters));
-  }, [showMobileFilters]);
+    localStorage.setItem('finney_tx_density', density);
+  }, [density]);
 
   useEffect(() => {
     localStorage.setItem('finney_mobile_view_mode', mobileViewMode);
@@ -369,6 +371,42 @@ export default function Transactions() {
 
     return totals;
   }, [filtered, typeFilter, typeMap]);
+
+  const selectedTxSum = useMemo(() => {
+    if (selectedIds.size === 0) return 0;
+    let sum = 0;
+    for (const t of filtered) {
+      if (selectedIds.has(t.id)) {
+        sum += t.amount;
+      }
+    }
+    return sum;
+  }, [selectedIds, filtered]);
+
+  const handleInspect = (t: Transaction) => {
+    const acc = acctMap.get(t.accountId);
+    const sec = t.securityId ? secMap.get(t.securityId) : undefined;
+    setInspectingTx({
+      id: t.id,
+      kind: 'investment',
+      date: t.date,
+      amount: t.amount,
+      currency: t.currency || acc?.currency || 'CAD',
+      accountId: t.accountId,
+      accountName: acc?.name,
+      payee: sec ? sec.name : t.type,
+      securitySymbol: sec?.symbol,
+      securityName: sec?.name,
+      shares: t.shares,
+      price: (t as any).pricePerShare ?? t.price,
+      commission: t.commission,
+      type: t.type,
+      targetCurrency: t.targetCurrency,
+      targetAmount: t.targetAmount,
+      status: t.approved ? 'cleared' : 'imported',
+      memo: t.notes,
+    });
+  };
 
   function toggleSort(col: string) {
     if (sortCol === col) setSortDir(d => d === 'asc' ? 'desc' : 'asc');
@@ -918,6 +956,23 @@ export default function Transactions() {
               </>
             )}
           </Button>
+
+          <Button
+            variant="ghost"
+            size="sm"
+            className={cn(
+              "h-8 px-2.5 gap-1.5 text-xs rounded-md transition-all cursor-pointer",
+              density === 'compact'
+                ? "bg-primary/10 text-primary font-semibold"
+                : "text-muted-foreground hover:bg-muted"
+            )}
+            onClick={() => setDensity(density === 'compact' ? 'standard' : 'compact')}
+            title={density === 'compact' ? "Switch to standard row height (44px)" : "Switch to compact row height (28px)"}
+          >
+            <span className="font-mono text-[10px] uppercase font-bold tracking-tight">
+              {density === 'compact' ? 'Compact' : 'Standard'}
+            </span>
+          </Button>
         </div>
       </div>
 
@@ -1111,7 +1166,7 @@ export default function Transactions() {
                     t.status === 'imported' && "bg-cyan-50/50 hover:bg-cyan-100/50 dark:bg-cyan-950/10 dark:hover:bg-cyan-900/20",
                     isFuture && "bg-amber-500/5 hover:bg-amber-500/10 dark:bg-amber-500/10 dark:hover:bg-amber-500/15"
                   )}>
-                    <td className={cn("px-2 py-2 text-center tx-col-actions", isFuture && "border-l-2 border-l-amber-500")}>
+                    <td className={cn("px-2 text-center tx-col-actions", density === 'compact' ? "py-1" : "py-2.5", isFuture && "border-l-2 border-l-amber-500")}>
                       {hasEditAccessForAccount(t.accountId) ? (
                         <div className="flex items-center justify-center gap-0.5">
                           {t.status === 'imported' && (
@@ -1125,6 +1180,15 @@ export default function Transactions() {
                               <Check className="h-3.5 w-3.5" />
                             </Button>
                           )}
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-7 w-7 text-muted-foreground hover:text-foreground opacity-80 hover:opacity-100"
+                            onClick={() => handleInspect(t)}
+                            title="Inspect Details"
+                          >
+                            <FileText className="h-3.5 w-3.5" />
+                          </Button>
                           <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => openEdit(t)} data-testid={`button-edit-tx-${t.id}`} title="Edit Transaction">
                             <Pencil className="h-3.5 w-3.5" />
                           </Button>
@@ -1133,10 +1197,21 @@ export default function Transactions() {
                           </Button>
                         </div>
                       ) : (
-                        <span className="text-xs text-muted-foreground">View Only</span>
+                        <div className="flex items-center justify-center gap-1">
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-7 w-7 text-muted-foreground hover:text-foreground"
+                            onClick={() => handleInspect(t)}
+                            title="Inspect Details"
+                          >
+                            <FileText className="h-3.5 w-3.5" />
+                          </Button>
+                          <span className="text-[10px] text-muted-foreground">View</span>
+                        </div>
                       )}
                     </td>
-                    <td className={cn("px-3 py-2 tx-col-checkbox", mobileViewMode === 'cards' && "hidden md:table-cell")}>
+                    <td className={cn("px-3 tx-col-checkbox", density === 'compact' ? "py-1" : "py-2.5", mobileViewMode === 'cards' && "hidden md:table-cell")}>
                       {hasEditAccessForAccount(t.accountId) ? (
                         <Checkbox 
                           checked={selectedIds.has(t.id)} 
@@ -1147,7 +1222,7 @@ export default function Transactions() {
                         <div className="w-4 h-4" />
                       )}
                     </td>
-                    <td className="px-3 py-2 text-xs font-mono tx-col-date">
+                    <td className={cn("px-3 text-xs font-mono tx-col-date", density === 'compact' ? "py-1" : "py-2.5")}>
                       <div className="flex items-center gap-1.5">
                         {isFuture && (
                           <Badge variant="outline" className="bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20 px-1 py-0 text-[9px] font-semibold flex items-center gap-0.5">
@@ -1158,19 +1233,23 @@ export default function Transactions() {
                         <span className={cn(isFuture && "text-amber-600 dark:text-amber-400 font-semibold")}>{t.date.split('T')[0]}</span>
                       </div>
                     </td>
-                    <td className="px-3 py-2 text-xs tx-col-account">{acct?.name || '—'}</td>
-                    <td className="px-3 py-2 text-xs tx-col-symbol">
-                      {sec ? <span className="font-mono font-semibold bg-muted px-1.5 py-0.5 rounded">{(sec as any).symbol || sec.symbol}</span> : <span className="text-muted-foreground">—</span>}
+                    <td className={cn("px-3 text-xs tx-col-account", density === 'compact' ? "py-1" : "py-2.5")}>{acct?.name || '—'}</td>
+                    <td 
+                      className={cn("px-3 text-xs tx-col-symbol cursor-pointer hover:text-primary transition-colors", density === 'compact' ? "py-1" : "py-2.5")}
+                      onClick={() => handleInspect(t)}
+                      title="Click to inspect transaction details"
+                    >
+                      {sec ? <span className="font-mono font-semibold bg-muted px-1.5 py-0.5 rounded hover:underline">{(sec as any).symbol || sec.symbol}</span> : <span className="text-muted-foreground">—</span>}
                     </td>
-                    <td className={cn("px-3 py-2 text-xs truncate max-w-[150px] tx-col-name", mobileViewMode === 'cards' && "hidden md:table-cell")} title={sec?.name || ''}>
+                    <td className={cn("px-3 text-xs truncate max-w-[150px] tx-col-name", density === 'compact' ? "py-1" : "py-2.5", mobileViewMode === 'cards' && "hidden md:table-cell")} title={sec?.name || ''}>
                       {sec ? sec.name : <span className="text-muted-foreground">—</span>}
                     </td>
-                    <td className="px-3 py-2 tx-col-type">
+                    <td className={cn("px-3 tx-col-type", density === 'compact' ? "py-1" : "py-2.5")}>
                       <Badge className={cn('text-xs border-0 px-1.5 py-0', TYPE_COLORS[t.type] || 'bg-gray-100 text-gray-700')}>{(t.type === 'currency_conversion' || (t.type as string) === 'Currency Conversion') ? 'Currency Conversion' : t.type}</Badge>
                     </td>
-                    <td className={cn("px-3 py-2 text-right text-xs font-mono tx-col-shares", mobileViewMode === 'cards' && "hidden md:table-cell")}>{(t.type === 'currency_conversion' || (t.type as string) === 'Currency Conversion') ? '—' : (t.shares != null ? t.shares : '—')}</td>
-                    <td className={cn("px-3 py-2 text-right text-xs font-mono tx-col-price transition-all duration-300", mobileViewMode === 'cards' && "hidden md:table-cell", isMasked && "filter blur-sm select-none pointer-events-none")}>{(t.type === 'currency_conversion' || (t.type as string) === 'Currency Conversion') ? (t.targetAmount && t.amount ? `${(Math.abs(t.targetAmount) / Math.abs(t.amount)).toFixed(4)} ${t.targetCurrency}/${t.currency}` : '—') : (((t as any).pricePerShare ?? t.price) != null ? formatCurrency(((t as any).pricePerShare ?? t.price), t.currency as "CAD" | "USD") : '—')}</td>
-                    <td className={cn("px-3 py-2 text-right text-xs font-mono tx-col-gross transition-all duration-300", mobileViewMode === 'cards' && "hidden md:table-cell", isMasked && "filter blur-sm select-none pointer-events-none")}>{(t.type === 'currency_conversion' || (t.type as string) === 'Currency Conversion') ? (
+                    <td className={cn("px-3 text-right text-xs font-mono tx-col-shares", density === 'compact' ? "py-1" : "py-2.5", mobileViewMode === 'cards' && "hidden md:table-cell")}>{(t.type === 'currency_conversion' || (t.type as string) === 'Currency Conversion') ? '—' : (t.shares != null ? t.shares : '—')}</td>
+                    <td className={cn("px-3 text-right text-xs font-mono tx-col-price transition-all duration-300", density === 'compact' ? "py-1" : "py-2.5", mobileViewMode === 'cards' && "hidden md:table-cell", isMasked && "filter blur-sm select-none pointer-events-none")}>{(t.type === 'currency_conversion' || (t.type as string) === 'Currency Conversion') ? (t.targetAmount && t.amount ? `${(Math.abs(t.targetAmount) / Math.abs(t.amount)).toFixed(4)} ${t.targetCurrency}/${t.currency}` : '—') : (((t as any).pricePerShare ?? t.price) != null ? formatCurrency(((t as any).pricePerShare ?? t.price), t.currency as "CAD" | "USD") : '—')}</td>
+                    <td className={cn("px-3 text-right text-xs font-mono tx-col-gross transition-all duration-300", density === 'compact' ? "py-1" : "py-2.5", mobileViewMode === 'cards' && "hidden md:table-cell", isMasked && "filter blur-sm select-none pointer-events-none")}>{(t.type === 'currency_conversion' || (t.type as string) === 'Currency Conversion') ? (
                       <span className="flex flex-col items-end">
                         <span className="text-muted-foreground text-[10px]">{formatCurrency(-Math.abs(t.amount), t.currency as "CAD" | "USD")} ➔</span>
                         <span>{formatCurrency(Math.abs(t.targetAmount || 0), t.targetCurrency as "CAD" | "USD" || 'USD')}</span>
@@ -1181,12 +1260,12 @@ export default function Transactions() {
                         : t.amount,
                       t.currency as "CAD" | "USD"
                     )}</td>
-                    <td className={cn("px-3 py-2 text-right text-xs font-mono tx-col-commission transition-all duration-300", mobileViewMode === 'cards' && "hidden md:table-cell", isMasked && "filter blur-sm select-none pointer-events-none")}>{t.commission ? formatCurrency(t.commission, t.currency as "CAD" | "USD") : '—'}</td>
-                    <td className={cn("px-3 py-2 text-right text-xs font-mono font-semibold tx-col-net transition-all duration-300", netVal < 0 ? "text-rose-600 dark:text-rose-400" : "text-emerald-600 dark:text-emerald-400", isMasked && "filter blur-sm select-none pointer-events-none")}>
+                    <td className={cn("px-3 text-right text-xs font-mono tx-col-commission transition-all duration-300", density === 'compact' ? "py-1" : "py-2.5", mobileViewMode === 'cards' && "hidden md:table-cell", isMasked && "filter blur-sm select-none pointer-events-none")}>{t.commission ? formatCurrency(t.commission, t.currency as "CAD" | "USD") : '—'}</td>
+                    <td className={cn("px-3 text-right text-xs font-mono font-semibold tx-col-net transition-all duration-300", density === 'compact' ? "py-1" : "py-2.5", netVal < 0 ? "text-rose-600 dark:text-rose-400" : "text-emerald-600 dark:text-emerald-400", isMasked && "filter blur-sm select-none pointer-events-none")}>
                       {(t.type === 'currency_conversion' || (t.type as string) === 'Currency Conversion') ? '—' : formatCurrency(netVal, t.currency as "CAD" | "USD")}
                     </td>
                     {isFilteredBySingleAccount && !selectedAccount?.isMultiCurrency && (
-                      <td className={cn("px-3 py-2 text-right text-xs font-mono text-muted-foreground tx-col-balance transition-all duration-300", isMasked && "filter blur-sm select-none pointer-events-none")}>
+                      <td className={cn("px-3 text-right text-xs font-mono text-muted-foreground tx-col-balance transition-all duration-300", density === 'compact' ? "py-1" : "py-2.5", isMasked && "filter blur-sm select-none pointer-events-none")}>
                         {txBalances.has(t.id) ? (
                           <div className="flex flex-col items-end">
                             {(t.type === 'currency_conversion' || (t.type as string) === 'Currency Conversion') && t.targetCurrency ? (
@@ -1203,23 +1282,23 @@ export default function Transactions() {
                     )}
                     {isFilteredBySingleAccount && selectedAccount?.isMultiCurrency && (
                       <>
-                        <td className={cn("px-3 py-2 text-right text-xs font-mono text-muted-foreground tx-col-balance transition-all duration-300", isMasked && "filter blur-sm select-none pointer-events-none")}>
+                        <td className={cn("px-3 text-right text-xs font-mono text-muted-foreground tx-col-balance transition-all duration-300", density === 'compact' ? "py-1" : "py-2.5", isMasked && "filter blur-sm select-none pointer-events-none")}>
                           {txBalances.has(t.id) ? formatCurrency(txBalances.get(t.id)![selectedAccount.currency] || 0, selectedAccount.currency) : '—'}
                         </td>
-                        <td className={cn("px-3 py-2 text-right text-xs font-mono text-muted-foreground tx-col-balance transition-all duration-300", isMasked && "filter blur-sm select-none pointer-events-none")}>
+                        <td className={cn("px-3 text-right text-xs font-mono text-muted-foreground tx-col-balance transition-all duration-300", density === 'compact' ? "py-1" : "py-2.5", isMasked && "filter blur-sm select-none pointer-events-none")}>
                           {txBalances.has(t.id) ? formatCurrency(txBalances.get(t.id)![selectedAccount.secondaryCurrency!] || 0, selectedAccount.secondaryCurrency!) : '—'}
                         </td>
                       </>
                     )}
                     {isFilteredBySingleSecurity && (
-                      <td className="px-3 py-2 text-right text-xs font-mono text-muted-foreground tx-col-shares-held">
+                      <td className={cn("px-3 text-right text-xs font-mono text-muted-foreground tx-col-shares-held", density === 'compact' ? "py-1" : "py-2.5")}>
                         {securitySharesMap.has(t.id) ? (
                           securitySharesMap.get(t.id)!.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 4 })
                         ) : '—'}
                       </td>
                     )}
-                    <td className={cn("px-3 py-2 text-xs text-muted-foreground tx-col-classification", mobileViewMode === 'cards' && "hidden md:table-cell")}>{t.distributionClassification || '—'}</td>
-                    <td className="px-3 py-2 text-center tx-col-delete">
+                    <td className={cn("px-3 text-xs text-muted-foreground tx-col-classification", density === 'compact' ? "py-1" : "py-2.5", mobileViewMode === 'cards' && "hidden md:table-cell")}>{t.distributionClassification || '—'}</td>
+                    <td className={cn("px-3 text-center tx-col-delete", density === 'compact' ? "py-1" : "py-2.5")}>
                       {hasEditAccessForAccount(t.accountId) ? (
                         <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive hover:bg-destructive/10" onClick={() => deleteTx(t.id)} data-testid={`button-delete-tx-${t.id}`} title="Delete Transaction">
                           <Trash2 className="h-3.5 w-3.5" />
@@ -1291,6 +1370,37 @@ export default function Transactions() {
           onDismiss={() => setLastMutation(null)}
         />
       )}
+
+      {/* Floating Selection Telemetry & Bulk Actions */}
+      <FloatingSelectionBar
+        selectedCount={selectedIds.size}
+        totalAmount={selectedTxSum}
+        currency={selectedAccount?.currency || 'CAD'}
+        onClear={() => setSelectedIds(new Set())}
+        onBulkEdit={() => setBulkEditOpen(true)}
+        onBulkDelete={() => setBulkDeleteConfirmOpen(true)}
+      />
+
+      {/* Slide-over Transaction Inspector Drawer */}
+      <TransactionInspectorDrawer
+        open={!!inspectingTx}
+        onOpenChange={(open) => {
+          if (!open) setInspectingTx(null);
+        }}
+        transaction={inspectingTx}
+        onEdit={(tx) => {
+          const orig = allTx.find(x => x.id === tx.id);
+          if (orig) openEdit(orig);
+        }}
+        onDuplicate={(tx) => {
+          const orig = allTx.find(x => x.id === tx.id);
+          if (orig) duplicateTx(orig);
+        }}
+        onDelete={(tx) => {
+          const orig = allTx.find(x => x.id === tx.id);
+          if (orig) deleteTx(orig.id);
+        }}
+      />
     </div>
   );
 }

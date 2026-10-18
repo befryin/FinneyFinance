@@ -12,6 +12,7 @@ import { AuditTrailModal } from '@/components/AuditTrailModal';
 import { CommandPalette } from '@/components/CommandPalette';
 import { usePrivacy } from '@/contexts/PrivacyContext';
 import { useTheme } from 'next-themes';
+import { Button } from '@/components/ui/button';
 
 function MdiIcon({ name, className }: { name: string; className?: string }) {
   const path = getMdiIconPath(name);
@@ -434,9 +435,62 @@ export default function Layout({ children }: { children: React.ReactNode }) {
       </aside>
 
       {/* Main Content Area */}
-      <main className="flex-1 overflow-y-auto bg-background/50 pb-24 md:pb-0">
-        {children}
-      </main>
+      <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+        {/* Desktop Top Header Bar with Prominent Privacy & Omnibox */}
+        <header className="hidden md:flex items-center justify-between px-6 h-14 border-b border-border/50 bg-background/95 backdrop-blur-md shrink-0 z-20">
+          <div className="flex items-center gap-3">
+            {/* Omnibox Command Palette Button */}
+            <button
+              onClick={() => setIsCommandOpen(true)}
+              className="flex items-center gap-3 px-3 py-1.5 rounded-lg bg-muted/40 hover:bg-muted/70 border border-border/60 text-xs text-muted-foreground hover:text-foreground transition-all shadow-2xs group cursor-pointer w-64 lg:w-80"
+            >
+              <Search className="h-3.5 w-3.5 text-muted-foreground group-hover:text-primary transition-colors" />
+              <span className="flex-1 text-left">Search or jump to...</span>
+              <kbd className="px-1.5 py-0.5 text-[10px] font-mono rounded bg-background border border-border/70 text-foreground/80 shadow-2xs">⌘K</kbd>
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {/* Prominent Privacy Mode Discretion Toggle */}
+            <button
+              onClick={toggleMasking}
+              className={cn(
+                "flex items-center gap-2 h-8 px-3 rounded-lg text-xs font-medium transition-all cursor-pointer border shadow-2xs",
+                isMasked
+                  ? "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30 hover:bg-amber-500/25 font-semibold"
+                  : "text-muted-foreground hover:text-foreground border-border/50 hover:bg-muted/50"
+              )}
+              title={isMasked ? "Show Balances (⌘⇧P)" : "Privacy Discretion Mode (⌘⇧P)"}
+            >
+              {isMasked ? <EyeOff className="h-3.5 w-3.5 text-amber-500" /> : <Eye className="h-3.5 w-3.5" />}
+              <span>{isMasked ? "Privacy Mode Active" : "Privacy Mode"}</span>
+              <kbd className="px-1 py-0.5 text-[9px] font-mono rounded bg-muted/80 text-muted-foreground border border-border/40 leading-none">⌘⇧P</kbd>
+            </button>
+
+            {/* Dark / Light Mode Toggle */}
+            <button
+              onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+              className="h-8 w-8 flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors border border-transparent hover:border-border/50 cursor-pointer"
+              title={`Switch to ${theme === 'dark' ? 'Light' : 'Dark'} Mode`}
+            >
+              {theme === 'dark' ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4 text-blue-400" />}
+            </button>
+
+            {/* Audit Trail Modal Trigger */}
+            <button
+              onClick={() => setIsAuditOpen(true)}
+              className="h-8 w-8 flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors border border-transparent hover:border-border/50 cursor-pointer"
+              title="Activity & Audit Trail"
+            >
+              <History className="h-4 w-4" />
+            </button>
+          </div>
+        </header>
+
+        <main className="flex-1 overflow-y-auto bg-background/50 pb-24 md:pb-0">
+          {children}
+        </main>
+      </div>
 
       {/* Mobile Bottom Navigation Bar */}
       {user && (

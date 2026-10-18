@@ -1843,6 +1843,25 @@ export default function Ledger() {
               )}
             </DropdownMenuContent>
           </DropdownMenu>
+
+          {/* Density Toggle Button (Universal) */}
+          <Button
+            variant="outline"
+            size="sm"
+            className={cn(
+              "h-8 px-2.5 gap-1.5 text-xs rounded-md transition-all cursor-pointer",
+              density === 'compact'
+                ? "bg-primary/10 text-primary font-semibold border-primary/40"
+                : "text-muted-foreground hover:bg-muted"
+            )}
+            onClick={() => setDensity(density === 'compact' ? 'standard' : 'compact')}
+            title={density === 'compact' ? "Switch to standard row height (44px)" : "Switch to compact row height (28px)"}
+          >
+            <span className="text-muted-foreground text-[10px] uppercase font-bold tracking-tight">Density:</span>
+            <span className="font-mono text-xs font-semibold">
+              {density === 'compact' ? 'Compact' : 'Standard'}
+            </span>
+          </Button>
         </div>
       </div>
 

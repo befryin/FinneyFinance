@@ -15,9 +15,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { PieChart, Pie, Cell, Tooltip as RechartsTooltip, ResponsiveContainer, Legend, LineChart, Line, XAxis, YAxis, CartesianGrid, Area, AreaChart, ComposedChart, Bar } from 'recharts';
-import { TrendingUp, TrendingDown, ArrowRightLeft, DollarSign, Briefcase, Activity, RefreshCw, Eye, EyeOff, ArrowLeft, Tags, Hash, ChevronDown, ChevronRight } from 'lucide-react';
+import { TrendingUp, TrendingDown, ArrowRightLeft, DollarSign, Briefcase, Activity, RefreshCw, Eye, EyeOff, ArrowLeft, Tags, Hash, ChevronDown, ChevronRight, Filter } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
 import { usePrivacy } from '@/contexts/PrivacyContext';
 import { MetricCardSkeleton, ChartSkeleton, TableSkeleton } from '@/components/skeletons/FintechSkeletons';
@@ -83,15 +85,24 @@ export default function OverviewDashboard() {
   const [expandedSubCats, setExpandedSubCats] = useState<Set<string>>(new Set());
   const [groupingMode, setGroupingMode] = useState<'category' | 'subcategory'>('category');
   const [selectedBankingAccountId, setSelectedBankingAccountId] = useState<string>('all');
+  const [selectedCategoryFilter, setSelectedCategoryFilter] = useState<string[] | null>(null);
+  const [categorySearch, setCategorySearch] = useState('');
 
   useEffect(() => {
     setSelectedCategory(null);
     setExpandedSubCats(new Set());
+    setSelectedCategoryFilter(null);
   }, [groupingMode]);
 
   useEffect(() => {
     setExpandedSubCats(new Set());
   }, [selectedCategory]);
+
+  useEffect(() => {
+    if (selectedCategory && selectedCategoryFilter !== null && !selectedCategoryFilter.includes(selectedCategory)) {
+      setSelectedCategory(null);
+    }
+  }, [selectedCategory, selectedCategoryFilter]);
 
   const toggleSubCat = (subCategory: string) => {
     setExpandedSubCats(prev => {
@@ -667,6 +678,23 @@ export default function OverviewDashboard() {
 
   const totalExpensesValue = useMemo(() => bankingData.expensesByCategory.reduce((sum, item) => sum + item.value, 0), [bankingData.expensesByCategory]);
 
+  const activeCategories = useMemo(() => {
+    if (selectedCategoryFilter === null) {
+      return bankingData.expensesByCategory;
+    }
+    return bankingData.expensesByCategory.filter(e => selectedCategoryFilter.includes(e.name));
+  }, [bankingData.expensesByCategory, selectedCategoryFilter]);
+
+  const activeTotalExpensesValue = useMemo(() => {
+    return activeCategories.reduce((sum, item) => sum + item.value, 0);
+  }, [activeCategories]);
+
+  const displayedCategoriesInFilter = useMemo(() => {
+    if (!categorySearch.trim()) return bankingData.expensesByCategory;
+    const q = categorySearch.toLowerCase();
+    return bankingData.expensesByCategory.filter(cat => cat.name.toLowerCase().includes(q));
+  }, [bankingData.expensesByCategory, categorySearch]);
+
   const totalNetWorth = investmentData.totalMarketValue + bankingData.totalCash;
 
   const todayChangeNetWorth = investmentOverviewData.totals.today.dollar;
@@ -962,7 +990,9 @@ export default function OverviewDashboard() {
             <p className="text-xs text-emerald-600 dark:text-emerald-400 uppercase tracking-widest font-bold flex items-center gap-2 mb-2">
               <div className="p-1.5 bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 rounded-md"><TrendingUp className="h-4 w-4" /></div> Total Income
             </p>
-            <p className="text-2xl sm:text-3xl font-extrabold text-emerald-700 dark:text-emerald-400 num tracking-tight drop-shadow-sm">{formatCurrency(bankingData.totalIncome, homeCurrency)}</p>
+            <p className={cn("text-2xl sm:text-3xl font-extrabold text-emerald-700 dark:text-emerald-400 num tracking-tight drop-shadow-sm transition-all duration-300", isOverviewBlurred && "filter blur-sm select-none pointer-events-none")}>
+              {formatCurrency(bankingData.totalIncome, homeCurrency)}
+            </p>
             <p className="text-xs text-emerald-600/70 dark:text-emerald-400/70 mt-2 font-medium">For selected period</p>
           </CardContent>
         </Card>
@@ -971,7 +1001,9 @@ export default function OverviewDashboard() {
             <p className="text-xs text-rose-600 dark:text-rose-400 uppercase tracking-widest font-bold flex items-center gap-2 mb-2">
               <div className="p-1.5 bg-rose-500/20 text-rose-600 dark:text-rose-400 rounded-md"><TrendingDown className="h-4 w-4" /></div> Total Expenses
             </p>
-            <p className="text-2xl sm:text-3xl font-extrabold text-rose-700 dark:text-rose-400 num tracking-tight drop-shadow-sm">{formatCurrency(bankingData.totalExpenses, homeCurrency)}</p>
+            <p className={cn("text-2xl sm:text-3xl font-extrabold text-rose-700 dark:text-rose-400 num tracking-tight drop-shadow-sm transition-all duration-300", isOverviewBlurred && "filter blur-sm select-none pointer-events-none")}>
+              {formatCurrency(bankingData.totalExpenses, homeCurrency)}
+            </p>
             <p className="text-xs text-rose-600/70 dark:text-rose-400/70 mt-2 font-medium">For selected period</p>
           </CardContent>
         </Card>
@@ -985,7 +1017,7 @@ export default function OverviewDashboard() {
             <p className={cn("text-xs uppercase tracking-widest font-bold flex items-center gap-2 mb-2", bankingData.netCashFlow >= 0 ? "text-sky-600 dark:text-sky-400" : "text-amber-600 dark:text-amber-400")}>
               <div className={cn("p-1.5 rounded-md", bankingData.netCashFlow >= 0 ? "bg-sky-500/20 text-sky-600 dark:text-sky-400" : "bg-amber-500/20 text-amber-600 dark:text-amber-400")}><Activity className="h-4 w-4" /></div> Net Cash Flow
             </p>
-            <p className={cn("text-2xl sm:text-3xl font-extrabold num tracking-tight drop-shadow-sm", bankingData.netCashFlow >= 0 ? "text-sky-700 dark:text-sky-400" : "text-amber-700 dark:text-amber-400")}>
+            <p className={cn("text-2xl sm:text-3xl font-extrabold num tracking-tight drop-shadow-sm transition-all duration-300", bankingData.netCashFlow >= 0 ? "text-sky-700 dark:text-sky-400" : "text-amber-700 dark:text-amber-400", isOverviewBlurred && "filter blur-sm select-none pointer-events-none")}>
               {formatCurrency(bankingData.netCashFlow, homeCurrency)}
             </p>
             <p className={cn("text-xs mt-2 font-medium", bankingData.netCashFlow >= 0 ? "text-sky-600/70 dark:text-sky-400/70" : "text-amber-600/70 dark:text-amber-400/70")}>
@@ -1040,30 +1072,30 @@ export default function OverviewDashboard() {
               <div 
                 className="h-full bg-rose-500 rounded-l-full transition-all duration-500"
                 style={{ width: `${Math.min(100, Math.max(3, cashFlowMetrics.expenseRatio))}%` }}
-                title={`Expenses: ${formatCurrency(cashFlowMetrics.expenses, homeCurrency)} (${cashFlowMetrics.expenseRatio.toFixed(1)}%)`}
+                title={`Expenses: ${isOverviewBlurred ? '••••••' : formatCurrency(cashFlowMetrics.expenses, homeCurrency)} (${cashFlowMetrics.expenseRatio.toFixed(1)}%)`}
               />
               {cashFlowMetrics.savingsRate > 0 && (
                 <div 
                   className="h-full bg-emerald-500 rounded-r-full transition-all duration-500"
                   style={{ width: `${Math.min(100, Math.max(3, 100 - cashFlowMetrics.expenseRatio))}%` }}
-                  title={`Savings Surplus: ${formatCurrency(cashFlowMetrics.net, homeCurrency)} (${cashFlowMetrics.savingsRate.toFixed(1)}%)`}
+                  title={`Savings Surplus: ${isOverviewBlurred ? '••••••' : formatCurrency(cashFlowMetrics.net, homeCurrency)} (${cashFlowMetrics.savingsRate.toFixed(1)}%)`}
                 />
               )}
             </div>
             <div className="flex items-center justify-between text-[11px] text-muted-foreground font-mono pt-0.5 flex-wrap gap-2">
               <span className="flex items-center gap-1.5">
                 <span className="h-2 w-2 rounded-full bg-rose-500 inline-block" />
-                Expenses: <strong className="text-foreground">{formatCurrency(cashFlowMetrics.expenses, homeCurrency)}</strong>
+                Expenses: <strong className={cn("text-foreground transition-all duration-300", isOverviewBlurred && "filter blur-sm select-none pointer-events-none")}>{formatCurrency(cashFlowMetrics.expenses, homeCurrency)}</strong>
               </span>
               <span className="flex items-center gap-1.5">
                 <span className="h-2 w-2 rounded-full bg-emerald-500 inline-block" />
                 {cashFlowMetrics.net >= 0 ? 'Surplus:' : 'Deficit:'}{' '}
-                <strong className={cn(cashFlowMetrics.net >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400")}>
+                <strong className={cn(cashFlowMetrics.net >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400", "transition-all duration-300", isOverviewBlurred && "filter blur-sm select-none pointer-events-none")}>
                   {formatCurrency(cashFlowMetrics.net, homeCurrency)}
                 </strong>
               </span>
               <span className="flex items-center gap-1.5">
-                Total Cash: <strong className="text-foreground">{formatCurrency(cashFlowMetrics.totalCash, homeCurrency)}</strong>
+                Total Cash: <strong className={cn("text-foreground transition-all duration-300", isOverviewBlurred && "filter blur-sm select-none pointer-events-none")}>{formatCurrency(cashFlowMetrics.totalCash, homeCurrency)}</strong>
               </span>
             </div>
           </div>
@@ -1075,13 +1107,13 @@ export default function OverviewDashboard() {
         <Card className="lg:col-span-5">
           <CardHeader className="pb-2 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2 space-y-0">
             <div>
-              <CardTitle className="text-base">Expenses</CardTitle>
+              <CardTitle className="text-base flex items-center gap-2">Expenses</CardTitle>
               <p className="text-xs text-muted-foreground">Click a slice to drill down</p>
             </div>
             <div className="flex flex-col items-end gap-1.5 w-full sm:w-auto">
-              <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
+              <div className="flex items-center gap-1.5 sm:gap-2 w-full sm:w-auto justify-end flex-wrap">
                 <Select value={period} onValueChange={setPeriod}>
-                  <SelectTrigger className="w-[110px] h-8 text-xs">
+                  <SelectTrigger className="w-[105px] h-8 text-xs">
                     <SelectValue placeholder="Period" />
                   </SelectTrigger>
                   <SelectContent>
@@ -1094,7 +1126,7 @@ export default function OverviewDashboard() {
                   </SelectContent>
                 </Select>
                 <Select value={groupingMode} onValueChange={(v) => setGroupingMode(v as any)}>
-                  <SelectTrigger className="w-[110px] h-8 text-xs">
+                  <SelectTrigger className="w-[105px] h-8 text-xs">
                     <SelectValue placeholder="Group by" />
                   </SelectTrigger>
                   <SelectContent>
@@ -1102,6 +1134,143 @@ export default function OverviewDashboard() {
                     <SelectItem value="subcategory">Sub-category</SelectItem>
                   </SelectContent>
                 </Select>
+
+                {/* Category Selection Filter Popover */}
+                <Popover>
+                  <PopoverTrigger asChild>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className={cn(
+                        "h-8 text-xs gap-1.5 shrink-0 transition-all cursor-pointer",
+                        selectedCategoryFilter !== null && selectedCategoryFilter.length < bankingData.expensesByCategory.length && "border-primary/50 bg-primary/10 text-primary font-semibold"
+                      )}
+                      title="Select categories to include in pie chart & expenses summary"
+                    >
+                      <Filter className="h-3.5 w-3.5" />
+                      <span className="hidden sm:inline">
+                        {selectedCategoryFilter === null || selectedCategoryFilter.length === bankingData.expensesByCategory.length
+                          ? "Categories (All)"
+                          : `Categories (${activeCategories.length}/${bankingData.expensesByCategory.length})`}
+                      </span>
+                      <span className="sm:hidden">
+                        {selectedCategoryFilter === null || selectedCategoryFilter.length === bankingData.expensesByCategory.length
+                          ? "Categories"
+                          : `Cat (${activeCategories.length})`}
+                      </span>
+                      {selectedCategoryFilter !== null && selectedCategoryFilter.length < bankingData.expensesByCategory.length && (
+                        <span className="h-2 w-2 rounded-full bg-primary inline-block" />
+                      )}
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent align="end" className="w-80 p-3 shadow-lg border-border/80">
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between">
+                        <div>
+                          <h4 className="text-xs font-bold uppercase tracking-wider text-foreground">Filter Categories</h4>
+                          <p className="text-[11px] text-muted-foreground">Select categories for chart & summary</p>
+                        </div>
+                        <div className="flex items-center gap-1">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-6 px-1.5 text-[11px] text-primary hover:text-primary cursor-pointer"
+                            onClick={() => setSelectedCategoryFilter(null)}
+                          >
+                            Select All
+                          </Button>
+                          <span className="text-muted-foreground/30">|</span>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-6 px-1.5 text-[11px] text-muted-foreground hover:text-foreground cursor-pointer"
+                            onClick={() => setSelectedCategoryFilter([])}
+                          >
+                            Clear
+                          </Button>
+                        </div>
+                      </div>
+
+                      {bankingData.expensesByCategory.length > 5 && (
+                        <Input
+                          placeholder="Search categories..."
+                          value={categorySearch}
+                          onChange={(e) => setCategorySearch(e.target.value)}
+                          className="h-7 text-xs"
+                        />
+                      )}
+
+                      <div className="max-h-60 overflow-y-auto space-y-1 pr-1">
+                        {displayedCategoriesInFilter.map((cat) => {
+                          const isChecked = selectedCategoryFilter === null || selectedCategoryFilter.includes(cat.name);
+                          const originalIndex = bankingData.expensesByCategory.findIndex(e => e.name === cat.name);
+                          const color = CHART_COLORS[originalIndex % CHART_COLORS.length];
+                          return (
+                            <label
+                              key={cat.name}
+                              className={cn(
+                                "flex items-center justify-between p-1.5 rounded-md hover:bg-muted/50 cursor-pointer text-xs transition-colors",
+                                isChecked ? "text-foreground" : "text-muted-foreground/60"
+                              )}
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <Checkbox
+                                  checked={isChecked}
+                                  onCheckedChange={(checked) => {
+                                    const currentSelected = selectedCategoryFilter === null
+                                      ? bankingData.expensesByCategory.map(e => e.name)
+                                      : [...selectedCategoryFilter];
+                                    
+                                    if (checked) {
+                                      const updated = [...currentSelected, cat.name];
+                                      if (updated.length === bankingData.expensesByCategory.length) {
+                                        setSelectedCategoryFilter(null);
+                                      } else {
+                                        setSelectedCategoryFilter(updated);
+                                      }
+                                    } else {
+                                      const updated = currentSelected.filter(n => n !== cat.name);
+                                      setSelectedCategoryFilter(updated);
+                                      if (selectedCategory === cat.name) {
+                                        setSelectedCategory(null);
+                                      }
+                                    }
+                                  }}
+                                />
+                                <span
+                                  className="w-2.5 h-2.5 rounded-full shrink-0"
+                                  style={{ backgroundColor: color }}
+                                />
+                                <span className="truncate font-medium">{cat.name}</span>
+                              </div>
+                              <span className={cn("font-mono text-[11px] shrink-0 ml-2 transition-all duration-300", isOverviewBlurred && "filter blur-sm select-none pointer-events-none")}>
+                                {formatCurrency(cat.value, homeCurrency)}
+                              </span>
+                            </label>
+                          );
+                        })}
+                        {displayedCategoriesInFilter.length === 0 && (
+                          <p className="text-xs text-muted-foreground text-center py-3">No matching categories</p>
+                        )}
+                      </div>
+
+                      {selectedCategoryFilter !== null && selectedCategoryFilter.length < bankingData.expensesByCategory.length && (
+                        <div className="pt-2 border-t border-border/40 flex items-center justify-between text-[11px] text-muted-foreground font-medium">
+                          <span>{activeCategories.length} of {bankingData.expensesByCategory.length} selected</span>
+                          <Button
+                            variant="link"
+                            size="sm"
+                            className="h-auto p-0 text-[11px] text-primary"
+                            onClick={() => setSelectedCategoryFilter(null)}
+                          >
+                            Reset to all
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  </PopoverContent>
+                </Popover>
+
                 <Sheet>
                   <SheetTrigger asChild>
                     <Button variant="outline" size="icon" className="h-8 w-8 shrink-0" title="Manage Categories">
@@ -1123,7 +1292,7 @@ export default function OverviewDashboard() {
             </div>
           </CardHeader>
           <CardContent>
-            {bankingData.expensesByCategory.length > 0 ? (
+            {activeCategories.length > 0 ? (
               <div className="h-[320px] sm:h-[350px] w-full relative flex items-center justify-center">
                 {subCategoryPieData ? (
                   <>
@@ -1139,13 +1308,17 @@ export default function OverviewDashboard() {
                         {hoveredExpenseSlice ? (
                           <div className="transition-all animate-in fade-in zoom-in-95 duration-150">
                             <p className="text-[11px] font-semibold text-rose-500 truncate">{hoveredExpenseSlice.name}</p>
-                            <p className="text-sm sm:text-base font-extrabold num text-foreground">{formatCurrency(hoveredExpenseSlice.value, homeCurrency)}</p>
+                            <p className={cn("text-sm sm:text-base font-extrabold num text-foreground transition-all duration-300", isOverviewBlurred && "filter blur-sm select-none pointer-events-none")}>
+                              {formatCurrency(hoveredExpenseSlice.value, homeCurrency)}
+                            </p>
                             <p className="text-[10px] font-mono font-bold text-muted-foreground">{hoveredExpenseSlice.percent?.toFixed(1)}%</p>
                           </div>
                         ) : (
                           <>
                             <p className="text-xs text-muted-foreground uppercase tracking-wider font-semibold truncate max-w-[150px]">{selectedCategory}</p>
-                            <p className="text-base font-bold num">{formatCurrency(drillDownDetails?.total || 0, homeCurrency)}</p>
+                            <p className={cn("text-base font-bold num transition-all duration-300", isOverviewBlurred && "filter blur-sm select-none pointer-events-none")}>
+                              {formatCurrency(drillDownDetails?.total || 0, homeCurrency)}
+                            </p>
                           </>
                         )}
                       </div>
@@ -1179,7 +1352,12 @@ export default function OverviewDashboard() {
                           formatter={(value: number, name: string) => {
                             const subTotal = subCategoryPieData.reduce((s, e) => s + e.value, 0);
                             const pct = subTotal > 0 ? (value / subTotal) * 100 : 0;
-                            return [`${formatCurrency(value, homeCurrency)} (${pct.toFixed(1)}%)`, name];
+                            return [
+                              isOverviewBlurred
+                                ? `•••••• (${pct.toFixed(1)}%)`
+                                : `${formatCurrency(value, homeCurrency)} (${pct.toFixed(1)}%)`,
+                              name
+                            ];
                           }} 
                           contentStyle={{ fontSize: 12, borderRadius: 6 }} 
                         />
@@ -1193,13 +1371,17 @@ export default function OverviewDashboard() {
                         {hoveredExpenseSlice ? (
                           <div className="transition-all animate-in fade-in zoom-in-95 duration-150">
                             <p className="text-[11px] font-semibold text-rose-500 truncate">{hoveredExpenseSlice.name}</p>
-                            <p className="text-sm sm:text-base font-extrabold num text-foreground">{formatCurrency(hoveredExpenseSlice.value, homeCurrency)}</p>
+                            <p className={cn("text-sm sm:text-base font-extrabold num text-foreground transition-all duration-300", isOverviewBlurred && "filter blur-sm select-none pointer-events-none")}>
+                              {formatCurrency(hoveredExpenseSlice.value, homeCurrency)}
+                            </p>
                             <p className="text-[10px] font-mono font-bold text-muted-foreground">{hoveredExpenseSlice.percent?.toFixed(1)}%</p>
                           </div>
                         ) : (
                           <>
                             <p className="text-[10px] text-muted-foreground uppercase tracking-wider font-semibold">Total Expenses</p>
-                            <p className="text-sm sm:text-base font-bold num">{formatCurrency(totalExpensesValue, homeCurrency)}</p>
+                            <p className={cn("text-sm sm:text-base font-bold num transition-all duration-300", isOverviewBlurred && "filter blur-sm select-none pointer-events-none")}>
+                              {formatCurrency(activeTotalExpensesValue, homeCurrency)}
+                            </p>
                           </>
                         )}
                       </div>
@@ -1207,7 +1389,7 @@ export default function OverviewDashboard() {
                     <ResponsiveContainer width="100%" height="100%">
                       <PieChart>
                         <Pie 
-                          data={bankingData.expensesByCategory} 
+                          data={activeCategories} 
                           cx="50%" cy="50%" 
                           innerRadius="48%" outerRadius="80%" 
                           dataKey="value" stroke="none"
@@ -1217,14 +1399,14 @@ export default function OverviewDashboard() {
                           }}
                           onMouseEnter={(entry: any) => {
                             const val = Number(entry.value) || 0;
-                            const pct = totalExpensesValue > 0 ? (val / totalExpensesValue) * 100 : 0;
+                            const pct = activeTotalExpensesValue > 0 ? (val / activeTotalExpensesValue) * 100 : 0;
                             setHoveredExpenseSlice({ name: entry.name, value: val, percent: pct });
                           }}
                           onMouseLeave={() => setHoveredExpenseSlice(null)}
                           className="cursor-pointer"
                           label={({ percent }) => percent > 0.03 ? `${(percent * 100).toFixed(0)}%` : ''}
                         >
-                          {bankingData.expensesByCategory.map((entry, i) => (
+                          {activeCategories.map((entry, i) => (
                             <Cell 
                               key={i} 
                               fill={CHART_COLORS[i % CHART_COLORS.length]} 
@@ -1235,8 +1417,13 @@ export default function OverviewDashboard() {
                         </Pie>
                         <RechartsTooltip 
                           formatter={(value: number, name: string) => {
-                            const pct = totalExpensesValue > 0 ? (value / totalExpensesValue) * 100 : 0;
-                            return [`${formatCurrency(value, homeCurrency)} (${pct.toFixed(1)}%)`, name];
+                            const pct = activeTotalExpensesValue > 0 ? (value / activeTotalExpensesValue) * 100 : 0;
+                            return [
+                              isOverviewBlurred
+                                ? `•••••• (${pct.toFixed(1)}%)`
+                                : `${formatCurrency(value, homeCurrency)} (${pct.toFixed(1)}%)`,
+                              name
+                            ];
                           }} 
                           contentStyle={{ fontSize: 12, borderRadius: 6 }} 
                         />
@@ -1246,8 +1433,11 @@ export default function OverviewDashboard() {
                 )}
               </div>
             ) : (
-              <div className="h-[320px] sm:h-[350px] flex items-center justify-center text-muted-foreground text-sm">
-                No expenses found
+              <div className="h-[320px] sm:h-[350px] flex flex-col items-center justify-center text-muted-foreground text-sm gap-2">
+                <p>No categories selected</p>
+                <Button variant="outline" size="sm" onClick={() => setSelectedCategoryFilter(null)} className="text-xs">
+                  Select All Categories
+                </Button>
               </div>
             )}
           </CardContent>
@@ -1304,7 +1494,7 @@ export default function OverviewDashboard() {
               {drillDownDetails && (
                 <div className="text-right">
                   <p className="text-[10px] text-muted-foreground uppercase font-bold tracking-wider">Total Expense</p>
-                  <p className="text-2xl font-black text-rose-600 dark:text-rose-400 num tracking-tight drop-shadow-xs">
+                  <p className={cn("text-2xl font-black text-rose-600 dark:text-rose-400 num tracking-tight drop-shadow-xs transition-all duration-300", isOverviewBlurred && "filter blur-sm select-none pointer-events-none")}>
                     {formatCurrency(drillDownDetails.total, homeCurrency)}
                   </p>
                 </div>
@@ -1320,7 +1510,9 @@ export default function OverviewDashboard() {
                     {drillDownDetails.byAccount.map((acc, i) => (
                       <div key={i} className="flex justify-between items-center text-sm">
                         <span>{acc.name}</span>
-                        <span className="font-medium num">{formatCurrency(acc.value, homeCurrency)}</span>
+                        <span className={cn("font-medium num transition-all duration-300", isOverviewBlurred && "filter blur-sm select-none pointer-events-none")}>
+                          {formatCurrency(acc.value, homeCurrency)}
+                        </span>
                       </div>
                     ))}
                   </div>
@@ -1370,7 +1562,7 @@ export default function OverviewDashboard() {
                                   ({group.transactions.length})
                                 </span>
                               </div>
-                              <span className="text-xs font-bold num text-rose-600 dark:text-rose-400 shrink-0 ml-2">
+                              <span className={cn("text-xs font-bold num text-rose-600 dark:text-rose-400 shrink-0 ml-2 transition-all duration-300", isOverviewBlurred && "filter blur-sm select-none pointer-events-none")}>
                                 {formatCurrency(group.total, homeCurrency)}
                               </span>
                             </button>
@@ -1382,7 +1574,9 @@ export default function OverviewDashboard() {
                                       <p className="font-medium">{t.payee || 'Unnamed'}</p>
                                       <p className="text-[11px] text-muted-foreground">{t.date}</p>
                                     </div>
-                                    <p className="font-medium num text-rose-600 dark:text-rose-400">{formatCurrency(Math.abs(t.amount), homeCurrency)}</p>
+                                    <p className={cn("font-medium num text-rose-600 dark:text-rose-400 transition-all duration-300", isOverviewBlurred && "filter blur-sm select-none pointer-events-none")}>
+                                      {formatCurrency(Math.abs(t.amount), homeCurrency)}
+                                    </p>
                                   </div>
                                 ))}
                               </div>
@@ -1399,7 +1593,9 @@ export default function OverviewDashboard() {
                             <p className="text-sm font-medium">{t.payee || 'Unnamed'}</p>
                             <p className="text-xs text-muted-foreground">{t.date}</p>
                           </div>
-                          <p className="text-sm font-medium num text-rose-600 dark:text-rose-400">{formatCurrency(Math.abs(t.amount), homeCurrency)}</p>
+                          <p className={cn("text-sm font-medium num text-rose-600 dark:text-rose-400 transition-all duration-300", isOverviewBlurred && "filter blur-sm select-none pointer-events-none")}>
+                            {formatCurrency(Math.abs(t.amount), homeCurrency)}
+                          </p>
                         </div>
                       ))}
                     </div>
@@ -1408,23 +1604,35 @@ export default function OverviewDashboard() {
               </div>
             ) : (
               <div className="space-y-4">
-                <p className="text-sm text-muted-foreground mb-4">Select a category from the chart to view details, or review the top 5 expenses below.</p>
+                <div className="flex items-center justify-between text-sm text-muted-foreground mb-4 flex-wrap gap-2">
+                  <p>Select a category from the chart to view details, or review the included expenses below.</p>
+                  {selectedCategoryFilter !== null && selectedCategoryFilter.length < bankingData.expensesByCategory.length && (
+                    <Badge variant="outline" className="text-[11px] border-primary/30 text-primary font-medium shrink-0">
+                      Filtered: {activeCategories.length} / {bankingData.expensesByCategory.length}
+                    </Badge>
+                  )}
+                </div>
                 <div className="space-y-3">
-                  {bankingData.expensesByCategory.slice(0, 5).map((e, i) => (
+                  {activeCategories.slice(0, 8).map((e, i) => (
                     <div key={i} className="flex items-center justify-between group cursor-pointer hover:bg-muted/30 p-2 rounded-md transition-colors" onClick={() => setSelectedCategory(e.name)}>
-                      <div className="flex items-center gap-3">
-                        <div className="w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs" style={{ backgroundColor: CHART_COLORS[i % CHART_COLORS.length] + '20', color: CHART_COLORS[i % CHART_COLORS.length] }}>
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs shrink-0" style={{ backgroundColor: CHART_COLORS[i % CHART_COLORS.length] + '20', color: CHART_COLORS[i % CHART_COLORS.length] }}>
                           {i + 1}
                         </div>
-                        <span className="font-medium text-sm">{e.name}</span>
+                        <span className="font-medium text-sm truncate">{e.name}</span>
                       </div>
-                      <span className="font-extrabold text-base text-rose-600 dark:text-rose-400 num">
+                      <span className={cn("font-extrabold text-base text-rose-600 dark:text-rose-400 num shrink-0 ml-2 transition-all duration-300", isOverviewBlurred && "filter blur-sm select-none pointer-events-none")}>
                         {formatCurrency(e.value, homeCurrency)}
                       </span>
                     </div>
                   ))}
-                  {bankingData.expensesByCategory.length === 0 && (
-                    <p className="text-sm text-muted-foreground">No data available.</p>
+                  {activeCategories.length === 0 && (
+                    <div className="py-8 text-center space-y-2">
+                      <p className="text-sm text-muted-foreground">No categories selected.</p>
+                      <Button variant="outline" size="sm" onClick={() => setSelectedCategoryFilter(null)} className="text-xs">
+                        Reset to All Categories
+                      </Button>
+                    </div>
                   )}
                 </div>
               </div>

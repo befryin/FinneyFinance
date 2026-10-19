@@ -1,5 +1,5 @@
 import { Link, useLocation } from 'wouter';
-import { ChevronRight, ChevronLeft, LogOut, Menu, X, Home, Search, Plus, PieChart, Landmark, Tag, Briefcase, ClipboardList, TrendingUp, BarChart, Cog, History, Eye, EyeOff, Sun, Moon, Rows3 } from 'lucide-react';
+import { ChevronRight, ChevronLeft, LogOut, Menu, X, Home, Search, Plus, PieChart, Landmark, Tag, Briefcase, ClipboardList, TrendingUp, BarChart, Cog, History, Eye, EyeOff, Sun, Moon, Rows3, PanelBottom } from 'lucide-react';
 import React, { useState, Fragment } from 'react';
 import { cn } from '@/lib/utils';
 import { APP_NAME } from '@/config';
@@ -35,7 +35,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   const { logout, user } = useAuth();
   const { isMasked, toggleMasking } = usePrivacy();
   const { density, toggleDensity, isCompact } = useDensity();
-  const { hideLabels } = useMobileNavPreferences();
+  const { hideLabels, toggleHideLabels } = useMobileNavPreferences();
   const { theme, setTheme } = useTheme();
 
   const appSettings = useAppSettings();
@@ -190,6 +190,17 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             aria-label={`Row Density: ${density}`}
           >
             <Rows3 className={cn("h-4 w-4", isCompact && "text-primary")} />
+          </button>
+          <button
+            onClick={toggleHideLabels}
+            className={cn(
+              "h-8 w-8 flex items-center justify-center rounded-lg text-sidebar-foreground/75 hover:text-sidebar-foreground hover:bg-sidebar-accent/50 active:scale-95 transition-all",
+              hideLabels && "text-primary bg-sidebar-accent/30"
+            )}
+            title={hideLabels ? "Toolbar Icon-Only Mode Active" : "Switch Toolbar to Icon-Only"}
+            aria-label="Toggle Toolbar Icon-Only Mode"
+          >
+            <PanelBottom className={cn("h-4 w-4", hideLabels && "text-primary")} />
           </button>
           <button
             onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
@@ -468,37 +479,50 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             </button>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2">
             {/* Prominent Privacy Mode Discretion Toggle */}
             <button
               onClick={toggleMasking}
               className={cn(
-                "flex items-center gap-2 h-8 px-3 rounded-lg text-xs font-medium transition-all cursor-pointer border shadow-2xs",
+                "h-8 w-8 flex items-center justify-center rounded-lg transition-all cursor-pointer border shadow-2xs",
                 isMasked
-                  ? "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30 hover:bg-amber-500/25 font-semibold"
+                  ? "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30 hover:bg-amber-500/25"
                   : "text-muted-foreground hover:text-foreground border-border/50 hover:bg-muted/50"
               )}
               title={isMasked ? "Show Balances (⌘⇧P)" : "Privacy Discretion Mode (⌘⇧P)"}
+              aria-label="Toggle Privacy Mode"
             >
-              {isMasked ? <EyeOff className="h-3.5 w-3.5 text-amber-500" /> : <Eye className="h-3.5 w-3.5" />}
-              <span>{isMasked ? "Privacy Mode Active" : "Privacy Mode"}</span>
-              <kbd className="px-1 py-0.5 text-[9px] font-mono rounded bg-muted/80 text-muted-foreground border border-border/40 leading-none">⌘⇧P</kbd>
+              {isMasked ? <EyeOff className="h-4 w-4 text-amber-500" /> : <Eye className="h-4 w-4" />}
             </button>
 
             {/* Global Table Density Toggle */}
             <button
               onClick={toggleDensity}
               className={cn(
-                "flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs font-medium transition-all cursor-pointer border shadow-2xs",
+                "h-8 w-8 flex items-center justify-center rounded-lg transition-all cursor-pointer border shadow-2xs",
                 isCompact
-                  ? "bg-primary/15 text-primary border-primary/30 hover:bg-primary/20 font-semibold"
+                  ? "bg-primary/15 text-primary border-primary/30 hover:bg-primary/20"
                   : "text-muted-foreground hover:text-foreground border-border/50 hover:bg-muted/50"
               )}
               title={`Table Density: ${density === 'compact' ? 'Compact (28px)' : 'Standard (44px)'} (⌘⇧D)`}
+              aria-label="Toggle Table Density"
             >
-              <Rows3 className="h-3.5 w-3.5" />
-              <span className="capitalize">{density}</span>
-              <kbd className="px-1 py-0.5 text-[9px] font-mono rounded bg-muted/80 text-muted-foreground border border-border/40 leading-none">⌘⇧D</kbd>
+              <Rows3 className={cn("h-4 w-4", isCompact && "text-primary")} />
+            </button>
+
+            {/* Toolbar Icon-Only Mode Toggle */}
+            <button
+              onClick={toggleHideLabels}
+              className={cn(
+                "h-8 w-8 flex items-center justify-center rounded-lg transition-all cursor-pointer border shadow-2xs",
+                hideLabels
+                  ? "bg-primary/15 text-primary border-primary/30 hover:bg-primary/20"
+                  : "text-muted-foreground hover:text-foreground border-border/50 hover:bg-muted/50"
+              )}
+              title={hideLabels ? "Toolbar Icon-Only Mode (Active)" : "Switch Toolbar to Icon-Only"}
+              aria-label="Toggle Toolbar Icon-Only Mode"
+            >
+              <PanelBottom className={cn("h-4 w-4", hideLabels && "text-primary")} />
             </button>
 
             {/* Dark / Light Mode Toggle */}
@@ -506,6 +530,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
               onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
               className="h-8 w-8 flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors border border-transparent hover:border-border/50 cursor-pointer"
               title={`Switch to ${theme === 'dark' ? 'Light' : 'Dark'} Mode`}
+              aria-label="Toggle Theme"
             >
               {theme === 'dark' ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4 text-blue-400" />}
             </button>
@@ -515,13 +540,14 @@ export default function Layout({ children }: { children: React.ReactNode }) {
               onClick={() => setIsAuditOpen(true)}
               className="h-8 w-8 flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors border border-transparent hover:border-border/50 cursor-pointer"
               title="Activity & Audit Trail"
+              aria-label="Open Audit Trail"
             >
               <History className="h-4 w-4" />
             </button>
           </div>
         </header>
 
-        <main className="flex-1 overflow-y-auto bg-background/50 pb-24 md:pb-0">
+        <main className={cn("flex-1 overflow-y-auto bg-background/50 md:pb-0", hideLabels ? "pb-16" : "pb-24")}>
           {children}
         </main>
       </div>

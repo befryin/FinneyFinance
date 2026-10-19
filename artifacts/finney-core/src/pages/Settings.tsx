@@ -669,7 +669,7 @@ export default function SettingsPage() {
   const [newMenuItem, setNewMenuItem] = useState({ label: '', icon: 'web', url: '', openInNewTab: false, sectionId: '' });
 
   // Mobile Bottom Bar Customization states
-  const { hideLabels, setHideLabels } = useMobileNavPreferences();
+  const { hideLabels } = useMobileNavPreferences();
   const [selectedShortcuts, setSelectedShortcuts] = useState<string[]>([]);
 
   useEffect(() => {
@@ -1754,32 +1754,6 @@ export default function SettingsPage() {
           <div className="grid md:grid-cols-12 gap-5">
             {/* Configuration Checklist */}
             <div className="md:col-span-7 space-y-5">
-              {/* Toolbar Icon-Only Toggle Card */}
-              <Card className="border-border/80 shadow-xs">
-                <CardHeader className="pb-3">
-                  <div className="flex items-center justify-between gap-4">
-                    <div className="space-y-0.5">
-                      <div className="flex items-center gap-2">
-                        <CardTitle className="text-base font-semibold">Toolbar Icon-Only Mode</CardTitle>
-                        {hideLabels && (
-                          <Badge variant="secondary" className="text-[10px] bg-primary/10 text-primary font-medium">
-                            Active
-                          </Badge>
-                        )}
-                      </div>
-                      <CardDescription className="text-xs">
-                        Show navigation and toolbar icons without text labels in mobile toolbar and view options. Maximizes vertical screen space and creates a modern, compact view.
-                      </CardDescription>
-                    </div>
-                    <Switch
-                      checked={hideLabels}
-                      onCheckedChange={(checked) => setHideLabels(checked)}
-                      id="mobile-icon-only-toggle"
-                    />
-                  </div>
-                </CardHeader>
-              </Card>
-
               <Card>
                 <CardHeader className="pb-3">
                   <CardTitle className="text-lg">Mobile Navigation Shortcuts</CardTitle>

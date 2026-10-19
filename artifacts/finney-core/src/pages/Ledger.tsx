@@ -137,7 +137,7 @@ export default function Ledger() {
   }, [showMobileFilters]);
 
   // Grid density and side inspector
-  const { density, setDensity } = useDensity();
+  const { density } = useDensity();
   const { hideLabels } = useMobileNavPreferences();
   const [inspectingTx, setInspectingTx] = useState<InspectableTransaction | null>(null);
 
@@ -1744,13 +1744,18 @@ export default function Ledger() {
   }
 
   return (
-    <div className="p-4 sm:p-6 space-y-4 sm:space-y-5 flex-1 min-h-0 flex flex-col">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <div className="flex flex-wrap items-baseline gap-2 sm:gap-3">
-            <h1 className="text-xl sm:text-2xl font-bold">Ledger</h1>
+    <div className={cn("flex-1 min-h-0 flex flex-col transition-all", hideLabels ? "p-2 sm:p-6 space-y-2 sm:space-y-4" : "p-3 sm:p-6 space-y-3 sm:space-y-4")}>
+      <div className={cn(
+        "flex gap-2",
+        hideLabels
+          ? "flex-row items-center justify-between flex-wrap sm:flex-nowrap"
+          : "flex-col sm:flex-row sm:items-center sm:justify-between"
+      )}>
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+            <h1 className="text-xl sm:text-2xl font-bold truncate">Ledger</h1>
             {selectedAccount && (
-              <span className="text-xs sm:text-sm font-semibold text-muted-foreground bg-muted px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-md border">
+              <span className="text-xs sm:text-sm font-semibold text-muted-foreground bg-muted px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-md border truncate">
                 {selectedAccount.name}:{' '}
                 <span className={cn("font-mono text-foreground font-bold transition-all duration-300", isMasked && "filter blur-sm select-none pointer-events-none")}>
                   {(() => {
@@ -1763,14 +1768,28 @@ export default function Ledger() {
               </span>
             )}
           </div>
-          <p className="text-muted-foreground text-sm">All transactions across your accounts</p>
+          <p className={cn("text-muted-foreground text-sm", hideLabels ? "hidden sm:block" : "block")}>All transactions across your accounts</p>
         </div>
-        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+        <div className="flex flex-wrap items-center gap-1 sm:gap-2 shrink-0">
           {lastMutation && (
-            <Button size="sm" variant="outline" onClick={handleUndo} className="h-8 px-2 sm:px-2.5 text-xs border-amber-500 text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/20 flex items-center gap-1.5">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={handleUndo}
+              className={cn(
+                "h-8 text-xs border-amber-500 text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/20 flex items-center justify-center gap-1",
+                hideLabels ? "w-8 p-0" : "px-2 sm:px-2.5"
+              )}
+              title={`Undo Last (${lastMutation.type})`}
+              aria-label="Undo Last Action"
+            >
               <Undo2 className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Undo Last ({lastMutation.type})</span>
-              <span className="sm:hidden">Undo</span>
+              {!hideLabels && (
+                <>
+                  <span className="hidden sm:inline">Undo Last ({lastMutation.type})</span>
+                  <span className="sm:hidden">Undo</span>
+                </>
+              )}
             </Button>
           )}
 
@@ -1778,19 +1797,46 @@ export default function Ledger() {
           {viewMode === 'transactions' ? (
             <>
               {(accountFilter === 'all' || hasEditAccessForAccount(accountFilter)) && (
-                <Button onClick={openNew} size="sm" className="h-8 px-2.5 text-xs bg-primary hover:bg-primary/95 text-primary-foreground font-semibold flex items-center gap-1.5">
+                <Button
+                  onClick={openNew}
+                  size="sm"
+                  className={cn(
+                    "h-8 text-xs bg-primary hover:bg-primary/95 text-primary-foreground font-semibold flex items-center justify-center gap-1.5",
+                    hideLabels ? "w-8 p-0" : "px-2.5"
+                  )}
+                  title="Add Transaction"
+                  aria-label="Add Transaction"
+                >
                   <Plus className="h-4 w-4" />
-                  <span className="hidden sm:inline">Add Transaction</span>
-                  <span className="sm:hidden">Add</span>
+                  {!hideLabels && (
+                    <>
+                      <span className="hidden sm:inline">Add Transaction</span>
+                      <span className="sm:hidden">Add</span>
+                    </>
+                  )}
                 </Button>
               )}
 
               {(accountFilter === 'all' || hasEditAccessForAccount(accountFilter)) && (
-                <Button size="sm" variant="outline" asChild className="h-8 px-2 sm:px-2.5 text-xs">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  asChild
+                  className={cn(
+                    "h-8 text-xs flex items-center justify-center",
+                    hideLabels ? "w-8 p-0" : "px-2 sm:px-2.5"
+                  )}
+                  title="Import Transactions"
+                  aria-label="Import Transactions"
+                >
                   <Link href={`/import-expenses${accountFilter !== 'all' ? `?account=${encodeURIComponent(accountFilter)}` : ''}`}>
-                    <Upload className="h-3.5 w-3.5 sm:mr-1" />
-                    <span className="hidden sm:inline">Import Transactions</span>
-                    <span className="sm:hidden">Import</span>
+                    <Upload className={cn("h-3.5 w-3.5", !hideLabels && "sm:mr-1")} />
+                    {!hideLabels && (
+                      <>
+                        <span className="hidden sm:inline">Import Transactions</span>
+                        <span className="sm:hidden">Import</span>
+                      </>
+                    )}
                   </Link>
                 </Button>
               )}
@@ -1798,32 +1844,114 @@ export default function Ledger() {
               <Button
                 size="sm"
                 variant="outline"
-                className="h-8 px-2 sm:px-2.5 text-xs"
+                className={cn(
+                  "h-8 text-xs flex items-center justify-center",
+                  hideLabels ? "w-8 p-0" : "px-2 sm:px-2.5"
+                )}
                 onClick={() => setReconcileOpen(true)}
                 disabled={accountFilter === 'all' || !hasEditAccessForAccount(accountFilter)}
                 title={accountFilter === 'all' ? "Select a single account to reconcile" : !hasEditAccessForAccount(accountFilter) ? "You do not have permission to reconcile this account" : "Reconcile account"}
+                aria-label="Reconcile account"
               >
-                <Scale className="h-3.5 w-3.5 sm:mr-1" />
-                <span className="hidden sm:inline">Reconcile</span>
+                <Scale className={cn("h-3.5 w-3.5", !hideLabels && "sm:mr-1")} />
+                {!hideLabels && <span className="hidden sm:inline">Reconcile</span>}
               </Button>
             </>
           ) : (
             (accountFilter === 'all' || hasEditAccessForAccount(accountFilter)) && (
-              <Button onClick={openNewRecurring} size="sm" className="h-8 px-2.5 text-xs bg-primary hover:bg-primary/95 text-primary-foreground font-semibold flex items-center gap-1.5">
+              <Button
+                onClick={openNewRecurring}
+                size="sm"
+                className={cn(
+                  "h-8 text-xs bg-primary hover:bg-primary/95 text-primary-foreground font-semibold flex items-center justify-center gap-1.5",
+                  hideLabels ? "w-8 p-0" : "px-2.5"
+                )}
+                title="Add Schedule"
+                aria-label="Add Schedule"
+              >
                 <Plus className="h-4 w-4" />
-                <span className="hidden sm:inline">Add Schedule</span>
-                <span className="sm:hidden">Add</span>
+                {!hideLabels && (
+                  <>
+                    <span className="hidden sm:inline">Add Schedule</span>
+                    <span className="sm:hidden">Add</span>
+                  </>
+                )}
               </Button>
             )
+          )}
+
+          {/* In mobile icon-only mode, render Stats, Filters, and Table/Cards toggle right next to heading */}
+          {hideLabels && (
+            <div className="flex md:hidden items-center gap-1">
+              <Button
+                variant="ghost"
+                size="sm"
+                className={cn(
+                  "h-8 w-8 p-0 flex items-center justify-center rounded-md transition-all active:scale-95 border border-border/60",
+                  showMobileStats
+                    ? "bg-primary/10 text-primary hover:bg-primary/20 dark:bg-primary/20 dark:text-primary-foreground font-semibold"
+                    : "text-muted-foreground hover:bg-muted"
+                )}
+                onClick={() => setShowMobileStats(!showMobileStats)}
+                title="Toggle summary cards"
+                aria-label="Toggle Stats"
+              >
+                <PieChart className="h-3.5 w-3.5" />
+              </Button>
+
+              <Button
+                variant="ghost"
+                size="sm"
+                className={cn(
+                  "h-8 w-8 p-0 flex items-center justify-center rounded-md transition-all active:scale-95 border border-border/60",
+                  showMobileFilters
+                    ? "bg-primary/10 text-primary hover:bg-primary/20 dark:bg-primary/20 dark:text-primary-foreground font-semibold"
+                    : "text-muted-foreground hover:bg-muted"
+                )}
+                onClick={() => setShowMobileFilters(!showMobileFilters)}
+                title="Toggle search and filters"
+                aria-label="Toggle Filters"
+              >
+                <Filter className="h-3.5 w-3.5" />
+              </Button>
+
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-8 w-8 p-0 flex items-center justify-center rounded-md transition-all text-muted-foreground hover:bg-muted active:scale-95 border border-border/60"
+                onClick={() => setMobileViewMode(mobileViewMode === 'cards' ? 'table' : 'cards')}
+                title={mobileViewMode === 'cards' ? "Switch to Table view" : "Switch to Cards view"}
+                aria-label="Toggle Table or Cards view"
+              >
+                {mobileViewMode === 'cards' ? (
+                  <Table className="h-3.5 w-3.5" />
+                ) : (
+                  <LayoutGrid className="h-3.5 w-3.5" />
+                )}
+              </Button>
+            </div>
           )}
 
           {/* Utilities Dropdown */}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button size="sm" variant="outline" className="h-8 px-2 sm:px-2.5 text-xs flex items-center gap-1">
-                <SlidersHorizontal className="h-3.5 w-3.5 sm:mr-1" />
-                <span className="hidden sm:inline">Utilities</span>
-                <ChevronDown className="h-3 w-3 text-muted-foreground" />
+              <Button
+                size="sm"
+                variant="outline"
+                className={cn(
+                  "h-8 text-xs flex items-center justify-center gap-1",
+                  hideLabels ? "w-8 p-0" : "px-2 sm:px-2.5"
+                )}
+                title="Utilities"
+                aria-label="Utilities"
+              >
+                <SlidersHorizontal className={cn("h-3.5 w-3.5", !hideLabels && "sm:mr-1")} />
+                {!hideLabels && (
+                  <>
+                    <span className="hidden sm:inline">Utilities</span>
+                    <ChevronDown className="h-3 w-3 text-muted-foreground" />
+                  </>
+                )}
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-56">
@@ -1855,26 +1983,6 @@ export default function Ledger() {
               )}
             </DropdownMenuContent>
           </DropdownMenu>
-
-          {/* Universal Density Toggle */}
-          <Button
-            variant="outline"
-            size="sm"
-            className={cn(
-              "h-8 px-2 sm:px-2.5 gap-1 text-xs rounded-md transition-all cursor-pointer",
-              density === 'compact'
-                ? "bg-primary/10 text-primary font-semibold border-primary/40"
-                : "text-muted-foreground hover:bg-muted"
-            )}
-            onClick={() => setDensity(density === 'compact' ? 'standard' : 'compact')}
-            title={density === 'compact' ? "Switch to standard row height (44px)" : "Switch to compact row height (28px)"}
-          >
-            <Rows3 className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline text-muted-foreground text-[10px] uppercase font-bold tracking-tight">Density:</span>
-            <span className="font-mono text-xs font-semibold capitalize">
-              {density}
-            </span>
-          </Button>
         </div>
       </div>
 
@@ -2067,95 +2175,70 @@ export default function Ledger() {
             </div>
           )}
           
-          {/* Mobile view controls */}
-          <div className="flex md:hidden items-center justify-between bg-muted/40 p-1.5 sm:p-2 rounded-lg border border-border/80 text-xs mb-3 shadow-xs gap-1">
-            <span className="font-semibold text-muted-foreground text-[11px] ml-1 shrink-0">
-              {hideLabels ? "View" : "View Options"}
-            </span>
-            <div className="flex items-center gap-1 shrink-0">
-              <Button
-                variant="ghost"
-                size="sm"
-                className={cn(
-                  "h-7.5 rounded-md transition-all active:scale-95",
-                  hideLabels ? "w-8 p-0 flex items-center justify-center" : "px-2 gap-1 text-xs",
-                  showMobileStats 
-                    ? "bg-primary/10 text-primary hover:bg-primary/20 dark:bg-primary/20 dark:text-primary-foreground font-semibold" 
-                    : "text-muted-foreground hover:bg-muted"
-                )}
-                onClick={() => setShowMobileStats(!showMobileStats)}
-                title="Toggle summary cards"
-                aria-label="Toggle Stats"
-              >
-                <PieChart className="h-3.5 w-3.5" />
-                {!hideLabels && <span>Stats</span>}
-              </Button>
+          {/* Mobile view controls (rendered only when not in icon-only mode) */}
+          {!hideLabels && (
+            <div className="flex md:hidden items-center justify-between bg-muted/40 p-1.5 sm:p-2 rounded-lg border border-border/80 text-xs mb-3 shadow-xs gap-1">
+              <span className="font-semibold text-muted-foreground text-[11px] ml-1 shrink-0">
+                View Options
+              </span>
+              <div className="flex items-center gap-1 shrink-0">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className={cn(
+                    "h-7.5 rounded-md transition-all active:scale-95 px-2 gap-1 text-xs",
+                    showMobileStats 
+                      ? "bg-primary/10 text-primary hover:bg-primary/20 dark:bg-primary/20 dark:text-primary-foreground font-semibold" 
+                      : "text-muted-foreground hover:bg-muted"
+                  )}
+                  onClick={() => setShowMobileStats(!showMobileStats)}
+                  title="Toggle summary cards"
+                  aria-label="Toggle Stats"
+                >
+                  <PieChart className="h-3.5 w-3.5" />
+                  <span>Stats</span>
+                </Button>
 
-              <Button
-                variant="ghost"
-                size="sm"
-                className={cn(
-                  "h-7.5 rounded-md transition-all active:scale-95",
-                  hideLabels ? "w-8 p-0 flex items-center justify-center" : "px-2 gap-1 text-xs",
-                  showMobileFilters 
-                    ? "bg-primary/10 text-primary hover:bg-primary/20 dark:bg-primary/20 dark:text-primary-foreground font-semibold" 
-                    : "text-muted-foreground hover:bg-muted"
-                )}
-                onClick={() => setShowMobileFilters(!showMobileFilters)}
-                title="Toggle search and filters"
-                aria-label="Toggle Filters"
-              >
-                <Filter className="h-3.5 w-3.5" />
-                {!hideLabels && <span>Filters</span>}
-              </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className={cn(
+                    "h-7.5 rounded-md transition-all active:scale-95 px-2 gap-1 text-xs",
+                    showMobileFilters 
+                      ? "bg-primary/10 text-primary hover:bg-primary/20 dark:bg-primary/20 dark:text-primary-foreground font-semibold" 
+                      : "text-muted-foreground hover:bg-muted"
+                  )}
+                  onClick={() => setShowMobileFilters(!showMobileFilters)}
+                  title="Toggle search and filters"
+                  aria-label="Toggle Filters"
+                >
+                  <Filter className="h-3.5 w-3.5" />
+                  <span>Filters</span>
+                </Button>
 
-              <Button
-                variant="ghost"
-                size="sm"
-                className={cn(
-                  "h-7.5 rounded-md transition-all text-muted-foreground hover:bg-muted active:scale-95",
-                  hideLabels ? "w-8 p-0 flex items-center justify-center" : "px-2 gap-1 text-xs"
-                )}
-                onClick={() => setMobileViewMode(mobileViewMode === 'cards' ? 'table' : 'cards')}
-                title={mobileViewMode === 'cards' ? "Switch to Table view" : "Switch to Cards view"}
-                aria-label="Toggle Table or Cards view"
-              >
-                {mobileViewMode === 'cards' ? (
-                  <>
-                    <Table className="h-3.5 w-3.5" />
-                    {!hideLabels && <span>Table</span>}
-                  </>
-                ) : (
-                  <>
-                    <LayoutGrid className="h-3.5 w-3.5" />
-                    {!hideLabels && <span>Cards</span>}
-                  </>
-                )}
-              </Button>
-
-              <Button
-                variant="ghost"
-                size="sm"
-                className={cn(
-                  "h-7.5 rounded-md transition-all cursor-pointer active:scale-95",
-                  hideLabels ? "w-8 p-0 flex items-center justify-center" : "px-2 gap-1 text-xs",
-                  density === 'compact'
-                    ? "bg-primary/10 text-primary font-semibold"
-                    : "text-muted-foreground hover:bg-muted"
-                )}
-                onClick={() => setDensity(density === 'compact' ? 'standard' : 'compact')}
-                title={density === 'compact' ? "Switch to standard row height (44px)" : "Switch to compact row height (28px)"}
-                aria-label="Toggle Table Density"
-              >
-                <Rows3 className="h-3.5 w-3.5" />
-                {!hideLabels && (
-                  <span className="font-mono text-[10px] uppercase font-bold tracking-tight">
-                    {density === 'compact' ? 'Compact' : 'Standard'}
-                  </span>
-                )}
-              </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-7.5 rounded-md transition-all text-muted-foreground hover:bg-muted active:scale-95 px-2 gap-1 text-xs"
+                  onClick={() => setMobileViewMode(mobileViewMode === 'cards' ? 'table' : 'cards')}
+                  title={mobileViewMode === 'cards' ? "Switch to Table view" : "Switch to Cards view"}
+                  aria-label="Toggle Table or Cards view"
+                >
+                  {mobileViewMode === 'cards' ? (
+                    <>
+                      <Table className="h-3.5 w-3.5" />
+                      <span>Table</span>
+                    </>
+                  ) : (
+                    <>
+                      <LayoutGrid className="h-3.5 w-3.5" />
+                      <span>Cards</span>
+                    </>
+                  )}
+                </Button>
+              </div>
             </div>
-          </div>
+          )}
 
           <LedgerFilters
             searchTerm={searchTerm}

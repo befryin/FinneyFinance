@@ -547,7 +547,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
-        <main className={cn("flex-1 overflow-y-auto bg-background/50 md:pb-0", hideLabels ? "pb-16" : "pb-24")}>
+        <main className={cn("flex-1 flex flex-col min-h-0 overflow-y-auto bg-background/50 md:pb-0", hideLabels ? "pb-20" : "pb-24")}>
           {children}
         </main>
       </div>

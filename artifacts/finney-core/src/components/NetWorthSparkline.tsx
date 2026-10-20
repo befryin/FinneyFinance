@@ -85,10 +85,12 @@ export function NetWorthSparkline({
   const [period, setPeriod] = useState<SparklinePeriod>('5d');
   const [chartData, setChartData] = useState<Array<{ time: string; value: number; displayTime: string }>>([]);
   const [loading, setLoading] = useState(false);
+  const [isScrubbing, setIsScrubbing] = useState(false);
   const cacheRef = useRef<Record<string, Array<{ time: string; value: number; displayTime: string }>>>({});
   const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
+    setIsScrubbing(false);
     onScrub?.(null);
   }, [period, onScrub]);
 
@@ -268,10 +270,12 @@ export function NetWorthSparkline({
                 margin={{ top: 2, right: 2, left: 2, bottom: 2 }}
                 onMouseMove={(e: any) => {
                   if (e && e.activePayload && e.activePayload.length > 0 && e.activePayload[0].payload) {
+                    setIsScrubbing(true);
                     onScrub?.(e.activePayload[0].payload);
                   }
                 }}
                 onMouseLeave={() => {
+                  setIsScrubbing(false);
                   onScrub?.(null);
                 }}
               >
@@ -310,8 +314,13 @@ export function NetWorthSparkline({
               </AreaChart>
             </ResponsiveContainer>
 
-            {/* Overlaid percentage change on top of sparkline with opacity */}
-            <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+            {/* Overlaid percentage change on top of sparkline with opacity (hidden when cursor scrubbing) */}
+            <div
+              className={cn(
+                "absolute inset-0 flex items-center justify-center pointer-events-none transition-opacity duration-150",
+                isScrubbing ? "opacity-0 invisible" : "opacity-100 visible"
+              )}
+            >
               <span
                 className={cn(
                   "px-1.5 py-0.5 rounded text-[10px] font-mono font-bold leading-none select-none tracking-tight shadow-xs backdrop-blur-[2px]",

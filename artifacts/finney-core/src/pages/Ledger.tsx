@@ -1744,7 +1744,7 @@ export default function Ledger() {
   }
 
   return (
-    <div className={cn("flex-1 min-h-0 flex flex-col transition-all", hideLabels ? "p-2 sm:p-6 space-y-2 sm:space-y-4" : "p-3 sm:p-6 space-y-3 sm:space-y-4")}>
+    <div className={cn("flex-1 min-h-full flex flex-col transition-all", hideLabels ? "p-2 sm:p-6 space-y-2 sm:space-y-4" : "p-3 sm:p-6 space-y-3 sm:space-y-4")}>
       <div className={cn(
         "flex gap-2",
         hideLabels
@@ -2492,8 +2492,8 @@ export default function Ledger() {
       </div>
 
       {/* Grid Container */}
-      <div className="flex-1 rounded-lg border border-border overflow-hidden bg-card">
-        <div className="overflow-auto custom-scrollbar max-h-[350px] md:max-h-[calc(100vh-380px)]">
+      <div className="flex-1 rounded-lg border border-border overflow-hidden bg-card flex flex-col min-h-0">
+        <div className="overflow-auto custom-scrollbar flex-1 min-h-0">
           <table className={cn("w-full text-sm relative ledger-table", mobileViewMode === 'cards' && "responsive-table")}>
             <thead className="sticky top-0 bg-muted/95 backdrop-blur-xs z-10">
               <tr className="border-b border-border text-xs font-semibold text-muted-foreground text-left">
@@ -2748,7 +2748,7 @@ export default function Ledger() {
 
       {/* Pagination Footer */}
       {totalPages > 1 && (
-        <div className="flex items-center justify-between mt-2">
+        <div className="flex items-center justify-between shrink-0 pt-1">
           <p className="text-xs text-muted-foreground">
             Showing {page * PAGE_SIZE + 1}–{Math.min((page + 1) * PAGE_SIZE, filteredTx.length)} of {filteredTx.length}
           </p>

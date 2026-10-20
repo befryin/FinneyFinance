@@ -847,7 +847,7 @@ export default function Transactions() {
   const isAnyFilterActive = accountFilter.length > 0 || ownershipFilter !== 'all' || securityFilter.length > 0 || typeFilter.length > 0 || yearFilter !== 'all' || minAmount || maxAmount || startDate || endDate || search || statusFilter !== 'all';
 
   return (
-    <div className={cn("flex-1 min-h-0 flex flex-col transition-all", hideLabels ? "p-2 sm:p-6 space-y-2 sm:space-y-4" : "p-3 sm:p-6 space-y-3 sm:space-y-4")}>
+    <div className={cn("flex-1 min-h-full flex flex-col transition-all", hideLabels ? "p-2 sm:p-6 space-y-2 sm:space-y-4" : "p-3 sm:p-6 space-y-3 sm:space-y-4")}>
       <div className={cn(
         "flex gap-2",
         hideLabels
@@ -1168,8 +1168,8 @@ export default function Transactions() {
       </div>
 
       {/* Table */}
-      <div className="rounded-lg border border-border overflow-hidden bg-card">
-        <div className="max-h-[350px] md:max-h-[calc(100vh-250px)] overflow-auto custom-scrollbar">
+      <div className="flex-1 rounded-lg border border-border overflow-hidden bg-card flex flex-col min-h-0">
+        <div className="overflow-auto custom-scrollbar flex-1 min-h-0">
           <table className={cn("w-full text-sm relative transactions-table", mobileViewMode === 'cards' && "responsive-table")}>
             <thead className="sticky top-0 z-20 shadow-sm bg-muted/95 backdrop-blur-xs">
               <tr className="border-b border-border group">
@@ -1412,7 +1412,7 @@ export default function Transactions() {
 
       {/* Pagination */}
       {totalPages > 1 && (
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between shrink-0 pt-1">
           <p className="text-xs text-muted-foreground">Showing {page * PAGE_SIZE + 1}–{Math.min((page + 1) * PAGE_SIZE, filtered.length)} of {filtered.length}</p>
           <div className="flex gap-2">
             <Button variant="outline" size="sm" disabled={page === 0} onClick={() => setPage(p => p - 1)} data-testid="button-prev-page">Previous</Button>

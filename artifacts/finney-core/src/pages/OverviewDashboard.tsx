@@ -947,11 +947,7 @@ export default function OverviewDashboard() {
     const subCatDetails = new Map<string, Map<string, any[]>>();
 
     const validTxs = (ledgerTx || []).filter((t) => {
-      if (
-        selectedBankingAccountId !== "all" &&
-        t.accountId !== selectedBankingAccountId
-      )
-        return false;
+      if (!isAccIncluded(t.accountId)) return false;
       try {
         const d = parseISO(t.date);
         return isWithinInterval(d, {
@@ -983,6 +979,10 @@ export default function OverviewDashboard() {
     for (const t of validTxs) {
       if (t.transferAccountId) continue;
 
+      const isAccountSelected =
+        selectedBankingAccountId === "all" ||
+        t.accountId === selectedBankingAccountId;
+
       if (t.isSplit && ledgerSplits) {
         const txSplits = ledgerSplits.filter((s) => s.transactionId === t.id);
         for (const s of txSplits) {
@@ -991,30 +991,42 @@ export default function OverviewDashboard() {
           if (cat?.excludeFromExpenses) continue;
 
           if (s.amount < 0) {
-            totalExpenses += Math.abs(s.amount);
-            let key = "Uncategorized";
-            if (cat) {
-              if (groupingMode === "category") {
-                key = cat.group || cat.name || "Uncategorized";
-              } else {
-                key =
-                  cat.group === cat.name
-                    ? cat.name
-                    : `${cat.group}:${cat.name}`;
-              }
-            }
-            expMap.set(key, (expMap.get(key) || 0) + Math.abs(s.amount));
+            const expAmt = Math.abs(s.amount);
+            totalExpenses += expAmt;
 
-            const txWithSplitAmount = {
-              ...t,
-              amount: s.amount,
-              accountId: t.accountId,
-              _subCatName: cat?.name,
-            };
-            const arr = catDetails.get(key) || [];
-            arr.push(txWithSplitAmount);
-            catDetails.set(key, arr);
-            trackSubCat(cat, Math.abs(s.amount), txWithSplitAmount);
+            if (isAccountSelected) {
+              let key = "Uncategorized";
+              if (cat) {
+                if (groupingMode === "category") {
+                  key = cat.group || cat.name || "Uncategorized";
+                } else {
+                  key =
+                    cat.group === cat.name
+                      ? cat.name
+                      : `${cat.group}:${cat.name}`;
+                }
+              }
+              expMap.set(key, (expMap.get(key) || 0) + expAmt);
+
+              const txWithSplitAmount = {
+                ...t,
+                amount: s.amount,
+                accountId: t.accountId,
+                _subCatName: cat?.name,
+              };
+              const arr = catDetails.get(key) || [];
+              arr.push(txWithSplitAmount);
+              catDetails.set(key, arr);
+              trackSubCat(cat, expAmt, txWithSplitAmount);
+            }
+          } else if (s.amount > 0) {
+            const isIncomeAccount =
+              storedIncomeAccounts.length > 0
+                ? storedIncomeAccounts.includes(t.accountId)
+                : true;
+            if (isIncomeAccount || cat?.type === "Income") {
+              totalIncome += s.amount;
+            }
           }
         }
       } else {
@@ -1023,23 +1035,35 @@ export default function OverviewDashboard() {
         if (cat?.excludeFromExpenses) continue;
 
         if (t.amount < 0) {
-          totalExpenses += Math.abs(t.amount);
-          let key = "Uncategorized";
-          if (cat) {
-            if (groupingMode === "category") {
-              key = cat.group || cat.name || "Uncategorized";
-            } else {
-              key =
-                cat.group === cat.name ? cat.name : `${cat.group}:${cat.name}`;
-            }
-          }
-          expMap.set(key, (expMap.get(key) || 0) + Math.abs(t.amount));
+          const expAmt = Math.abs(t.amount);
+          totalExpenses += expAmt;
 
-          const txWithSubCat = { ...t, _subCatName: cat?.name };
-          const arr = catDetails.get(key) || [];
-          arr.push(txWithSubCat);
-          catDetails.set(key, arr);
-          trackSubCat(cat, Math.abs(t.amount), txWithSubCat);
+          if (isAccountSelected) {
+            let key = "Uncategorized";
+            if (cat) {
+              if (groupingMode === "category") {
+                key = cat.group || cat.name || "Uncategorized";
+              } else {
+                key =
+                  cat.group === cat.name ? cat.name : `${cat.group}:${cat.name}`;
+              }
+            }
+            expMap.set(key, (expMap.get(key) || 0) + expAmt);
+
+            const txWithSubCat = { ...t, _subCatName: cat?.name };
+            const arr = catDetails.get(key) || [];
+            arr.push(txWithSubCat);
+            catDetails.set(key, arr);
+            trackSubCat(cat, expAmt, txWithSubCat);
+          }
+        } else if (t.amount > 0) {
+          const isIncomeAccount =
+            storedIncomeAccounts.length > 0
+              ? storedIncomeAccounts.includes(t.accountId)
+              : true;
+          if (isIncomeAccount || cat?.type === "Income") {
+            totalIncome += t.amount;
+          }
         }
       }
     }
@@ -1662,25 +1686,62 @@ export default function OverviewDashboard() {
     const expenseRatio =
       income > 0 ? Math.min(100, Math.max(0, (expenses / income) * 100)) : 100;
 
+    const now = new Date();
+    const currentYear = now.getFullYear();
+    const currentMonth = now.getMonth();
+    const daysInCurrentMonth = new Date(
+      currentYear,
+      currentMonth + 1,
+      0,
+    ).getDate();
+    const dayOfMonth = now.getDate();
+
     // Estimate monthly burn from expenses given current period
     let monthsInPeriod = 1;
-    if (period === "thisMonth" || period === "lastMonth") {
+    if (period === "thisMonth") {
+      // Fraction of current month elapsed, minimum 0.2 (~6 days) to avoid extreme early-month distortion
+      const elapsedFraction = dayOfMonth / daysInCurrentMonth;
+      monthsInPeriod = Math.max(0.2, elapsedFraction);
+    } else if (period === "lastMonth") {
       monthsInPeriod = 1;
     } else if (period === "ytd") {
-      monthsInPeriod = Math.max(1, new Date().getMonth() + 1);
-    } else if (period === "lastYear" || period === "all") {
+      // Completed full months + fraction of current month
+      const elapsedFraction = dayOfMonth / daysInCurrentMonth;
+      monthsInPeriod = Math.max(0.2, currentMonth + elapsedFraction);
+    } else if (period === "lastYear") {
       monthsInPeriod = 12;
+    } else if (period === "all") {
+      // Find earliest transaction date in dataset to compute true elapsed months
+      let earliestTxTime = now.getTime();
+      if (ledgerTx && ledgerTx.length > 0) {
+        for (const t of ledgerTx) {
+          const tTime = new Date(t.date).getTime();
+          if (!isNaN(tTime) && tTime < earliestTxTime && tTime > 946684800000) {
+            earliestTxTime = tTime;
+          }
+        }
+      }
+      const diffMs = Math.max(0, now.getTime() - earliestTxTime);
+      const diffMonths = diffMs / (1000 * 60 * 60 * 24 * 30.4375);
+      monthsInPeriod = Math.max(1, diffMonths);
     } else {
+      // custom date range
       const diffMs = Math.abs(
         dateRange.end.getTime() - dateRange.start.getTime(),
       );
-      monthsInPeriod = Math.max(
-        1,
-        Math.round(diffMs / (1000 * 60 * 60 * 24 * 30.4)),
-      );
+      const diffDays = diffMs / (1000 * 60 * 60 * 24);
+      monthsInPeriod = Math.max(diffDays / 30.4375, 1 / 30.4375);
     }
-    const monthlyBurn = expenses / monthsInPeriod;
-    const runwayMonths = monthlyBurn > 0 ? totalCash / monthlyBurn : null;
+
+    const liquidCash = Math.max(0, totalCash);
+    const monthlyBurn = monthsInPeriod > 0 ? expenses / monthsInPeriod : 0;
+    const runwayMonths =
+      monthlyBurn > 0 ? liquidCash / monthlyBurn : (liquidCash > 0 ? 999 : 0);
+
+    // If operating at a net deficit (expenses > income), compute net burn runway
+    const monthlyDeficit = net < 0 ? Math.abs(net) / monthsInPeriod : 0;
+    const netRunwayMonths =
+      monthlyDeficit > 0 ? liquidCash / monthlyDeficit : null;
 
     return {
       income,
@@ -1691,8 +1752,10 @@ export default function OverviewDashboard() {
       expenseRatio,
       monthlyBurn,
       runwayMonths,
+      netRunwayMonths,
+      monthsInPeriod,
     };
-  }, [bankingData, investmentData.cashTotal, period, dateRange]);
+  }, [bankingData, investmentData.cashTotal, period, dateRange, ledgerTx]);
 
   const accMap = new Map((accounts || []).map((a) => [a.id, a]));
 
@@ -2533,6 +2596,11 @@ export default function OverviewDashboard() {
                     >
                       {formatCurrency(cashFlowMetrics.expenses, homeCurrency)}
                     </strong>
+                    {cashFlowMetrics.monthlyBurn > 0 && (
+                      <span className="text-[10px] text-muted-foreground font-normal">
+                        ({formatCurrency(cashFlowMetrics.monthlyBurn, homeCurrency)}/mo)
+                      </span>
+                    )}
                   </span>
                   <span className="flex items-center gap-1.5">
                     <span className="h-2 w-2 rounded-full bg-emerald-500 inline-block" />
@@ -2549,6 +2617,11 @@ export default function OverviewDashboard() {
                     >
                       {formatCurrency(cashFlowMetrics.net, homeCurrency)}
                     </strong>
+                    {cashFlowMetrics.net < 0 && cashFlowMetrics.netRunwayMonths !== null && (
+                      <span className="text-[10px] text-rose-500 font-normal">
+                        ({cashFlowMetrics.netRunwayMonths >= 60 ? "5+ yrs" : `${cashFlowMetrics.netRunwayMonths.toFixed(1)} mos`} at net burn)
+                      </span>
+                    )}
                   </span>
                   <span className="flex items-center gap-1.5">
                     Total Cash:{" "}

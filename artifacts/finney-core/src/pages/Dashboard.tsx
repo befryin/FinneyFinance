@@ -892,7 +892,7 @@ export default function Dashboard() {
                           +{formatCurrency(h.dayChange, homeCurrency as "CAD" | "USD")}
                         </p>
                         <p className="text-xs num text-emerald-500">
-                          +{formatPercent(h.dayChangePct)} today
+                          {formatPercent(h.dayChangePct)} today
                         </p>
                       </div>
                     </div>

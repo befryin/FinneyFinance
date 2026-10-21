@@ -2078,7 +2078,7 @@ export default function OverviewDashboard() {
                                     "filter blur-sm select-none",
                                 )}
                               >
-                                +{formatPercent(item.dayChangePct)}
+                                {formatPercent(item.dayChangePct)}
                               </span>
                             </div>
                           </div>

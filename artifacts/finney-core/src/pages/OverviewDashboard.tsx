@@ -931,7 +931,21 @@ export default function OverviewDashboard() {
       }
     } catch {}
 
+    const localDefaultExpense = user
+      ? localStorage.getItem(`finney_${user.id}_default_expense_account_id`) ||
+        localStorage.getItem("finney_default_expense_account_id")
+      : null;
+    const defaultExpenseId =
+      localDefaultExpense || appSettingsQuery.data?.defaultExpenseAccountId || null;
+
+    const isDesignatedExpenseAccount = (accId: string) => {
+      if (defaultExpenseId && accId === defaultExpenseId) return true;
+      if (storedIncomeAccounts.length > 0 && !storedIncomeAccounts.includes(accId)) return true;
+      return false;
+    };
+
     const validInvTxs = (investmentTransactions || []).filter((t) => {
+      if (isDesignatedExpenseAccount(t.accountId)) return false;
       if (!storedIncomeAccounts.includes(t.accountId)) return false;
       const validTypes = [
         "Dividend",
@@ -965,7 +979,11 @@ export default function OverviewDashboard() {
     const subCatDetails = new Map<string, Map<string, any[]>>();
 
     const validTxs = (ledgerTx || []).filter((t) => {
-      if (!isAccIncluded(t.accountId)) return false;
+      if (
+        selectedBankingAccountId !== "all" &&
+        t.accountId !== selectedBankingAccountId
+      )
+        return false;
       try {
         const d = parseISO(t.date);
         return isWithinInterval(d, {
@@ -997,10 +1015,6 @@ export default function OverviewDashboard() {
     for (const t of validTxs) {
       if (t.transferAccountId) continue;
 
-      const isAccountSelected =
-        selectedBankingAccountId === "all" ||
-        t.accountId === selectedBankingAccountId;
-
       if (t.isSplit && ledgerSplits) {
         const txSplits = ledgerSplits.filter((s) => s.transactionId === t.id);
         for (const s of txSplits) {
@@ -1009,42 +1023,30 @@ export default function OverviewDashboard() {
           if (cat?.excludeFromExpenses) continue;
 
           if (s.amount < 0) {
-            const expAmt = Math.abs(s.amount);
-            totalExpenses += expAmt;
-
-            if (isAccountSelected) {
-              let key = "Uncategorized";
-              if (cat) {
-                if (groupingMode === "category") {
-                  key = cat.group || cat.name || "Uncategorized";
-                } else {
-                  key =
-                    cat.group === cat.name
-                      ? cat.name
-                      : `${cat.group}:${cat.name}`;
-                }
+            totalExpenses += Math.abs(s.amount);
+            let key = "Uncategorized";
+            if (cat) {
+              if (groupingMode === "category") {
+                key = cat.group || cat.name || "Uncategorized";
+              } else {
+                key =
+                  cat.group === cat.name
+                    ? cat.name
+                    : `${cat.group}:${cat.name}`;
               }
-              expMap.set(key, (expMap.get(key) || 0) + expAmt);
+            }
+            expMap.set(key, (expMap.get(key) || 0) + Math.abs(s.amount));
 
-              const txWithSplitAmount = {
-                ...t,
-                amount: s.amount,
-                accountId: t.accountId,
-                _subCatName: cat?.name,
-              };
-              const arr = catDetails.get(key) || [];
-              arr.push(txWithSplitAmount);
-              catDetails.set(key, arr);
-              trackSubCat(cat, expAmt, txWithSplitAmount);
-            }
-          } else if (s.amount > 0) {
-            const isIncomeAccount =
-              storedIncomeAccounts.length > 0
-                ? storedIncomeAccounts.includes(t.accountId)
-                : true;
-            if (isIncomeAccount || cat?.type === "Income") {
-              totalIncome += s.amount;
-            }
+            const txWithSplitAmount = {
+              ...t,
+              amount: s.amount,
+              accountId: t.accountId,
+              _subCatName: cat?.name,
+            };
+            const arr = catDetails.get(key) || [];
+            arr.push(txWithSplitAmount);
+            catDetails.set(key, arr);
+            trackSubCat(cat, Math.abs(s.amount), txWithSplitAmount);
           }
         }
       } else {
@@ -1053,35 +1055,23 @@ export default function OverviewDashboard() {
         if (cat?.excludeFromExpenses) continue;
 
         if (t.amount < 0) {
-          const expAmt = Math.abs(t.amount);
-          totalExpenses += expAmt;
-
-          if (isAccountSelected) {
-            let key = "Uncategorized";
-            if (cat) {
-              if (groupingMode === "category") {
-                key = cat.group || cat.name || "Uncategorized";
-              } else {
-                key =
-                  cat.group === cat.name ? cat.name : `${cat.group}:${cat.name}`;
-              }
+          totalExpenses += Math.abs(t.amount);
+          let key = "Uncategorized";
+          if (cat) {
+            if (groupingMode === "category") {
+              key = cat.group || cat.name || "Uncategorized";
+            } else {
+              key =
+                cat.group === cat.name ? cat.name : `${cat.group}:${cat.name}`;
             }
-            expMap.set(key, (expMap.get(key) || 0) + expAmt);
+          }
+          expMap.set(key, (expMap.get(key) || 0) + Math.abs(t.amount));
 
-            const txWithSubCat = { ...t, _subCatName: cat?.name };
-            const arr = catDetails.get(key) || [];
-            arr.push(txWithSubCat);
-            catDetails.set(key, arr);
-            trackSubCat(cat, expAmt, txWithSubCat);
-          }
-        } else if (t.amount > 0) {
-          const isIncomeAccount =
-            storedIncomeAccounts.length > 0
-              ? storedIncomeAccounts.includes(t.accountId)
-              : true;
-          if (isIncomeAccount || cat?.type === "Income") {
-            totalIncome += t.amount;
-          }
+          const txWithSubCat = { ...t, _subCatName: cat?.name };
+          const arr = catDetails.get(key) || [];
+          arr.push(txWithSubCat);
+          catDetails.set(key, arr);
+          trackSubCat(cat, Math.abs(t.amount), txWithSubCat);
         }
       }
     }

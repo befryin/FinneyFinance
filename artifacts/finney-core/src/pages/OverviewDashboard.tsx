@@ -291,6 +291,7 @@ export default function OverviewDashboard() {
   );
   const [selectedBankingAccountId, setSelectedBankingAccountId] =
     useState<string>("all");
+  const [moversAccountId, setMoversAccountId] = useState<string>("all");
   const [selectedSubCategoryKeys, setSelectedSubCategoryKeys] = useState<
     string[] | null
   >(null);
@@ -1533,6 +1534,116 @@ export default function OverviewDashboard() {
     user,
   ]);
 
+  const moversAccountOptions = useMemo(() => {
+    return [
+      { value: "all", label: "All Accounts" },
+      ...investmentAccounts
+        .filter((a) => !netWorthExcludedAccounts.includes(a.id))
+        .map((a) => ({ value: a.id, label: a.name })),
+    ];
+  }, [investmentAccounts, netWorthExcludedAccounts]);
+
+  const { topGainers, topLosers, hasHoldingsWithPrices } = useMemo(() => {
+    const rate = usdCadRate || 1;
+    const priceMap = new Map((prices || []).map((p) => [p.symbol, p]));
+    const secMap = new Map((securities || []).map((s) => [s.id, s]));
+    const accMap = new Map((accounts || []).map((a) => [a.id, a]));
+
+    const filteredHoldingsList = (holdings || []).filter((h) => {
+      if (moversAccountId !== "all" && h.accountId !== moversAccountId)
+        return false;
+      if (netWorthExcludedAccounts.includes(h.accountId)) return false;
+      const shares = Number(h.shares) || 0;
+      return shares > 0;
+    });
+
+    const items: Array<{
+      id: string;
+      symbol: string;
+      name: string;
+      accountId: string;
+      accountName: string;
+      shares: number;
+      dayChange: number;
+      dayChangePct: number;
+      marketValue: number;
+    }> = [];
+
+    for (const h of filteredHoldingsList) {
+      const sec = secMap.get(h.securityId);
+      if (!sec?.symbol) continue;
+      const price = priceMap.get(sec.symbol);
+      const acc = accMap.get(h.accountId);
+      const shares = Number(h.shares) || 0;
+
+      if (price && price.price > 0) {
+        const priceCcy =
+          price.currency || sec.currency || acc?.currency || "CAD";
+        let rawDayChange = shares * (price.change || 0);
+        let homeDayChange = rawDayChange;
+        if (homeCurrency === "CAD" && priceCcy === "USD") homeDayChange *= rate;
+        else if (homeCurrency === "USD" && priceCcy === "CAD")
+          homeDayChange /= rate;
+
+        let dayChangePct = 0;
+        if (price.change != null && !isNaN(price.change)) {
+          const prevPrice = price.price - price.change;
+          if (prevPrice > 0) {
+            dayChangePct = (price.change / prevPrice) * 100;
+          }
+        } else if (price.changePct != null && !isNaN(price.changePct)) {
+          dayChangePct =
+            Math.abs(price.changePct) <= 1 && price.changePct !== 0
+              ? price.changePct * 100
+              : price.changePct;
+        }
+
+        let homeMarketValue = shares * price.price;
+        if (homeCurrency === "CAD" && priceCcy === "USD")
+          homeMarketValue *= rate;
+        else if (homeCurrency === "USD" && priceCcy === "CAD")
+          homeMarketValue /= rate;
+
+        items.push({
+          id: h.id,
+          symbol: sec.symbol,
+          name: sec.name || sec.symbol,
+          accountId: h.accountId,
+          accountName: acc?.name || "Account",
+          shares,
+          dayChange: homeDayChange,
+          dayChangePct,
+          marketValue: homeMarketValue,
+        });
+      }
+    }
+
+    const gainers = items
+      .filter((i) => i.dayChangePct > 0 || i.dayChange > 0)
+      .sort((a, b) => b.dayChangePct - a.dayChangePct)
+      .slice(0, 3);
+
+    const losers = items
+      .filter((i) => i.dayChangePct < 0 || i.dayChange < 0)
+      .sort((a, b) => a.dayChangePct - b.dayChangePct)
+      .slice(0, 3);
+
+    return {
+      topGainers: gainers,
+      topLosers: losers,
+      hasHoldingsWithPrices: items.length > 0,
+    };
+  }, [
+    holdings,
+    securities,
+    prices,
+    accounts,
+    usdCadRate,
+    homeCurrency,
+    moversAccountId,
+    netWorthExcludedAccounts,
+  ]);
+
   const totalNetWorth = investmentData.totalMarketValue + bankingData.totalCash;
 
   const todayChangeNetWorth = investmentOverviewData.totals.today.dollar;
@@ -1758,7 +1869,7 @@ export default function OverviewDashboard() {
 
       <div className="grid grid-cols-1 xl:grid-cols-4 gap-6">
         <div className="xl:col-span-3 space-y-6">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
             {/* Card 1: Net Worth Card */}
             <Card className="glass-card bg-gradient-to-br from-indigo-500 to-blue-700 text-white border-none shadow-lg shadow-blue-500/20 hover:scale-[1.01] transition-all duration-300 overflow-hidden flex flex-col justify-between">
               <CardContent className="p-5 sm:p-6 overflow-hidden min-w-0 flex flex-col justify-between h-full">
@@ -1926,6 +2037,174 @@ export default function OverviewDashboard() {
               isBlurred={isNetWorthBlurred}
               onScrub={setScrubbedNetWorth}
             />
+
+            {/* Card 3: Top Movers Card (Gainers & Losers by Account) */}
+            <Card className="glass-card border border-border/60 overflow-hidden bg-card/60 backdrop-blur-md flex flex-col justify-between">
+              <CardHeader className="p-4 sm:p-5 pb-2 flex flex-row items-center justify-between gap-2 space-y-0">
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className="p-1.5 rounded-md bg-amber-500/10 text-amber-500 shrink-0">
+                    <TrendingUp className="h-4 w-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <CardTitle className="text-sm sm:text-base font-bold tracking-tight truncate">
+                      Top Movers
+                    </CardTitle>
+                    <p className="text-[11px] text-muted-foreground truncate">
+                      Top 3 gainers & losers
+                    </p>
+                  </div>
+                </div>
+                <Select
+                  value={moversAccountId}
+                  onValueChange={setMoversAccountId}
+                >
+                  <SelectTrigger className="w-[120px] sm:w-[130px] h-7 text-xs font-medium shrink-0">
+                    <SelectValue placeholder="All Accounts" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {moversAccountOptions.map((opt) => (
+                      <SelectItem
+                        key={opt.value}
+                        value={opt.value}
+                        className="text-xs"
+                      >
+                        {opt.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </CardHeader>
+
+              <CardContent className="p-4 sm:p-5 pt-1 flex-1 flex flex-col justify-between">
+                {!hasHoldingsWithPrices ? (
+                  <div className="flex-1 flex items-center justify-center py-6 text-xs text-muted-foreground text-center">
+                    Refresh prices to see today's movers
+                  </div>
+                ) : topGainers.length === 0 && topLosers.length === 0 ? (
+                  <div className="flex-1 flex items-center justify-center py-6 text-xs text-muted-foreground text-center">
+                    No price movement recorded today
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                    {/* Top 3 Gainers */}
+                    <div className="space-y-1.5">
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400 flex items-center gap-1 pb-0.5 border-b border-emerald-500/20">
+                        <TrendingUp className="h-3 w-3 shrink-0" /> Gainers
+                      </p>
+                      {topGainers.length === 0 ? (
+                        <p className="text-[11px] text-muted-foreground py-2 italic">
+                          No gainers today
+                        </p>
+                      ) : (
+                        topGainers.map((item) => (
+                          <div
+                            key={item.id}
+                            className="flex items-center justify-between py-1 border-b border-border/30 last:border-0 text-xs"
+                          >
+                            <div className="min-w-0 pr-1">
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-bold text-foreground truncate">
+                                  {item.symbol}
+                                </span>
+                                {moversAccountId === "all" && (
+                                  <span
+                                    className="text-[9px] px-1 py-0.2 rounded bg-muted/60 text-muted-foreground font-mono truncate max-w-[55px]"
+                                    title={item.accountName}
+                                  >
+                                    {item.accountName}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-[10px] text-muted-foreground truncate max-w-[110px]">
+                                {item.name}
+                              </p>
+                            </div>
+                            <div className="text-right shrink-0">
+                              <span
+                                className={cn(
+                                  "font-semibold num text-emerald-600 dark:text-emerald-400 block text-[11px]",
+                                  isOverviewBlurred &&
+                                    "filter blur-sm select-none",
+                                )}
+                              >
+                                +{formatCurrency(item.dayChange, homeCurrency)}
+                              </span>
+                              <span
+                                className={cn(
+                                  "text-[10px] text-emerald-500 font-mono block font-medium",
+                                  isOverviewBlurred &&
+                                    "filter blur-sm select-none",
+                                )}
+                              >
+                                +{formatPercent(item.dayChangePct)}
+                              </span>
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+
+                    {/* Top 3 Losers */}
+                    <div className="space-y-1.5">
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-rose-600 dark:text-rose-400 flex items-center gap-1 pb-0.5 border-b border-rose-500/20">
+                        <TrendingDown className="h-3 w-3 shrink-0" /> Losers
+                      </p>
+                      {topLosers.length === 0 ? (
+                        <p className="text-[11px] text-muted-foreground py-2 italic">
+                          No losers today
+                        </p>
+                      ) : (
+                        topLosers.map((item) => (
+                          <div
+                            key={item.id}
+                            className="flex items-center justify-between py-1 border-b border-border/30 last:border-0 text-xs"
+                          >
+                            <div className="min-w-0 pr-1">
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-bold text-foreground truncate">
+                                  {item.symbol}
+                                </span>
+                                {moversAccountId === "all" && (
+                                  <span
+                                    className="text-[9px] px-1 py-0.2 rounded bg-muted/60 text-muted-foreground font-mono truncate max-w-[55px]"
+                                    title={item.accountName}
+                                  >
+                                    {item.accountName}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-[10px] text-muted-foreground truncate max-w-[110px]">
+                                {item.name}
+                              </p>
+                            </div>
+                            <div className="text-right shrink-0">
+                              <span
+                                className={cn(
+                                  "font-semibold num text-rose-600 dark:text-rose-400 block text-[11px]",
+                                  isOverviewBlurred &&
+                                    "filter blur-sm select-none",
+                                )}
+                              >
+                                {formatCurrency(item.dayChange, homeCurrency)}
+                              </span>
+                              <span
+                                className={cn(
+                                  "text-[10px] text-rose-500 font-mono block font-medium",
+                                  isOverviewBlurred &&
+                                    "filter blur-sm select-none",
+                                )}
+                              >
+                                {formatPercent(item.dayChangePct)}
+                              </span>
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
           </div>
 
           {/* Combined Income, Spending & Net Cash Flow Card with Spending Trend Chart */}
@@ -3213,7 +3492,9 @@ export default function OverviewDashboard() {
                 </CardTitle>
                 <p className="text-xs text-muted-foreground mt-0.5">
                   {investmentOverviewData.portfolioRows.length} portfolio
-                  {investmentOverviewData.portfolioRows.length !== 1 ? "s" : ""}{" "}
+                  {investmentOverviewData.portfolioRows.length !== 1
+                    ? "s"
+                    : ""}{" "}
                   · {homeCurrency}
                 </p>
               </div>

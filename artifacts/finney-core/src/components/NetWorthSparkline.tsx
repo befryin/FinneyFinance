@@ -5,7 +5,14 @@ import { cn } from "@/lib/utils";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Loader2, TrendingUp, TrendingDown, LineChart } from "lucide-react";
 
-export type SparklinePeriod = "3mo" | "6mo" | "1y" | "ytd";
+export type SparklinePeriod =
+  | "1d"
+  | "5d"
+  | "1mo"
+  | "3mo"
+  | "6mo"
+  | "1y"
+  | "ytd";
 
 interface HoldingItem {
   accountId: string;
@@ -50,6 +57,12 @@ type ChartApiResponse = { series: Record<string, SeriesPoint[]> };
 
 function getInterval(period: SparklinePeriod): string {
   switch (period) {
+    case "1d":
+      return "5m";
+    case "5d":
+      return "15m";
+    case "1mo":
+      return "1d";
     case "3mo":
       return "1d";
     case "6mo":
@@ -226,11 +239,21 @@ export function NetWorthSparkline({
           }
 
           const dateObj = new Date(ts);
-          const displayTime = dateObj.toLocaleDateString([], {
-            month: "short",
-            day: "numeric",
-            year: "numeric",
-          });
+          let displayTime = "";
+          if (period === "1d") {
+            displayTime = dateObj.toLocaleTimeString([], {
+              hour: "2-digit",
+              minute: "2-digit",
+            });
+          } else if (period === "5d") {
+            displayTime = `${dateObj.toLocaleDateString([], { weekday: "short" })} ${dateObj.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+          } else {
+            displayTime = dateObj.toLocaleDateString([], {
+              month: "short",
+              day: "numeric",
+              year: "numeric",
+            });
+          }
 
           resultPoints.push({
             time: new Date(ts).toISOString(),
@@ -320,55 +343,74 @@ export function NetWorthSparkline({
               </span>
             </span>
             <span className="text-[11px] text-muted-foreground font-medium">
-              {period === "3mo"
-                ? "3 Months"
-                : period === "6mo"
-                  ? "6 Months"
-                  : period === "1y"
-                    ? "12 Months"
-                    : "YTD"}
+              {period === "1d"
+                ? "Today"
+                : period === "5d"
+                  ? "5 Days"
+                  : period === "1mo"
+                    ? "1 Month"
+                    : period === "3mo"
+                      ? "3 Months"
+                      : period === "6mo"
+                        ? "6 Months"
+                        : period === "1y"
+                          ? "12 Months"
+                          : "YTD"}
             </span>
           </div>
         </div>
 
-        {/* Buttons: 3M, 6M, 12M, YTD */}
-        <div className="flex items-center gap-1 bg-muted/60 p-1 rounded-lg border border-border/40">
-          {(["3mo", "6mo", "1y", "ytd"] as const).map((p) => {
-            const label =
-              p === "3mo"
-                ? "3 Months"
-                : p === "6mo"
-                  ? "6 Months"
-                  : p === "1y"
-                    ? "12 Months"
-                    : "YTD";
-            const shortLabel =
-              p === "3mo"
-                ? "3M"
-                : p === "6mo"
-                  ? "6M"
-                  : p === "1y"
-                    ? "12M"
-                    : "YTD";
-            const isSelected = period === p;
-            return (
-              <button
-                key={p}
-                type="button"
-                onClick={() => setPeriod(p)}
-                className={cn(
-                  "px-2.5 py-1 text-xs font-semibold rounded-md transition-all cursor-pointer",
-                  isSelected
-                    ? "bg-primary text-primary-foreground shadow-xs"
-                    : "text-muted-foreground hover:text-foreground hover:bg-muted/50",
-                )}
-                title={label}
-              >
-                <span className="hidden sm:inline">{label}</span>
-                <span className="sm:hidden">{shortLabel}</span>
-              </button>
-            );
-          })}
+        {/* Period Selector Buttons: 1D, 5D, 1M, 3M, 6M, 12M, YTD */}
+        <div className="flex items-center gap-0.5 bg-muted/60 p-0.5 rounded-lg border border-border/40 flex-wrap">
+          {(["1d", "5d", "1mo", "3mo", "6mo", "1y", "ytd"] as const).map(
+            (p) => {
+              const label =
+                p === "1d"
+                  ? "1 Day"
+                  : p === "5d"
+                    ? "5 Days"
+                    : p === "1mo"
+                      ? "1 Month"
+                      : p === "3mo"
+                        ? "3 Months"
+                        : p === "6mo"
+                          ? "6 Months"
+                          : p === "1y"
+                            ? "12 Months"
+                            : "Year to Date";
+              const shortLabel =
+                p === "1d"
+                  ? "1D"
+                  : p === "5d"
+                    ? "5D"
+                    : p === "1mo"
+                      ? "1M"
+                      : p === "3mo"
+                        ? "3M"
+                        : p === "6mo"
+                          ? "6M"
+                          : p === "1y"
+                            ? "12M"
+                            : "YTD";
+              const isSelected = period === p;
+              return (
+                <button
+                  key={p}
+                  type="button"
+                  onClick={() => setPeriod(p)}
+                  className={cn(
+                    "px-2 py-0.5 text-[11px] font-semibold rounded-md transition-all cursor-pointer",
+                    isSelected
+                      ? "bg-primary text-primary-foreground shadow-xs font-bold"
+                      : "text-muted-foreground hover:text-foreground hover:bg-muted/50",
+                  )}
+                  title={label}
+                >
+                  {shortLabel}
+                </button>
+              );
+            },
+          )}
         </div>
       </CardHeader>
 

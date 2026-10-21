@@ -3,7 +3,17 @@ import { ResponsiveContainer, AreaChart, Area, YAxis, Tooltip } from "recharts";
 import { formatCurrency } from "@/lib/csvUtils";
 import { cn } from "@/lib/utils";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
-import { Loader2, TrendingUp, TrendingDown, LineChart } from "lucide-react";
+import {
+  Briefcase,
+  Eye,
+  EyeOff,
+  Hash,
+  RefreshCw,
+  Loader2,
+  TrendingUp,
+  TrendingDown,
+  LineChart,
+} from "lucide-react";
 
 export type SparklinePeriod =
   | "1d"
@@ -46,8 +56,16 @@ interface Props {
   cashTotal: number;
   homeCurrency: string;
   currentNetWorth: number;
+  todayChange?: number;
+  todayChangePct?: number;
   usdCadRate: number | null;
   isBlurred?: boolean;
+  onToggleBlur?: () => void;
+  showFullNumbers?: boolean;
+  onToggleShowFullNumbers?: () => void;
+  onRefreshPrices?: () => void;
+  isRefreshingPrices?: boolean;
+  timeAgo?: string | null;
   onScrub?: (point: ScrubPoint | null) => void;
   className?: string;
 }
@@ -101,12 +119,21 @@ export function NetWorthSparkline({
   cashTotal,
   homeCurrency,
   currentNetWorth,
+  todayChange = 0,
+  todayChangePct = 0,
   usdCadRate,
   isBlurred = false,
+  onToggleBlur,
+  showFullNumbers = false,
+  onToggleShowFullNumbers,
+  onRefreshPrices,
+  isRefreshingPrices = false,
+  timeAgo,
   onScrub,
   className,
 }: Props) {
   const [period, setPeriod] = useState<SparklinePeriod>("ytd");
+  const [scrubPoint, setScrubPoint] = useState<ScrubPoint | null>(null);
   const [chartData, setChartData] = useState<
     Array<{ time: string; value: number; displayTime: string }>
   >([]);
@@ -117,8 +144,11 @@ export function NetWorthSparkline({
   const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
+    setScrubPoint(null);
     onScrub?.(null);
   }, [period, onScrub]);
+
+  const displayValue = scrubPoint ? scrubPoint.value : currentNetWorth;
 
   // Active positions consolidated by symbol
   const positions = useMemo(() => {
@@ -306,118 +336,234 @@ export function NetWorthSparkline({
   return (
     <Card
       className={cn(
-        "glass-card border border-border/60 overflow-hidden bg-card/60 backdrop-blur-md flex flex-col justify-between",
+        "glass-card border border-border/60 overflow-hidden bg-card/60 backdrop-blur-md flex flex-col justify-between shadow-sm h-full",
         className,
       )}
     >
-      <CardHeader className="p-4 sm:p-5 pb-2 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 space-y-0">
-        <div>
+      <CardHeader className="p-4 sm:p-5 pb-2 space-y-3">
+        {/* Top row: Title & Actions on left; Period Selector on right */}
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div className="flex items-center gap-2">
-            <div className="p-1.5 rounded-md bg-blue-500/10 text-blue-500">
-              <LineChart className="h-4 w-4" />
+            <div className="p-1.5 rounded-lg bg-indigo-500/10 text-indigo-600 dark:text-indigo-400">
+              <Briefcase className="h-4 w-4" />
             </div>
             <CardTitle className="text-sm sm:text-base font-bold tracking-tight">
-              Net Worth History
+              Net Worth
             </CardTitle>
+
+            <div className="flex items-center gap-1 ml-1">
+              {onToggleBlur && (
+                <button
+                  type="button"
+                  onClick={onToggleBlur}
+                  className="p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors cursor-pointer"
+                  title={isBlurred ? "Show Net Worth" : "Hide Net Worth"}
+                >
+                  {isBlurred ? (
+                    <EyeOff className="h-3.5 w-3.5" />
+                  ) : (
+                    <Eye className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              )}
+              {onToggleShowFullNumbers && (
+                <button
+                  type="button"
+                  onClick={onToggleShowFullNumbers}
+                  className={cn(
+                    "p-1 rounded-md transition-colors cursor-pointer",
+                    showFullNumbers
+                      ? "bg-muted text-foreground"
+                      : "text-muted-foreground hover:text-foreground hover:bg-muted/50",
+                  )}
+                  title={
+                    showFullNumbers
+                      ? "Abbreviate number format"
+                      : "Unabbreviate number format"
+                  }
+                >
+                  <Hash className="h-3.5 w-3.5" />
+                </button>
+              )}
+              {onRefreshPrices && (
+                <button
+                  type="button"
+                  onClick={onRefreshPrices}
+                  disabled={isRefreshingPrices}
+                  className="p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors cursor-pointer disabled:opacity-50"
+                  title={isRefreshingPrices ? "Refreshing..." : "Refresh Prices"}
+                >
+                  <RefreshCw
+                    className={cn(
+                      "h-3.5 w-3.5",
+                      isRefreshingPrices && "animate-spin",
+                    )}
+                  />
+                </button>
+              )}
+            </div>
           </div>
-          <div className="flex items-center gap-2 mt-1.5 flex-wrap">
-            <span
-              className={cn(
-                "text-xs font-bold px-2 py-0.5 rounded-md inline-flex items-center gap-1",
-                isPositive
-                  ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20"
-                  : "bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/20",
-                isBlurred && "filter blur-sm select-none",
-              )}
-            >
-              {isPositive ? (
-                <TrendingUp className="h-3 w-3" />
-              ) : (
-                <TrendingDown className="h-3 w-3" />
-              )}
-              <span>
-                {isPositive ? "+" : ""}
-                {formatCurrency(diffAmount, homeCurrency)} (
-                {isPositive ? "+" : ""}
-                {pctChange.toFixed(1)}%)
-              </span>
-            </span>
-            <span className="text-[11px] text-muted-foreground font-medium">
-              {period === "1d"
-                ? "Today"
-                : period === "5d"
-                  ? "5 Days"
-                  : period === "1mo"
-                    ? "1 Month"
-                    : period === "3mo"
-                      ? "3 Months"
-                      : period === "6mo"
-                        ? "6 Months"
-                        : period === "1y"
-                          ? "12 Months"
-                          : "YTD"}
-            </span>
+
+          {/* Period Selector Buttons: 1D, 5D, 1M, 3M, 6M, 12M, YTD */}
+          <div className="flex items-center gap-0.5 bg-muted/60 p-0.5 rounded-lg border border-border/40 flex-wrap">
+            {(["1d", "5d", "1mo", "3mo", "6mo", "1y", "ytd"] as const).map(
+              (p) => {
+                const label =
+                  p === "1d"
+                    ? "1 Day"
+                    : p === "5d"
+                      ? "5 Days"
+                      : p === "1mo"
+                        ? "1 Month"
+                        : p === "3mo"
+                          ? "3 Months"
+                          : p === "6mo"
+                            ? "6 Months"
+                            : p === "1y"
+                              ? "12 Months"
+                              : "Year to Date";
+                const shortLabel =
+                  p === "1d"
+                    ? "1D"
+                    : p === "5d"
+                      ? "5D"
+                      : p === "1mo"
+                        ? "1M"
+                        : p === "3mo"
+                          ? "3M"
+                          : p === "6mo"
+                            ? "6M"
+                            : p === "1y"
+                              ? "12M"
+                              : "YTD";
+                const isSelected = period === p;
+                return (
+                  <button
+                    key={p}
+                    type="button"
+                    onClick={() => setPeriod(p)}
+                    className={cn(
+                      "px-2 py-0.5 text-[11px] font-semibold rounded-md transition-all cursor-pointer",
+                      isSelected
+                        ? "bg-primary text-primary-foreground shadow-xs font-bold"
+                        : "text-muted-foreground hover:text-foreground hover:bg-muted/50",
+                    )}
+                    title={label}
+                  >
+                    {shortLabel}
+                  </button>
+                );
+              },
+            )}
           </div>
         </div>
 
-        {/* Period Selector Buttons: 1D, 5D, 1M, 3M, 6M, 12M, YTD */}
-        <div className="flex items-center gap-0.5 bg-muted/60 p-0.5 rounded-lg border border-border/40 flex-wrap">
-          {(["1d", "5d", "1mo", "3mo", "6mo", "1y", "ytd"] as const).map(
-            (p) => {
-              const label =
-                p === "1d"
-                  ? "1 Day"
-                  : p === "5d"
-                    ? "5 Days"
-                    : p === "1mo"
-                      ? "1 Month"
-                      : p === "3mo"
-                        ? "3 Months"
-                        : p === "6mo"
-                          ? "6 Months"
-                          : p === "1y"
-                            ? "12 Months"
-                            : "Year to Date";
-              const shortLabel =
-                p === "1d"
-                  ? "1D"
-                  : p === "5d"
-                    ? "5D"
-                    : p === "1mo"
-                      ? "1M"
-                      : p === "3mo"
-                        ? "3M"
-                        : p === "6mo"
-                          ? "6M"
-                          : p === "1y"
-                            ? "12M"
-                            : "YTD";
-              const isSelected = period === p;
-              return (
-                <button
-                  key={p}
-                  type="button"
-                  onClick={() => setPeriod(p)}
+        {/* Hero Net Worth Balance & Return Badges */}
+        <div className="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-2 pt-0.5">
+          <div className="min-w-0">
+            <span
+              className={cn(
+                "text-2xl sm:text-3xl font-extrabold tracking-tight num transition-all duration-300 block truncate",
+                isBlurred && "filter blur-md select-none pointer-events-none",
+              )}
+            >
+              {formatCurrency(displayValue, homeCurrency)}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap">
+            {scrubPoint ? (
+              <>
+                <span className="text-[10px] uppercase tracking-wider font-mono px-2 py-0.5 rounded-full bg-muted font-bold text-foreground">
+                  {scrubPoint.displayTime}
+                </span>
+                <span
                   className={cn(
-                    "px-2 py-0.5 text-[11px] font-semibold rounded-md transition-all cursor-pointer",
-                    isSelected
-                      ? "bg-primary text-primary-foreground shadow-xs font-bold"
-                      : "text-muted-foreground hover:text-foreground hover:bg-muted/50",
+                    "text-xs font-bold px-2 py-0.5 rounded-full inline-flex items-center gap-1",
+                    scrubPoint.value >= currentNetWorth
+                      ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20"
+                      : "bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/20",
                   )}
-                  title={label}
                 >
-                  {shortLabel}
-                </button>
-              );
-            },
-          )}
+                  <span>
+                    {scrubPoint.value - currentNetWorth >= 0 ? "+" : ""}
+                    {formatCurrency(
+                      scrubPoint.value - currentNetWorth,
+                      homeCurrency,
+                    )}{" "}
+                    vs now
+                  </span>
+                </span>
+              </>
+            ) : (
+              <>
+                {/* Period return badge */}
+                <span
+                  className={cn(
+                    "text-xs font-bold px-2 py-0.5 rounded-md inline-flex items-center gap-1",
+                    isPositive
+                      ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20"
+                      : "bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/20",
+                    isBlurred && "filter blur-sm select-none",
+                  )}
+                >
+                  {isPositive ? (
+                    <TrendingUp className="h-3 w-3" />
+                  ) : (
+                    <TrendingDown className="h-3 w-3" />
+                  )}
+                  <span>
+                    {isPositive ? "+" : ""}
+                    {formatCurrency(diffAmount, homeCurrency)} (
+                    {isPositive ? "+" : ""}
+                    {pctChange.toFixed(1)}%)
+                  </span>
+                </span>
+                <span className="text-[11px] text-muted-foreground font-medium">
+                  {period === "1d"
+                    ? "Today"
+                    : period === "5d"
+                      ? "5D"
+                      : period === "1mo"
+                        ? "1M"
+                        : period === "3mo"
+                          ? "3M"
+                          : period === "6mo"
+                            ? "6M"
+                            : period === "1y"
+                              ? "12M"
+                              : "YTD"}
+                </span>
+
+                {/* Additional Today's Change badge if viewing a longer period */}
+                {period !== "1d" && Math.abs(todayChange) >= 0.01 && (
+                  <span
+                    className={cn(
+                      "text-[11px] font-semibold px-2 py-0.5 rounded-md inline-flex items-center gap-1 border",
+                      todayChange >= 0
+                        ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20"
+                        : "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20",
+                      isBlurred && "filter blur-sm select-none",
+                    )}
+                  >
+                    <span>
+                      {todayChange >= 0 ? "+" : ""}
+                      {formatCurrency(todayChange, homeCurrency)} (
+                      {todayChangePct >= 0 ? "+" : ""}
+                      {todayChangePct.toFixed(1)}%) today
+                    </span>
+                  </span>
+                )}
+              </>
+            )}
+          </div>
         </div>
       </CardHeader>
 
-      <CardContent className="p-4 sm:p-5 pt-1">
+      <CardContent className="p-4 sm:p-5 pt-1 pb-2 flex-1">
         <div
           className={cn(
-            "h-[140px] sm:h-[150px] w-full relative",
+            "h-[150px] sm:h-[165px] w-full relative",
             isBlurred && "filter blur-md select-none pointer-events-none",
           )}
         >
@@ -437,10 +583,13 @@ export function NetWorthSparkline({
                     e.activePayload.length > 0 &&
                     e.activePayload[0].payload
                   ) {
-                    onScrub?.(e.activePayload[0].payload);
+                    const pt = e.activePayload[0].payload as ScrubPoint;
+                    setScrubPoint(pt);
+                    onScrub?.(pt);
                   }
                 }}
                 onMouseLeave={() => {
+                  setScrubPoint(null);
                   onScrub?.(null);
                 }}
               >
@@ -495,6 +644,14 @@ export function NetWorthSparkline({
           )}
         </div>
       </CardContent>
+
+      <div className="border-t border-border/40 py-2.5 px-4 sm:px-5 text-[11px] text-muted-foreground flex items-center justify-between flex-wrap gap-2">
+        <span>
+          Investments + Bank Balances · {homeCurrency}
+          {usdCadRate ? ` · 1 USD = ${usdCadRate.toFixed(4)} CAD` : ""}
+        </span>
+        {timeAgo && <span>Refreshed {timeAgo}</span>}
+      </div>
     </Card>
   );
 }

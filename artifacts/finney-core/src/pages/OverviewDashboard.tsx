@@ -1950,177 +1950,38 @@ export default function OverviewDashboard() {
 
       <div className="flex flex-col xl:flex-row gap-6 items-start">
         <div className="flex-1 min-w-0 space-y-6 w-full">
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
-            {/* Card 1: Net Worth Card */}
-            <Card className="glass-card bg-gradient-to-br from-indigo-500 to-blue-700 text-white border-none shadow-lg shadow-blue-500/20 hover:scale-[1.01] transition-all duration-300 overflow-hidden flex flex-col justify-between">
-              <CardContent className="p-5 sm:p-6 overflow-hidden min-w-0 flex flex-col justify-between h-full">
-                <div>
-                  <div className="text-xs text-white/80 uppercase tracking-widest font-bold flex items-center justify-between mb-3">
-                    <span className="flex items-center gap-2">
-                      <span className="p-1.5 bg-white/20 rounded-md backdrop-blur-md flex items-center justify-center">
-                        <Briefcase className="h-4 w-4 text-white" />
-                      </span>
-                      Net Worth
-                    </span>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        onClick={toggleNetWorthBlur}
-                        className="p-1.5 hover:bg-white/20 rounded transition-colors text-white/80 hover:text-white focus:outline-none cursor-pointer flex items-center justify-center"
-                        title={
-                          isNetWorthBlurred
-                            ? "Show Net Worth"
-                            : "Hide Net Worth"
-                        }
-                      >
-                        {isNetWorthBlurred ? (
-                          <EyeOff className="h-4 w-4" />
-                        ) : (
-                          <Eye className="h-4 w-4" />
-                        )}
-                      </button>
-                      <button
-                        onClick={() => setShowFullNumbers(!showFullNumbers)}
-                        className={cn(
-                          "p-1.5 hover:bg-white/20 rounded transition-colors focus:outline-none cursor-pointer flex items-center justify-center",
-                          showFullNumbers
-                            ? "bg-white/20 text-white"
-                            : "text-white/80 hover:text-white",
-                        )}
-                        title={
-                          showFullNumbers
-                            ? "Abbreviate number format"
-                            : "Unabbreviate number format"
-                        }
-                      >
-                        <Hash className="h-4 w-4" />
-                      </button>
-                      <button
-                        onClick={handleRefreshPrices}
-                        disabled={isRefreshingPrices}
-                        className="p-1.5 hover:bg-white/20 rounded transition-colors text-white/80 hover:text-white focus:outline-none cursor-pointer flex items-center justify-center disabled:opacity-50"
-                        title={
-                          isRefreshingPrices
-                            ? "Refreshing..."
-                            : "Refresh Prices"
-                        }
-                      >
-                        <RefreshCw
-                          className={cn(
-                            "h-4 w-4",
-                            isRefreshingPrices && "animate-spin",
-                          )}
-                        />
-                      </button>
-                    </div>
-                  </div>
+          <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
+            {/* Integrated Net Worth & Historical Chart Card */}
+            <div className="xl:col-span-2">
+              <NetWorthSparkline
+                holdings={holdings}
+                securities={securities}
+                accounts={accounts}
+                excludedAccountIds={netWorthExcludedAccounts}
+                cashTotal={
+                  bankingData.totalCash + (investmentData.cashTotal || 0)
+                }
+                homeCurrency={homeCurrency}
+                currentNetWorth={totalNetWorth}
+                todayChange={todayChangeNetWorth}
+                todayChangePct={todayChangeNetWorthPct}
+                usdCadRate={usdCadRate}
+                isBlurred={isNetWorthBlurred}
+                onToggleBlur={toggleNetWorthBlur}
+                showFullNumbers={showFullNumbers}
+                onToggleShowFullNumbers={() =>
+                  setShowFullNumbers(!showFullNumbers)
+                }
+                onRefreshPrices={handleRefreshPrices}
+                isRefreshingPrices={isRefreshingPrices}
+                timeAgo={timeAgo}
+                onScrub={setScrubbedNetWorth}
+              />
+            </div>
 
-                  <div className="mt-2 min-w-0 overflow-hidden">
-                    <span
-                      className={cn(
-                        "text-3xl sm:text-4xl font-extrabold tracking-tight num transition-all duration-300 truncate block",
-                        isNetWorthBlurred &&
-                          "filter blur-md select-none pointer-events-none",
-                      )}
-                    >
-                      {formatCurrency(
-                        scrubbedNetWorth
-                          ? scrubbedNetWorth.value
-                          : totalNetWorth,
-                        homeCurrency,
-                      )}
-                    </span>
-                    {scrubbedNetWorth ? (
-                      <div className="mt-2 flex items-center gap-1.5 flex-wrap">
-                        <span className="text-[10px] uppercase tracking-wider font-mono px-2 py-0.5 rounded-full bg-white/20 text-white font-bold backdrop-blur-md">
-                          {scrubbedNetWorth.displayTime}
-                        </span>
-                        <span
-                          className={cn(
-                            "text-xs font-bold px-2 py-0.5 rounded-full inline-flex items-center gap-0.5 backdrop-blur-md",
-                            scrubbedNetWorth.value >= totalNetWorth
-                              ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
-                              : "bg-rose-500/20 text-rose-300 border border-rose-500/30",
-                          )}
-                        >
-                          <span>
-                            {scrubbedNetWorth.value - totalNetWorth >= 0
-                              ? "+"
-                              : ""}
-                            {formatCurrency(
-                              scrubbedNetWorth.value - totalNetWorth,
-                              homeCurrency,
-                            )}{" "}
-                            vs now
-                          </span>
-                        </span>
-                      </div>
-                    ) : (
-                      Math.abs(todayChangeNetWorth) >= 0.01 && (
-                        <div className="mt-2">
-                          <span
-                            className={cn(
-                              "text-xs font-bold px-2 py-0.5 rounded-full inline-flex items-center gap-0.5 backdrop-blur-md",
-                              isNetWorthBlurred &&
-                                "filter blur-md select-none pointer-events-none",
-                              todayChangeNetWorth >= 0
-                                ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
-                                : "bg-rose-500/20 text-rose-300 border border-rose-500/30",
-                            )}
-                          >
-                            {todayChangeNetWorth >= 0 ? (
-                              <TrendingUp className="h-3 w-3 shrink-0 text-emerald-300" />
-                            ) : (
-                              <TrendingDown className="h-3 w-3 shrink-0 text-rose-300" />
-                            )}
-                            <span>
-                              {todayChangeNetWorth >= 0 ? "+" : ""}
-                              {formatCurrency(
-                                todayChangeNetWorth,
-                                homeCurrency,
-                              )}{" "}
-                              ({formatPercent(todayChangeNetWorthPct)}) today
-                            </span>
-                          </span>
-                        </div>
-                      )
-                    )}
-                  </div>
-                </div>
-
-                <p className="text-xs text-white/70 mt-4 font-medium flex items-center justify-between border-t border-white/10 pt-2.5">
-                  <span>
-                    Investments + Bank Balances · {homeCurrency}
-                    {usdCadRate
-                      ? ` · 1 USD = ${usdCadRate.toFixed(4)} CAD`
-                      : ""}
-                  </span>
-                  {timeAgo && (
-                    <span className="opacity-80 text-[10px]">
-                      Refreshed {timeAgo}
-                    </span>
-                  )}
-                </p>
-              </CardContent>
-            </Card>
-
-            {/* Card 2: Net Worth Sparkline / History Card */}
-            <NetWorthSparkline
-              holdings={holdings}
-              securities={securities}
-              accounts={accounts}
-              excludedAccountIds={netWorthExcludedAccounts}
-              cashTotal={
-                bankingData.totalCash + (investmentData.cashTotal || 0)
-              }
-              homeCurrency={homeCurrency}
-              currentNetWorth={totalNetWorth}
-              usdCadRate={usdCadRate}
-              isBlurred={isNetWorthBlurred}
-              onScrub={setScrubbedNetWorth}
-            />
-
-            {/* Card 3: Top Movers Card (Gainers & Losers by Account) */}
-            <Card className="glass-card border border-border/60 overflow-hidden bg-card/60 backdrop-blur-md flex flex-col justify-between">
+            {/* Top Movers Card (Gainers & Losers by Account) */}
+            <div className="xl:col-span-1">
+              <Card className="glass-card border border-border/60 overflow-hidden bg-card/60 backdrop-blur-md flex flex-col justify-between h-full">
               <CardHeader className="p-4 sm:p-5 pb-2 flex flex-row items-center justify-between gap-2 space-y-0">
                 <div className="flex items-center gap-2 min-w-0">
                   <div className="p-1.5 rounded-md bg-amber-500/10 text-amber-500 shrink-0">
@@ -2287,6 +2148,7 @@ export default function OverviewDashboard() {
               </CardContent>
             </Card>
           </div>
+        </div>
 
           {/* Combined Income, Spending & Net Cash Flow Card with Spending Trend Chart */}
           <Card className="glass-card border border-border/60 overflow-hidden bg-card/60 backdrop-blur-md">

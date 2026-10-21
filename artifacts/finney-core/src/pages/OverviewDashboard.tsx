@@ -300,6 +300,24 @@ export default function OverviewDashboard() {
     new Set(),
   );
 
+  const [isNewsCollapsed, setIsNewsCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("finney_market_news_collapsed") === "true";
+    } catch {
+      return false;
+    }
+  });
+
+  const toggleNewsCollapsed = () => {
+    setIsNewsCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("finney_market_news_collapsed", String(next));
+      } catch {}
+      return next;
+    });
+  };
+
   const toggleFilterCat = (name: string) => {
     setExpandedFilterCats((prev) => {
       const next = new Set(prev);
@@ -1930,8 +1948,8 @@ export default function OverviewDashboard() {
     <div className="p-4 sm:p-6 pt-2 space-y-4">
       <MarketOverview refreshTrigger={refreshTrigger} />
 
-      <div className="grid grid-cols-1 xl:grid-cols-4 gap-6">
-        <div className="xl:col-span-3 space-y-6">
+      <div className="flex flex-col xl:flex-row gap-6 items-start">
+        <div className="flex-1 min-w-0 space-y-6 w-full">
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
             {/* Card 1: Net Worth Card */}
             <Card className="glass-card bg-gradient-to-br from-indigo-500 to-blue-700 text-white border-none shadow-lg shadow-blue-500/20 hover:scale-[1.01] transition-all duration-300 overflow-hidden flex flex-col justify-between">
@@ -3867,8 +3885,17 @@ export default function OverviewDashboard() {
             </CardContent>
           </Card>
         </div>
-        <div className="xl:col-span-1 self-start xl:sticky xl:top-6">
+        <div
+          className={cn(
+            "self-start xl:sticky xl:top-6 transition-all duration-300 shrink-0",
+            isNewsCollapsed
+              ? "w-full xl:w-12"
+              : "w-full xl:w-[320px] 2xl:w-[360px]",
+          )}
+        >
           <MarketNews
+            isCollapsed={isNewsCollapsed}
+            onToggleCollapse={toggleNewsCollapsed}
             refreshTrigger={refreshTrigger}
             onRefresh={() => {
               setIsRefreshing(true);

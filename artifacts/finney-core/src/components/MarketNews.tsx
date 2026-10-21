@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Newspaper, ArrowLeft, ExternalLink, RefreshCw } from 'lucide-react';
+import { Newspaper, ArrowLeft, ExternalLink, RefreshCw, PanelRightClose, PanelRightOpen } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Button } from '@/components/ui/button';
@@ -33,11 +33,15 @@ function normalizePublisher(p: string) {
 export function MarketNews({ 
   refreshTrigger = 0,
   onRefresh,
-  isRefreshing
+  isRefreshing,
+  isCollapsed = false,
+  onToggleCollapse,
 }: { 
   refreshTrigger?: number;
   onRefresh?: () => void;
   isRefreshing?: boolean;
+  isCollapsed?: boolean;
+  onToggleCollapse?: () => void;
 }) {
   const [news, setNews] = useState<NewsItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -140,6 +144,70 @@ export function MarketNews({
     filteredNews.sort((a, b) => a.providerPublishTime - b.providerPublishTime);
   }
 
+  if (isCollapsed) {
+    return (
+      <Card
+        onClick={onToggleCollapse}
+        className="border-muted cursor-pointer transition-all duration-300 group select-none shadow-sm hover:border-primary/40 hover:bg-muted/30
+          w-full flex flex-row items-center justify-between p-3.5
+          xl:flex xl:flex-col xl:items-center xl:justify-between xl:py-4 xl:px-1.5 xl:h-[calc(100vh-14rem)] xl:min-h-[400px] xl:w-12"
+        title="Expand Market News"
+      >
+        {/* Top / Left section */}
+        <div className="flex items-center xl:flex-col gap-2.5">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-8 w-8 rounded-lg hover:bg-muted text-muted-foreground group-hover:text-foreground transition-colors shrink-0"
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleCollapse?.();
+            }}
+            title="Expand Market News"
+          >
+            <PanelRightOpen className="h-4 w-4" />
+          </Button>
+          <div className="p-1.5 rounded-md bg-primary/10 text-primary shrink-0">
+            <Newspaper className="h-4 w-4" />
+          </div>
+          <span className="text-xs font-semibold text-foreground xl:hidden">
+            Market News
+          </span>
+        </div>
+
+        {/* Middle section: vertical text on desktop, hidden on mobile */}
+        <div className="hidden xl:flex flex-1 items-center justify-center my-4 overflow-hidden">
+          <span className="text-[11px] font-bold text-muted-foreground group-hover:text-foreground tracking-widest uppercase whitespace-nowrap [writing-mode:vertical-rl] rotate-180 transition-colors">
+            Market News
+          </span>
+        </div>
+
+        {/* Bottom / Right section */}
+        <div className="flex items-center xl:flex-col gap-2">
+          {onRefresh && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-7 w-7 text-muted-foreground hover:text-foreground shrink-0"
+              onClick={(e) => {
+                e.stopPropagation();
+                onRefresh();
+              }}
+              title="Refresh News"
+            >
+              <RefreshCw
+                className={cn(
+                  "h-3.5 w-3.5",
+                  isRefreshing && "animate-spin",
+                )}
+              />
+            </Button>
+          )}
+        </div>
+      </Card>
+    );
+  }
+
   return (
     <Card className="flex flex-col border-muted h-[calc(100vh-14rem)] min-h-[400px]">
       <CardHeader className="border-b py-3 flex flex-col gap-3">
@@ -163,6 +231,17 @@ export function MarketNews({
                 title="Refresh Markets"
               >
                 <RefreshCw className={cn("h-3.5 w-3.5", isRefreshing && "animate-spin")} />
+              </Button>
+            )}
+            {onToggleCollapse && !activeLink && (
+              <Button 
+                variant="ghost" 
+                size="icon" 
+                className="h-7 w-7 text-muted-foreground hover:text-foreground cursor-pointer"
+                onClick={onToggleCollapse}
+                title="Collapse Market News"
+              >
+                <PanelRightClose className="h-4 w-4" />
               </Button>
             )}
             {activeLink && (

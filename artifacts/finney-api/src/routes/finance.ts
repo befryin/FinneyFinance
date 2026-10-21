@@ -1,5 +1,23 @@
 import { Router } from "express";
-import { db, portfolios, accounts, transactions, holdings, accountPermissions, transactionTypes, securities, assetCategories, appSettings, cdsTaxBreakdowns, ledgerTransactions, ledgerSplits, auditTrail } from "@workspace/db";
+import {
+  db,
+  portfolios,
+  accounts,
+  transactions,
+  holdings,
+  accountPermissions,
+  transactionTypes,
+  securities,
+  assetCategories,
+  appSettings,
+  cdsTaxBreakdowns,
+  ledgerTransactions,
+  ledgerSplits,
+  auditTrail,
+  expenseCategories,
+  autoCategoryRules,
+  ledgerRecurringTransactions,
+} from "@workspace/db";
 import { eq, inArray, and, gt, ne, or } from "drizzle-orm";
 import { requireAuth, AuthRequest } from "../middlewares/auth";
 import { calculateHoldings } from "@workspace/finance-logic";
@@ -17,20 +35,27 @@ const CACHE_DIR = path.join(process.cwd(), "data", "cached_profiles");
 fs.mkdirSync(CACHE_DIR, { recursive: true });
 
 // Helper to check if a user has access to an account
-async function checkAccountAccess(req: AuthRequest, accountId: string, level: "view" | "edit" = "view") {
+async function checkAccountAccess(
+  req: AuthRequest,
+  accountId: string,
+  level: "view" | "edit" = "view",
+) {
   if (req.user?.role === "admin") return true;
   if (!req.user?.id) return false;
 
-  const perms = await db.select().from(accountPermissions).where(
-    and(
-      eq(accountPermissions.userId, req.user.id),
-      eq(accountPermissions.accountId, accountId)
-    )
-  );
+  const perms = await db
+    .select()
+    .from(accountPermissions)
+    .where(
+      and(
+        eq(accountPermissions.userId, req.user.id),
+        eq(accountPermissions.accountId, accountId),
+      ),
+    );
 
   if (perms.length === 0) return false;
   if (level === "edit" && perms[0].permissionLevel !== "edit") return false;
-  
+
   return true;
 }
 
@@ -50,7 +75,7 @@ router.post("/portfolios", async (req: AuthRequest, res) => {
     id: id || crypto.randomUUID(),
     name,
     baseCurrency: baseCurrency || "CAD",
-    createdAt: createdAt || new Date().toISOString()
+    createdAt: createdAt || new Date().toISOString(),
   });
   res.json({ success: true });
 });
@@ -62,98 +87,115 @@ router.get("/accounts", async (req: AuthRequest, res) => {
     if (req.user?.role === "admin") {
       filtered = await db.select().from(accounts);
     } else {
-      const perms = await db.select().from(accountPermissions).where(eq(accountPermissions.userId, req.user!.id));
-      const allowedIds = perms.map(p => p.accountId);
+      const perms = await db
+        .select()
+        .from(accountPermissions)
+        .where(eq(accountPermissions.userId, req.user!.id));
+      const allowedIds = perms.map((p) => p.accountId);
       if (allowedIds.length === 0) {
         res.json([]);
         return;
       }
-      filtered = await db.select().from(accounts).where(inArray(accounts.id, allowedIds));
+      filtered = await db
+        .select()
+        .from(accounts)
+        .where(inArray(accounts.id, allowedIds));
     }
 
-  const accountIds = filtered.map(a => a.id);
-  if (accountIds.length === 0) {
-    res.json([]);
-    return;
-  }
-
-  // Calculate balances based on transactions
-  const allTxs = await db.select().from(transactions).where(inArray(transactions.accountId, accountIds));
-  const allLedgerTxs = await db.select().from(ledgerTransactions).where(
-    or(
-      inArray(ledgerTransactions.accountId, accountIds),
-      inArray(ledgerTransactions.transferAccountId, accountIds)
-    )
-  );
-  const allTxTypes = await db.select().from(transactionTypes);
-  const txTypeMap = new Map<string, typeof allTxTypes[0]>();
-  for (const t of allTxTypes) {
-    txTypeMap.set(t.name.toLowerCase(), t);
-  }
-
-  const balancesByAccount = new Map<string, Record<string, number>>();
-  for (const id of accountIds) {
-    balancesByAccount.set(id, {});
-  }
-
-  const accountCurrencyMap = new Map<string, string>();
-  for (const acct of filtered) {
-    accountCurrencyMap.set(acct.id, acct.currency);
-  }
-
-  for (const tx of allTxs) {
-    const bals = balancesByAccount.get(tx.accountId)!;
-    if (bals[tx.currency] === undefined) bals[tx.currency] = 0;
-    
-    const typeLower = tx.type.toLowerCase();
-    const hasSharesAndPrice = tx.shares && tx.pricePerShare != null;
-    const amt = (hasSharesAndPrice && (typeLower === 'buy' || typeLower === 'sell'))
-      ? Math.abs(tx.shares! * tx.pricePerShare!)
-      : Math.abs(tx.amount || 0);
-    const c = Math.abs(tx.commission || 0);
-    
-    if (typeLower === "currency_conversion" || typeLower === "currency conversion") {
-      bals[tx.currency] -= (amt + c); // subtract from source currency
-      if (tx.targetCurrency) {
-        if (bals[tx.targetCurrency] === undefined) bals[tx.targetCurrency] = 0;
-        bals[tx.targetCurrency] += Math.abs(tx.targetAmount || 0);
-      }
-      continue;
+    const accountIds = filtered.map((a) => a.id);
+    if (accountIds.length === 0) {
+      res.json([]);
+      return;
     }
 
-    const typeDef = txTypeMap.get(typeLower);
-    if (typeDef) {
-      if (typeDef.cashImpact === 'increase') {
-        bals[tx.currency] += (amt - c);
-      } else if (typeDef.cashImpact === 'decrease') {
-        bals[tx.currency] -= (amt + c);
-      } else {
-        bals[tx.currency] -= c;
-      }
+    // Calculate balances based on transactions
+    const allTxs = await db
+      .select()
+      .from(transactions)
+      .where(inArray(transactions.accountId, accountIds));
+    const allLedgerTxs = await db
+      .select()
+      .from(ledgerTransactions)
+      .where(
+        or(
+          inArray(ledgerTransactions.accountId, accountIds),
+          inArray(ledgerTransactions.transferAccountId, accountIds),
+        ),
+      );
+    const allTxTypes = await db.select().from(transactionTypes);
+    const txTypeMap = new Map<string, (typeof allTxTypes)[0]>();
+    for (const t of allTxTypes) {
+      txTypeMap.set(t.name.toLowerCase(), t);
     }
-  }
 
-  for (const tx of allLedgerTxs) {
-    if (balancesByAccount.has(tx.accountId)) {
-      const currency = accountCurrencyMap.get(tx.accountId) || 'CAD';
+    const balancesByAccount = new Map<string, Record<string, number>>();
+    for (const id of accountIds) {
+      balancesByAccount.set(id, {});
+    }
+
+    const accountCurrencyMap = new Map<string, string>();
+    for (const acct of filtered) {
+      accountCurrencyMap.set(acct.id, acct.currency);
+    }
+
+    for (const tx of allTxs) {
       const bals = balancesByAccount.get(tx.accountId)!;
-      if (bals[currency] === undefined) bals[currency] = 0;
-      bals[currency] += tx.amount;
-    }
-    if (tx.transferAccountId && balancesByAccount.has(tx.transferAccountId)) {
-      const currency = accountCurrencyMap.get(tx.transferAccountId) || 'CAD';
-      const bals = balancesByAccount.get(tx.transferAccountId)!;
-      if (bals[currency] === undefined) bals[currency] = 0;
-      bals[currency] -= tx.amount;
-    }
-  }
+      if (bals[tx.currency] === undefined) bals[tx.currency] = 0;
 
-  const enriched = filtered.map(a => ({
-    ...a,
-    balances: balancesByAccount.get(a.id) || {}
-  }));
+      const typeLower = tx.type.toLowerCase();
+      const hasSharesAndPrice = tx.shares && tx.pricePerShare != null;
+      const amt =
+        hasSharesAndPrice && (typeLower === "buy" || typeLower === "sell")
+          ? Math.abs(tx.shares! * tx.pricePerShare!)
+          : Math.abs(tx.amount || 0);
+      const c = Math.abs(tx.commission || 0);
 
-  res.json(enriched);
+      if (
+        typeLower === "currency_conversion" ||
+        typeLower === "currency conversion"
+      ) {
+        bals[tx.currency] -= amt + c; // subtract from source currency
+        if (tx.targetCurrency) {
+          if (bals[tx.targetCurrency] === undefined)
+            bals[tx.targetCurrency] = 0;
+          bals[tx.targetCurrency] += Math.abs(tx.targetAmount || 0);
+        }
+        continue;
+      }
+
+      const typeDef = txTypeMap.get(typeLower);
+      if (typeDef) {
+        if (typeDef.cashImpact === "increase") {
+          bals[tx.currency] += amt - c;
+        } else if (typeDef.cashImpact === "decrease") {
+          bals[tx.currency] -= amt + c;
+        } else {
+          bals[tx.currency] -= c;
+        }
+      }
+    }
+
+    for (const tx of allLedgerTxs) {
+      if (balancesByAccount.has(tx.accountId)) {
+        const currency = accountCurrencyMap.get(tx.accountId) || "CAD";
+        const bals = balancesByAccount.get(tx.accountId)!;
+        if (bals[currency] === undefined) bals[currency] = 0;
+        bals[currency] += tx.amount;
+      }
+      if (tx.transferAccountId && balancesByAccount.has(tx.transferAccountId)) {
+        const currency = accountCurrencyMap.get(tx.transferAccountId) || "CAD";
+        const bals = balancesByAccount.get(tx.transferAccountId)!;
+        if (bals[currency] === undefined) bals[currency] = 0;
+        bals[currency] -= tx.amount;
+      }
+    }
+
+    const enriched = filtered.map((a) => ({
+      ...a,
+      balances: balancesByAccount.get(a.id) || {},
+    }));
+
+    res.json(enriched);
   } catch (err: any) {
     logger.error(err, "GET /accounts failed");
     res.status(500).json({ error: "Internal Server Error" });
@@ -172,100 +214,130 @@ router.post("/accounts", async (req: AuthRequest, res) => {
     name,
     type,
     institution,
-    currency
+    currency,
   });
   // Auto-grant admin edit access
   await db.insert(accountPermissions).values({
     id: crypto.randomUUID(),
     userId: req.user!.id,
     accountId: id,
-    permissionLevel: "edit"
+    permissionLevel: "edit",
   });
   res.json({ success: true });
 });
 
 // Transactions
-router.get("/accounts/:accountId/transactions", async (req: AuthRequest, res) => {
-  const { accountId } = req.params;
-  
-  if (accountId === "all") {
-    if (req.user?.role === "admin") {
-      const txs = await db.select().from(transactions);
-      res.json(txs);
-      return;
-    } else {
-      const perms = await db.select().from(accountPermissions).where(eq(accountPermissions.userId, req.user!.id));
-      const allowedIds = perms.map(p => p.accountId);
-      if (allowedIds.length === 0) {
-        res.json([]);
+router.get(
+  "/accounts/:accountId/transactions",
+  async (req: AuthRequest, res) => {
+    const { accountId } = req.params;
+
+    if (accountId === "all") {
+      if (req.user?.role === "admin") {
+        const txs = await db.select().from(transactions);
+        res.json(txs);
+        return;
+      } else {
+        const perms = await db
+          .select()
+          .from(accountPermissions)
+          .where(eq(accountPermissions.userId, req.user!.id));
+        const allowedIds = perms.map((p) => p.accountId);
+        if (allowedIds.length === 0) {
+          res.json([]);
+          return;
+        }
+        const txs = await db
+          .select()
+          .from(transactions)
+          .where(inArray(transactions.accountId, allowedIds));
+        res.json(txs);
         return;
       }
-      const txs = await db.select().from(transactions).where(inArray(transactions.accountId, allowedIds));
-      res.json(txs);
+    }
+
+    const canView = await checkAccountAccess(req, accountId as string, "view");
+    if (!canView) {
+      res.status(403).json({ error: "Forbidden" });
       return;
     }
-  }
+    const txs = await db
+      .select()
+      .from(transactions)
+      .where(eq(transactions.accountId, accountId as string));
+    res.json(txs);
+  },
+);
 
-  const canView = await checkAccountAccess(req, accountId as string, "view");
-  if (!canView) {
-    res.status(403).json({ error: "Forbidden" });
-    return;
-  }
-  const txs = await db.select().from(transactions).where(eq(transactions.accountId, accountId as string));
-  res.json(txs);
-});
+router.post(
+  "/accounts/:accountId/transactions",
+  async (req: AuthRequest, res) => {
+    const { accountId } = req.params;
+    const canEdit = await checkAccountAccess(req, accountId as string, "edit");
+    if (!canEdit) {
+      res.status(403).json({ error: "Forbidden" });
+      return;
+    }
+    const tx = req.body;
+    await db.insert(transactions).values({
+      id: tx.id || crypto.randomUUID(),
+      accountId: accountId as string,
+      ...tx,
+    });
+    res.json({ success: true });
+  },
+);
 
-router.post("/accounts/:accountId/transactions", async (req: AuthRequest, res) => {
-  const { accountId } = req.params;
-  const canEdit = await checkAccountAccess(req, accountId as string, "edit");
-  if (!canEdit) {
-    res.status(403).json({ error: "Forbidden" });
-    return;
-  }
-  const tx = req.body;
-  await db.insert(transactions).values({
-    id: tx.id || crypto.randomUUID(),
-    accountId: accountId as string,
-    ...tx
-  });
-  res.json({ success: true });
-});
-
-export async function recalculateAccountHoldings(accountId: string, txClient?: any) {
+export async function recalculateAccountHoldings(
+  accountId: string,
+  txClient?: any,
+) {
   const client = txClient || db;
-  const txs = await client.select().from(transactions).where(eq(transactions.accountId, accountId));
+  const txs = await client
+    .select()
+    .from(transactions)
+    .where(eq(transactions.accountId, accountId));
   const allTxTypes = await client.select().from(transactionTypes);
-  const txTypeMap = new Map<string, typeof allTxTypes[0]>();
+  const txTypeMap = new Map<string, (typeof allTxTypes)[0]>();
   for (const t of allTxTypes) {
     txTypeMap.set(t.name.toLowerCase(), t);
   }
-  
-  const newHoldings = calculateHoldings(txs as any, accountId, txTypeMap as any);
+
+  const newHoldings = calculateHoldings(
+    txs as any,
+    accountId,
+    txTypeMap as any,
+  );
 
   await client.delete(holdings).where(eq(holdings.accountId, accountId));
 
   if (newHoldings.length > 0) {
-    await client.insert(holdings).values(newHoldings.map((h: any) => ({
-      id: crypto.randomUUID(),
-      accountId: h.accountId,
-      securityId: h.securityId,
-      shares: h.shares,
-      averageCost: h.averageCost
-    })));
+    await client.insert(holdings).values(
+      newHoldings.map((h: any) => ({
+        id: crypto.randomUUID(),
+        accountId: h.accountId,
+        securityId: h.securityId,
+        shares: h.shares,
+        averageCost: h.averageCost,
+      })),
+    );
   }
 }
 
-router.post("/accounts/:accountId/recalculate-holdings", async (req: AuthRequest, res) => {
-  const { accountId } = req.params;
-  const canEdit = await checkAccountAccess(req, accountId as string, "edit");
-  if (!canEdit) {
-    res.status(403).json({ error: "Forbidden" });
-    return;
-  }
+router.post(
+  "/accounts/:accountId/recalculate-holdings",
+  async (req: AuthRequest, res) => {
+    const { accountId } = req.params;
+    const canEdit = await checkAccountAccess(req, accountId as string, "edit");
+    if (!canEdit) {
+      res.status(403).json({ error: "Forbidden" });
+      return;
+    }
 
-  await recalculateAccountHoldings(accountId as string);
-  res.json({ success: true });
-});
+    await recalculateAccountHoldings(accountId as string);
+    res.json({ success: true });
+  },
+);
 
 router.post("/transactions/bulk-delete", async (req: AuthRequest, res) => {
   const { ids } = req.body;
@@ -275,17 +347,24 @@ router.post("/transactions/bulk-delete", async (req: AuthRequest, res) => {
   }
 
   try {
-    const existingTxs = await db.select().from(transactions).where(inArray(transactions.id, ids));
+    const existingTxs = await db
+      .select()
+      .from(transactions)
+      .where(inArray(transactions.id, ids));
     if (existingTxs.length === 0) {
       res.json({ success: true, count: 0 });
       return;
     }
 
-    const accountIds = Array.from(new Set(existingTxs.map(t => t.accountId)));
+    const accountIds = Array.from(new Set(existingTxs.map((t) => t.accountId)));
     for (const acctId of accountIds) {
       const canEdit = await checkAccountAccess(req, acctId, "edit");
       if (!canEdit) {
-        res.status(403).json({ error: `Forbidden: you lack edit access for account ${acctId}` });
+        res
+          .status(403)
+          .json({
+            error: `Forbidden: you lack edit access for account ${acctId}`,
+          });
         return;
       }
     }
@@ -305,7 +384,7 @@ router.post("/transactions/bulk-delete", async (req: AuthRequest, res) => {
         tableName: "transactions",
         recordId: "bulk",
         oldData: JSON.stringify({ count: existingTxs.length, ids }),
-        newData: null
+        newData: null,
       });
     });
 
@@ -318,19 +397,29 @@ router.post("/transactions/bulk-delete", async (req: AuthRequest, res) => {
 
 router.post("/transactions/bulk-update", async (req: AuthRequest, res) => {
   const { ids, updates } = req.body;
-  if (!Array.isArray(ids) || ids.length === 0 || !updates || typeof updates !== "object") {
-    res.status(400).json({ error: "ids array and updates object are required" });
+  if (
+    !Array.isArray(ids) ||
+    ids.length === 0 ||
+    !updates ||
+    typeof updates !== "object"
+  ) {
+    res
+      .status(400)
+      .json({ error: "ids array and updates object are required" });
     return;
   }
 
   try {
-    const existingTxs = await db.select().from(transactions).where(inArray(transactions.id, ids));
+    const existingTxs = await db
+      .select()
+      .from(transactions)
+      .where(inArray(transactions.id, ids));
     if (existingTxs.length === 0) {
       res.json({ success: true, count: 0 });
       return;
     }
 
-    const affectedAccountIds = new Set(existingTxs.map(t => t.accountId));
+    const affectedAccountIds = new Set(existingTxs.map((t) => t.accountId));
     if (updates.accountId) {
       affectedAccountIds.add(updates.accountId);
     }
@@ -338,13 +427,20 @@ router.post("/transactions/bulk-update", async (req: AuthRequest, res) => {
     for (const acctId of Array.from(affectedAccountIds)) {
       const canEdit = await checkAccountAccess(req, acctId, "edit");
       if (!canEdit) {
-        res.status(403).json({ error: `Forbidden: you lack edit access for account ${acctId}` });
+        res
+          .status(403)
+          .json({
+            error: `Forbidden: you lack edit access for account ${acctId}`,
+          });
         return;
       }
     }
 
     await db.transaction(async (txClient) => {
-      await txClient.update(transactions).set(updates).where(inArray(transactions.id, ids));
+      await txClient
+        .update(transactions)
+        .set(updates)
+        .where(inArray(transactions.id, ids));
 
       for (const acctId of Array.from(affectedAccountIds)) {
         await recalculateAccountHoldings(acctId, txClient);
@@ -358,7 +454,7 @@ router.post("/transactions/bulk-update", async (req: AuthRequest, res) => {
         tableName: "transactions",
         recordId: "bulk",
         oldData: JSON.stringify({ count: existingTxs.length, ids }),
-        newData: JSON.stringify(updates)
+        newData: JSON.stringify(updates),
       });
     });
 
@@ -369,105 +465,165 @@ router.post("/transactions/bulk-update", async (req: AuthRequest, res) => {
   }
 });
 
-router.post("/accounts/:accountId/clear-transactions", async (req: AuthRequest, res) => {
-  const accountId = req.params.accountId as string;
-  const canEdit = await checkAccountAccess(req, accountId, "edit");
-  if (!canEdit) {
-    res.status(403).json({ error: "Forbidden" });
-    return;
-  }
-
-  try {
-    const acct = await db.select().from(accounts).where(eq(accounts.id, accountId)).get();
-    if (!acct) {
-      res.status(404).json({ error: "Account not found" });
+router.post(
+  "/accounts/:accountId/clear-transactions",
+  async (req: AuthRequest, res) => {
+    const accountId = req.params.accountId as string;
+    const canEdit = await checkAccountAccess(req, accountId, "edit");
+    if (!canEdit) {
+      res.status(403).json({ error: "Forbidden" });
       return;
     }
 
-    const isBanking = ["Checking", "Savings", "Credit Card", "Cash", "Line of Credit", "Expenses"].includes(acct.type);
-    if (isBanking) {
-      // Delete matching ledgerSplits using a subquery select of transactionIds
-      await db.delete(ledgerSplits).where(
-        inArray(
-          ledgerSplits.transactionId,
-          db.select({ id: ledgerTransactions.id })
-            .from(ledgerTransactions)
-            .where(eq(ledgerTransactions.accountId, accountId))
-        )
-      );
-      // Delete ledgerTransactions
-      await db.delete(ledgerTransactions).where(eq(ledgerTransactions.accountId, accountId));
-    } else {
-      await db.delete(transactions).where(eq(transactions.accountId, accountId));
-      await db.delete(holdings).where(eq(holdings.accountId, accountId));
-    }
-
-    res.json({ success: true });
-  } catch (err: any) {
-    logger.error(`Failed to clear transactions for account ${accountId}: ${err.message}`);
-    res.status(500).json({ error: "Internal Server Error" });
-  }
-});
-
-
-router.post("/transaction-types/:id/reassign-and-delete", async (req: AuthRequest, res) => {
-  if (req.user?.role !== "admin") {
-    res.status(403).json({ error: "Only admins can reassign transaction types" });
-    return;
-  }
-  const { id } = req.params;
-  const { replacementTypeName } = req.body;
-
-  try {
-    const typeId = id as string;
-    const typeToDelete = await db.select().from(transactionTypes).where(eq(transactionTypes.id, typeId)).get();
-    if (!typeToDelete) {
-      res.status(404).json({ error: "Transaction type not found" });
-      return;
-    }
-    if (typeToDelete.isSystem) {
-      res.status(400).json({ error: "Cannot delete a system transaction type" });
-      return;
-    }
-
-    if (replacementTypeName) {
-      // Find affected accounts before reassigning
-      const affectedTxs = await db.select({ accountId: transactions.accountId }).from(transactions).where(eq(transactions.type, typeToDelete.name));
-      const affectedAccountIds = [...new Set(affectedTxs.map(t => t.accountId))];
-
-      // Reassign transactions
-      await db.update(transactions)
-        .set({ type: replacementTypeName })
-        .where(eq(transactions.type, typeToDelete.name));
-        
-      // Recalculate holdings for affected accounts
-      await Promise.all(affectedAccountIds.map(accId => recalculateAccountHoldings(accId)));
-    } else {
-      // Check if there are any transactions using this type
-      const existingTxs = await db.select().from(transactions).where(eq(transactions.type, typeToDelete.name)).limit(1);
-      if (existingTxs.length > 0) {
-        res.status(400).json({ error: "Transactions exist for this type. A replacement type is required." });
+    try {
+      const acct = await db
+        .select()
+        .from(accounts)
+        .where(eq(accounts.id, accountId))
+        .get();
+      if (!acct) {
+        res.status(404).json({ error: "Account not found" });
         return;
       }
-    }
 
-    // Now delete the type
-    await db.delete(transactionTypes).where(eq(transactionTypes.id, typeId));
-    res.json({ success: true });
-  } catch (err: any) {
-    logger.error(err, "DELETE /transaction-types/:id failed");
-    res.status(500).json({ error: "Internal Server Error" });
-  }
-});
+      const isBanking = [
+        "Checking",
+        "Savings",
+        "Credit Card",
+        "Cash",
+        "Line of Credit",
+        "Expenses",
+      ].includes(acct.type);
+      if (isBanking) {
+        // Delete matching ledgerSplits using a subquery select of transactionIds
+        await db
+          .delete(ledgerSplits)
+          .where(
+            inArray(
+              ledgerSplits.transactionId,
+              db
+                .select({ id: ledgerTransactions.id })
+                .from(ledgerTransactions)
+                .where(eq(ledgerTransactions.accountId, accountId)),
+            ),
+          );
+        // Delete ledgerTransactions
+        await db
+          .delete(ledgerTransactions)
+          .where(eq(ledgerTransactions.accountId, accountId));
+      } else {
+        await db
+          .delete(transactions)
+          .where(eq(transactions.accountId, accountId));
+        await db.delete(holdings).where(eq(holdings.accountId, accountId));
+      }
+
+      res.json({ success: true });
+    } catch (err: any) {
+      logger.error(
+        `Failed to clear transactions for account ${accountId}: ${err.message}`,
+      );
+      res.status(500).json({ error: "Internal Server Error" });
+    }
+  },
+);
+
+router.post(
+  "/transaction-types/:id/reassign-and-delete",
+  async (req: AuthRequest, res) => {
+    if (req.user?.role !== "admin") {
+      res
+        .status(403)
+        .json({ error: "Only admins can reassign transaction types" });
+      return;
+    }
+    const { id } = req.params;
+    const { replacementTypeName } = req.body;
+
+    try {
+      const typeId = id as string;
+      const typeToDelete = await db
+        .select()
+        .from(transactionTypes)
+        .where(eq(transactionTypes.id, typeId))
+        .get();
+      if (!typeToDelete) {
+        res.status(404).json({ error: "Transaction type not found" });
+        return;
+      }
+      if (typeToDelete.isSystem) {
+        res
+          .status(400)
+          .json({ error: "Cannot delete a system transaction type" });
+        return;
+      }
+
+      if (replacementTypeName) {
+        // Find affected accounts before reassigning
+        const affectedTxs = await db
+          .select({ accountId: transactions.accountId })
+          .from(transactions)
+          .where(eq(transactions.type, typeToDelete.name));
+        const affectedAccountIds = [
+          ...new Set(affectedTxs.map((t) => t.accountId)),
+        ];
+
+        // Reassign transactions
+        await db
+          .update(transactions)
+          .set({ type: replacementTypeName })
+          .where(eq(transactions.type, typeToDelete.name));
+
+        // Recalculate holdings for affected accounts
+        await Promise.all(
+          affectedAccountIds.map((accId) => recalculateAccountHoldings(accId)),
+        );
+      } else {
+        // Check if there are any transactions using this type
+        const existingTxs = await db
+          .select()
+          .from(transactions)
+          .where(eq(transactions.type, typeToDelete.name))
+          .limit(1);
+        if (existingTxs.length > 0) {
+          res
+            .status(400)
+            .json({
+              error:
+                "Transactions exist for this type. A replacement type is required.",
+            });
+          return;
+        }
+      }
+
+      // Now delete the type
+      await db.delete(transactionTypes).where(eq(transactionTypes.id, typeId));
+      res.json({ success: true });
+    } catch (err: any) {
+      logger.error(err, "DELETE /transaction-types/:id failed");
+      res.status(500).json({ error: "Internal Server Error" });
+    }
+  },
+);
 
 export async function fetchAndSaveFmpData(id: string): Promise<any> {
-  const sec = await db.select().from(securities).where(eq(securities.id, id)).get();
+  const sec = await db
+    .select()
+    .from(securities)
+    .where(eq(securities.id, id))
+    .get();
   if (!sec) {
     throw new Error("Security not found");
   }
 
-  const settings = await db.select().from(appSettings).where(eq(appSettings.id, "default")).get();
-  const baseUrl = (settings?.fmpBaseUrl || "https://financialmodelingprep.com").trim().replace(/\/$/, "");
+  const settings = await db
+    .select()
+    .from(appSettings)
+    .where(eq(appSettings.id, "default"))
+    .get();
+  const baseUrl = (settings?.fmpBaseUrl || "https://financialmodelingprep.com")
+    .trim()
+    .replace(/\/$/, "");
   const apiKey = settings?.fmpApiKey?.trim();
 
   if (!apiKey) {
@@ -478,8 +634,8 @@ export async function fetchAndSaveFmpData(id: string): Promise<any> {
   const cleanSymbol = encodeURIComponent(symbol.trim().toUpperCase());
 
   const headers = {
-    "apikey": apiKey,
-    "User-Agent": "Finney/1.0"
+    apikey: apiKey,
+    "User-Agent": "Finney/1.0",
   };
 
   // 1. Fetch Profile Data
@@ -488,20 +644,25 @@ export async function fetchAndSaveFmpData(id: string): Promise<any> {
   if (!profileRes.ok) {
     let errorDetails = "";
     try {
-      const errJson = await profileRes.json() as any;
-      errorDetails = errJson["Error Message"] || errJson.error || JSON.stringify(errJson);
+      const errJson = (await profileRes.json()) as any;
+      errorDetails =
+        errJson["Error Message"] || errJson.error || JSON.stringify(errJson);
     } catch (_) {
       try {
         errorDetails = await profileRes.text();
       } catch (__) {}
     }
     if (profileRes.status === 402) {
-      throw new Error(`FMP API Error (HTTP 402: Payment Required): The '${symbol}' profile or ETF endpoint is restricted under your current Financial Modeling Prep subscription tier.${errorDetails ? ' ' + errorDetails : ''}`);
+      throw new Error(
+        `FMP API Error (HTTP 402: Payment Required): The '${symbol}' profile or ETF endpoint is restricted under your current Financial Modeling Prep subscription tier.${errorDetails ? " " + errorDetails : ""}`,
+      );
     }
-    throw new Error(`Failed to fetch FMP profile (HTTP ${profileRes.status}${errorDetails ? ': ' + errorDetails : ''})`);
+    throw new Error(
+      `Failed to fetch FMP profile (HTTP ${profileRes.status}${errorDetails ? ": " + errorDetails : ""})`,
+    );
   }
-  const profileData = await profileRes.json() as any;
-  
+  const profileData = (await profileRes.json()) as any;
+
   if (profileData && profileData["Error Message"]) {
     throw new Error(`FMP API Error: ${profileData["Error Message"]}`);
   }
@@ -513,8 +674,9 @@ export async function fetchAndSaveFmpData(id: string): Promise<any> {
   }
 
   // 2. Fetch ETF details if applicable
-  const isEtf = profile.isEtf || profile.isFund || sec.type.toUpperCase() === "ETF";
-  
+  const isEtf =
+    profile.isEtf || profile.isFund || sec.type.toUpperCase() === "ETF";
+
   let sectorWeights: any[] = [];
   let countryWeights: any[] = [];
   let holdingsList: any[] = [];
@@ -526,14 +688,18 @@ export async function fetchAndSaveFmpData(id: string): Promise<any> {
       const sectorUrl = `${baseUrl}/stable/etf/sector-weightings?symbol=${cleanSymbol}&apikey=${apiKey}`;
       const res = await fetch(sectorUrl, { headers });
       if (res.ok) {
-        const data = await res.json() as any;
+        const data = (await res.json()) as any;
         if (data && data["Error Message"]) {
-          logger.warn(`FMP Sector Weightings API error for ${symbol}: ${data["Error Message"]}`);
+          logger.warn(
+            `FMP Sector Weightings API error for ${symbol}: ${data["Error Message"]}`,
+          );
         } else {
           sectorWeights = data as any[];
         }
       } else {
-        logger.warn(`FMP Sector Weightings fetch returned HTTP ${res.status} for ${symbol}`);
+        logger.warn(
+          `FMP Sector Weightings fetch returned HTTP ${res.status} for ${symbol}`,
+        );
       }
     } catch (e) {
       logger.warn(`FMP Sector Weightings fetch failed for ${symbol}: ${e}`);
@@ -544,14 +710,18 @@ export async function fetchAndSaveFmpData(id: string): Promise<any> {
       const countryUrl = `${baseUrl}/stable/etf/country-weightings?symbol=${cleanSymbol}&apikey=${apiKey}`;
       const res = await fetch(countryUrl, { headers });
       if (res.ok) {
-        const data = await res.json() as any;
+        const data = (await res.json()) as any;
         if (data && data["Error Message"]) {
-          logger.warn(`FMP Country Weightings API error for ${symbol}: ${data["Error Message"]}`);
+          logger.warn(
+            `FMP Country Weightings API error for ${symbol}: ${data["Error Message"]}`,
+          );
         } else {
           countryWeights = data as any[];
         }
       } else {
-        logger.warn(`FMP Country Weightings fetch returned HTTP ${res.status} for ${symbol}`);
+        logger.warn(
+          `FMP Country Weightings fetch returned HTTP ${res.status} for ${symbol}`,
+        );
       }
     } catch (e) {
       logger.warn(`FMP Country Weightings fetch failed for ${symbol}: ${e}`);
@@ -562,14 +732,18 @@ export async function fetchAndSaveFmpData(id: string): Promise<any> {
       const holdingsUrl = `${baseUrl}/stable/etf/holdings?symbol=${cleanSymbol}&apikey=${apiKey}`;
       const res = await fetch(holdingsUrl, { headers });
       if (res.ok) {
-        const data = await res.json() as any;
+        const data = (await res.json()) as any;
         if (data && data["Error Message"]) {
-          logger.warn(`FMP Holdings API error for ${symbol}: ${data["Error Message"]}`);
+          logger.warn(
+            `FMP Holdings API error for ${symbol}: ${data["Error Message"]}`,
+          );
         } else {
           holdingsList = data as any[];
         }
       } else {
-        logger.warn(`FMP Holdings fetch returned HTTP ${res.status} for ${symbol}`);
+        logger.warn(
+          `FMP Holdings fetch returned HTTP ${res.status} for ${symbol}`,
+        );
       }
     } catch (e) {
       logger.warn(`FMP Holdings fetch failed for ${symbol}: ${e}`);
@@ -584,9 +758,11 @@ export async function fetchAndSaveFmpData(id: string): Promise<any> {
         infoRes = await fetch(infoUrl2, { headers });
       }
       if (infoRes.ok) {
-        const infoData = await infoRes.json() as any;
+        const infoData = (await infoRes.json()) as any;
         if (infoData && infoData["Error Message"]) {
-          logger.warn(`FMP ETF Info API error for ${symbol}: ${infoData["Error Message"]}`);
+          logger.warn(
+            `FMP ETF Info API error for ${symbol}: ${infoData["Error Message"]}`,
+          );
         } else {
           const info = Array.isArray(infoData) ? infoData[0] : infoData;
           if (info && info.expenseRatio != null) {
@@ -606,7 +782,7 @@ export async function fetchAndSaveFmpData(id: string): Promise<any> {
 
   // 3. Map Allocations to assetCategories
   const allCats = await db.select().from(assetCategories);
-  const catMap = new Map(allCats.map(c => [c.name.toLowerCase(), c.id]));
+  const catMap = new Map(allCats.map((c) => [c.name.toLowerCase(), c.id]));
   const getCatId = (name: string) => catMap.get(name.toLowerCase()) || null;
 
   const canEqId = getCatId("Canadian Equity");
@@ -621,16 +797,16 @@ export async function fetchAndSaveFmpData(id: string): Promise<any> {
   function parseWeight(val: any): number {
     if (val == null) return 0;
     let num = 0;
-    if (typeof val === 'number') {
+    if (typeof val === "number") {
       num = val;
-    } else if (typeof val === 'string') {
-      num = parseFloat(val.replace('%', '').trim());
+    } else if (typeof val === "string") {
+      num = parseFloat(val.replace("%", "").trim());
     }
     if (isNaN(num)) return 0;
     return num / 100.0;
   }
 
-  const computedAllocations: { categoryId: string, weight: number }[] = [];
+  const computedAllocations: { categoryId: string; weight: number }[] = [];
 
   if (!isEtf) {
     let allocatedCatId = usEqId;
@@ -640,12 +816,26 @@ export async function fetchAndSaveFmpData(id: string): Promise<any> {
 
     if (industry.includes("reit") || sector.includes("real estate")) {
       allocatedCatId = reId || otherId;
-    } else if (industry.includes("cryptocurrency") || symbol.includes("BTC") || symbol.includes("ETH")) {
+    } else if (
+      industry.includes("cryptocurrency") ||
+      symbol.includes("BTC") ||
+      symbol.includes("ETH")
+    ) {
       allocatedCatId = cryptoId || otherId;
     } else {
-      if (symbol.endsWith(".TO") || symbol.endsWith(".V") || country === "ca" || country === "canada") {
+      if (
+        symbol.endsWith(".TO") ||
+        symbol.endsWith(".V") ||
+        country === "ca" ||
+        country === "canada"
+      ) {
         allocatedCatId = canEqId;
-      } else if (country === "us" || country === "united states" || profile.exchangeShortName === "NYSE" || profile.exchangeShortName === "NASDAQ") {
+      } else if (
+        country === "us" ||
+        country === "united states" ||
+        profile.exchangeShortName === "NYSE" ||
+        profile.exchangeShortName === "NASDAQ"
+      ) {
         allocatedCatId = usEqId;
       } else {
         allocatedCatId = intEqId;
@@ -660,9 +850,23 @@ export async function fetchAndSaveFmpData(id: string): Promise<any> {
     const fundDesc = (profile.description || "").toLowerCase();
     const fundIndustry = (profile.industry || "").toLowerCase();
 
-    const isBondEtf = 
-      (fundName.includes("bond") || fundName.includes("fixed income") || fundName.includes("treasury") || fundName.includes("aggregate") || fundDesc.includes("aggregate bond") || fundIndustry.includes("government bonds") || fundIndustry.includes("fixed income")) &&
-      !(fundName.includes("equity") || fundName.includes("stock") || fundName.includes("all-in-one") || fundName.includes("growth") || fundName.includes("balanced") || symbol === "VGRO.TO" || symbol === "XEQT.TO");
+    const isBondEtf =
+      (fundName.includes("bond") ||
+        fundName.includes("fixed income") ||
+        fundName.includes("treasury") ||
+        fundName.includes("aggregate") ||
+        fundDesc.includes("aggregate bond") ||
+        fundIndustry.includes("government bonds") ||
+        fundIndustry.includes("fixed income")) &&
+      !(
+        fundName.includes("equity") ||
+        fundName.includes("stock") ||
+        fundName.includes("all-in-one") ||
+        fundName.includes("growth") ||
+        fundName.includes("balanced") ||
+        symbol === "VGRO.TO" ||
+        symbol === "XEQT.TO"
+      );
 
     if (isBondEtf && fiId) {
       computedAllocations.push({ categoryId: fiId, weight: 1.0 });
@@ -670,16 +874,44 @@ export async function fetchAndSaveFmpData(id: string): Promise<any> {
       let fixedIncomeWeight = 0;
       let cashWeight = 0;
 
-      const bondKeywords = ["bond", "treasury", "deb", "note", "debt", "corp", "govt", "government", "fixed income", "vab.to", "zag.to", "xbb.to", "vbg.to", "vbu.to"];
-      const cashKeywords = ["cash", "money market", "savings", "cad", "usd", "eur", "cash equivalents", "cash & equivalents"];
+      const bondKeywords = [
+        "bond",
+        "treasury",
+        "deb",
+        "note",
+        "debt",
+        "corp",
+        "govt",
+        "government",
+        "fixed income",
+        "vab.to",
+        "zag.to",
+        "xbb.to",
+        "vbg.to",
+        "vbu.to",
+      ];
+      const cashKeywords = [
+        "cash",
+        "money market",
+        "savings",
+        "cad",
+        "usd",
+        "eur",
+        "cash equivalents",
+        "cash & equivalents",
+      ];
 
       for (const hold of holdingsList) {
         const holdName = (hold.name || "").toLowerCase();
         const holdSym = (hold.asset || "").toLowerCase();
         const w = parseWeight(hold.weightPercentage);
 
-        const isBondHolding = bondKeywords.some(kw => holdName.includes(kw) || holdSym.includes(kw));
-        const isCashHolding = cashKeywords.some(kw => holdName.includes(kw) || holdSym.includes(kw));
+        const isBondHolding = bondKeywords.some(
+          (kw) => holdName.includes(kw) || holdSym.includes(kw),
+        );
+        const isCashHolding = cashKeywords.some(
+          (kw) => holdName.includes(kw) || holdSym.includes(kw),
+        );
 
         if (isBondHolding) {
           fixedIncomeWeight += w;
@@ -715,54 +947,81 @@ export async function fetchAndSaveFmpData(id: string): Promise<any> {
         const usRatio = usWeight / totalCountry;
         const intlRatio = intlWeight / totalCountry;
 
-        if (canEqId && canRatio > 0) computedAllocations.push({ categoryId: canEqId, weight: Number((equityWeight * canRatio).toFixed(4)) });
-        if (usEqId && usRatio > 0) computedAllocations.push({ categoryId: usEqId, weight: Number((equityWeight * usRatio).toFixed(4)) });
-        if (intEqId && intlRatio > 0) computedAllocations.push({ categoryId: intEqId, weight: Number((equityWeight * intlRatio).toFixed(4)) });
+        if (canEqId && canRatio > 0)
+          computedAllocations.push({
+            categoryId: canEqId,
+            weight: Number((equityWeight * canRatio).toFixed(4)),
+          });
+        if (usEqId && usRatio > 0)
+          computedAllocations.push({
+            categoryId: usEqId,
+            weight: Number((equityWeight * usRatio).toFixed(4)),
+          });
+        if (intEqId && intlRatio > 0)
+          computedAllocations.push({
+            categoryId: intEqId,
+            weight: Number((equityWeight * intlRatio).toFixed(4)),
+          });
       } else {
         let fallbackEqId = usEqId;
         if (symbol.endsWith(".TO") || symbol.endsWith(".V")) {
           fallbackEqId = canEqId;
         }
         if (fallbackEqId) {
-          computedAllocations.push({ categoryId: fallbackEqId, weight: Number(equityWeight.toFixed(4)) });
+          computedAllocations.push({
+            categoryId: fallbackEqId,
+            weight: Number(equityWeight.toFixed(4)),
+          });
         }
       }
 
-      if (fiId && fixedIncomeWeight > 0) computedAllocations.push({ categoryId: fiId, weight: Number(fixedIncomeWeight.toFixed(4)) });
-      if (cashId && cashWeight > 0) computedAllocations.push({ categoryId: cashId, weight: Number(cashWeight.toFixed(4)) });
+      if (fiId && fixedIncomeWeight > 0)
+        computedAllocations.push({
+          categoryId: fiId,
+          weight: Number(fixedIncomeWeight.toFixed(4)),
+        });
+      if (cashId && cashWeight > 0)
+        computedAllocations.push({
+          categoryId: cashId,
+          weight: Number(cashWeight.toFixed(4)),
+        });
     }
   }
 
   // 4. Update Database
   const updateObj: any = {};
-  
+
   if (computedAllocations.length > 0) {
     updateObj.assetAllocations = JSON.stringify(computedAllocations);
   }
   if (sectorWeights.length > 0) {
     updateObj.sectorWeightings = JSON.stringify(
-      sectorWeights.map(sw => ({
+      sectorWeights.map((sw) => ({
         sector: sw.sector,
-        weight: parseWeight(sw.weightPercentage)
-      }))
+        weight: parseWeight(sw.weightPercentage),
+      })),
     );
   }
   if (countryWeights.length > 0) {
     updateObj.geographicWeightings = JSON.stringify(
-      countryWeights.map(cw => ({
+      countryWeights.map((cw) => ({
         country: cw.country,
-        weight: parseWeight(cw.weightPercentage)
-      }))
+        weight: parseWeight(cw.weightPercentage),
+      })),
     );
   }
-  const expenseRatio = profile.expenseRatio !== undefined ? profile.expenseRatio : profile.expense_ratio;
+  const expenseRatio =
+    profile.expenseRatio !== undefined
+      ? profile.expenseRatio
+      : profile.expense_ratio;
   if (etfMer !== null) {
     updateObj.mer = etfMer;
   } else if (expenseRatio != null) {
     const ratio = parseFloat(expenseRatio);
     updateObj.mer = ratio < 0.05 ? ratio * 100 : ratio;
   }
-  const lastDiv = profile.lastDividend !== undefined ? profile.lastDividend : profile.lastDiv;
+  const lastDiv =
+    profile.lastDividend !== undefined ? profile.lastDividend : profile.lastDiv;
   if (lastDiv != null && profile.price != null && profile.price > 0) {
     updateObj.yield = Number(((lastDiv / profile.price) * 100).toFixed(4));
   }
@@ -787,73 +1046,115 @@ export async function fetchAndSaveFmpData(id: string): Promise<any> {
 }
 
 // POST /securities/:id/update-allocation
-router.post("/securities/:id/update-allocation", async (req: AuthRequest, res) => {
-  const id = req.params.id as string;
-  try {
-    const sec = await db.select().from(securities).where(eq(securities.id, id)).get();
-    if (!sec) {
-      res.status(404).json({ error: "Security not found" });
-      return;
-    }
-    
-    // Attempt Yahoo Finance first (free and comprehensive for all international & Canadian tickers)
-    let updateSuccess = false;
+router.post(
+  "/securities/:id/update-allocation",
+  async (req: AuthRequest, res) => {
+    const id = req.params.id as string;
     try {
-      await fetchAndSaveYahooData(id);
-      updateSuccess = true;
-    } catch (yahooErr: any) {
-      logger.warn(`Yahoo data fetch failed for ${sec.symbol}: ${yahooErr.message}. Trying FMP...`);
-      try {
-        await fetchAndSaveFmpData(id);
-        updateSuccess = true;
-      } catch (fmpErr: any) {
-        throw new Error(`Could not update allocations from Yahoo Finance (${yahooErr.message}) or FMP (${fmpErr.message})`);
+      const sec = await db
+        .select()
+        .from(securities)
+        .where(eq(securities.id, id))
+        .get();
+      if (!sec) {
+        res.status(404).json({ error: "Security not found" });
+        return;
       }
+
+      // Attempt Yahoo Finance first (free and comprehensive for all international & Canadian tickers)
+      let updateSuccess = false;
+      try {
+        await fetchAndSaveYahooData(id);
+        updateSuccess = true;
+      } catch (yahooErr: any) {
+        logger.warn(
+          `Yahoo data fetch failed for ${sec.symbol}: ${yahooErr.message}. Trying FMP...`,
+        );
+        try {
+          await fetchAndSaveFmpData(id);
+          updateSuccess = true;
+        } catch (fmpErr: any) {
+          throw new Error(
+            `Could not update allocations from Yahoo Finance (${yahooErr.message}) or FMP (${fmpErr.message})`,
+          );
+        }
+      }
+
+      const updatedSec = await db
+        .select()
+        .from(securities)
+        .where(eq(securities.id, id))
+        .get();
+      res.json({
+        success: true,
+        name: updatedSec?.name,
+        assetAllocations: updatedSec?.assetAllocations
+          ? JSON.parse(updatedSec.assetAllocations)
+          : null,
+        mer: updatedSec?.mer,
+        yield: updatedSec?.yield,
+        summary: updatedSec?.summary,
+        sectorWeightings: updatedSec?.sectorWeightings
+          ? JSON.parse(updatedSec.sectorWeightings)
+          : null,
+        geographicWeightings: updatedSec?.geographicWeightings
+          ? JSON.parse(updatedSec.geographicWeightings)
+          : null,
+      });
+    } catch (err: any) {
+      logger.error(
+        { err, id },
+        "Error in POST /securities/:id/update-allocation",
+      );
+      res
+        .status(500)
+        .json({ error: err.message || "Failed to update allocation" });
     }
-    
-    const updatedSec = await db.select().from(securities).where(eq(securities.id, id)).get();
-    res.json({
-      success: true,
-      name: updatedSec?.name,
-      assetAllocations: updatedSec?.assetAllocations ? JSON.parse(updatedSec.assetAllocations) : null,
-      mer: updatedSec?.mer,
-      yield: updatedSec?.yield,
-      summary: updatedSec?.summary,
-      sectorWeightings: updatedSec?.sectorWeightings ? JSON.parse(updatedSec.sectorWeightings) : null,
-      geographicWeightings: updatedSec?.geographicWeightings ? JSON.parse(updatedSec.geographicWeightings) : null
-    });
-  } catch (err: any) {
-    logger.error({ err, id }, "Error in POST /securities/:id/update-allocation");
-    res.status(500).json({ error: err.message || "Failed to update allocation" });
-  }
-});
+  },
+);
 
 // POST /securities/merge
 router.post("/securities/merge", async (req: AuthRequest, res) => {
   const { sourceId, destinationId, nameOption, newName, newSymbol } = req.body;
   if (!sourceId || !destinationId) {
-    res.status(400).json({ error: "Source and destination security IDs are required" });
+    res
+      .status(400)
+      .json({ error: "Source and destination security IDs are required" });
     return;
   }
 
   try {
-    const srcSec = await db.select().from(securities).where(eq(securities.id, sourceId)).get();
-    const destSec = await db.select().from(securities).where(eq(securities.id, destinationId)).get();
+    const srcSec = await db
+      .select()
+      .from(securities)
+      .where(eq(securities.id, sourceId))
+      .get();
+    const destSec = await db
+      .select()
+      .from(securities)
+      .where(eq(securities.id, destinationId))
+      .get();
 
     if (!srcSec || !destSec) {
-      res.status(404).json({ error: "Source or destination security not found" });
+      res
+        .status(404)
+        .json({ error: "Source or destination security not found" });
       return;
     }
 
     let finalName = destSec.name;
     let finalSymbol = destSec.symbol;
 
-    if (nameOption === 'source') {
+    if (nameOption === "source") {
       finalName = srcSec.name;
       finalSymbol = srcSec.symbol;
-    } else if (nameOption === 'new') {
+    } else if (nameOption === "new") {
       if (!newName || !newSymbol) {
-        res.status(400).json({ error: "New name and symbol are required for nameOption 'new'" });
+        res
+          .status(400)
+          .json({
+            error: "New name and symbol are required for nameOption 'new'",
+          });
         return;
       }
       finalName = newName;
@@ -861,17 +1162,28 @@ router.post("/securities/merge", async (req: AuthRequest, res) => {
     }
 
     // Update destination security
-    await db.update(securities).set({ name: finalName, symbol: finalSymbol }).where(eq(securities.id, destinationId));
+    await db
+      .update(securities)
+      .set({ name: finalName, symbol: finalSymbol })
+      .where(eq(securities.id, destinationId));
 
     // Update transactions referencing source to destination
-    await db.update(transactions).set({ securityId: destinationId }).where(eq(transactions.securityId, sourceId));
+    await db
+      .update(transactions)
+      .set({ securityId: destinationId })
+      .where(eq(transactions.securityId, sourceId));
 
     // Delete source security
     await db.delete(securities).where(eq(securities.id, sourceId));
 
     // Clean up holdings and recalculate
-    const affectedTx = await db.select({ accountId: transactions.accountId }).from(transactions).where(eq(transactions.securityId, destinationId));
-    const affectedAccounts = Array.from(new Set(affectedTx.map(t => t.accountId)));
+    const affectedTx = await db
+      .select({ accountId: transactions.accountId })
+      .from(transactions)
+      .where(eq(transactions.securityId, destinationId));
+    const affectedAccounts = Array.from(
+      new Set(affectedTx.map((t) => t.accountId)),
+    );
 
     await db.delete(holdings).where(eq(holdings.securityId, sourceId));
     await db.delete(holdings).where(eq(holdings.securityId, destinationId));
@@ -883,116 +1195,329 @@ router.post("/securities/merge", async (req: AuthRequest, res) => {
   }
 });
 
-// POST /securities/:id/update-security-info
-router.post("/securities/:id/update-security-info", async (req: AuthRequest, res) => {
-  const id = req.params.id as string;
-  const { symbol, name, mer, yield: yld, summary, assetAllocations } = req.body;
-
-  if (!symbol || !symbol.trim()) {
-    res.status(400).json({ error: "Symbol is required" });
+// POST /categories/merge
+router.post("/categories/merge", async (req: AuthRequest, res) => {
+  const { sourceId, destinationId } = req.body;
+  if (!sourceId || !destinationId) {
+    res
+      .status(400)
+      .json({ error: "Source and destination category IDs are required" });
+    return;
+  }
+  if (sourceId === destinationId) {
+    res
+      .status(400)
+      .json({ error: "Source and destination categories must be different" });
     return;
   }
 
   try {
-    // 1. Get the current security
-    const currentSec = await db.select().from(securities).where(eq(securities.id, id)).get();
-    if (!currentSec) {
-      res.status(404).json({ error: "Security not found" });
+    const srcCat = await db
+      .select()
+      .from(expenseCategories)
+      .where(eq(expenseCategories.id, sourceId))
+      .get();
+    const destCat = await db
+      .select()
+      .from(expenseCategories)
+      .where(eq(expenseCategories.id, destinationId))
+      .get();
+
+    if (!srcCat || !destCat) {
+      res
+        .status(404)
+        .json({ error: "Source or destination category not found" });
       return;
     }
 
-    const newSymbol = symbol.trim().toUpperCase();
-    const newName = name?.trim() || currentSec.name;
-
-    // 2. Check if another security already has the new symbol
-    const existingSec = await db
-      .select()
-      .from(securities)
-      .where(and(eq(securities.symbol, newSymbol), ne(securities.id, id)))
-      .get();
-
-    let merged = false;
-    let finalSecurityId = id;
-
-    if (existingSec) {
-      // MERGE CASE
-      merged = true;
-      finalSecurityId = existingSec.id;
-
-      // Find all accounts affected by transactions referencing the old security
-      const oldTxs = await db.select({ accountId: transactions.accountId }).from(transactions).where(eq(transactions.securityId, id));
-      const affectedAccountIds = [...new Set(oldTxs.map(t => t.accountId))];
-
-      // Update all transactions referencing the old security to point to the existing security
-      await db.update(transactions)
-        .set({ securityId: existingSec.id })
-        .where(eq(transactions.securityId, id));
-
-      // Delete the holdings that refer to the old security
-      await db.delete(holdings).where(eq(holdings.securityId, id));
-
-      // Delete the old security record
-      await db.delete(securities).where(eq(securities.id, id));
-
-      // Update the existing security record with the new name, mer, yield, summary, allocations if provided
-      const updateObj: any = {};
-      if (newName) updateObj.name = newName;
-      if (mer !== undefined) updateObj.mer = mer;
-      if (yld !== undefined) updateObj.yield = yld;
-      if (summary !== undefined) updateObj.summary = summary;
-      if (assetAllocations !== undefined) updateObj.assetAllocations = assetAllocations;
-
-      if (Object.keys(updateObj).length > 0) {
-        await db.update(securities).set(updateObj).where(eq(securities.id, existingSec.id));
-      }
-
-      // Recalculate holdings for all affected accounts to ensure averages, shares etc. are updated
-      await Promise.all(affectedAccountIds.map(accId => recalculateAccountHoldings(accId)));
-    } else {
-      // STANDARD RENAME / UPDATE CASE
-      const updateObj: any = {
-        symbol: newSymbol,
-        name: newName,
-        mer: mer !== undefined ? mer : null,
-        yield: yld !== undefined ? yld : null,
-        summary: summary !== undefined ? summary : null,
-        assetAllocations: assetAllocations !== undefined ? assetAllocations : null
-      };
-
-      await db.update(securities).set(updateObj).where(eq(securities.id, id));
-
-      // Recalculate holdings for any accounts that hold this security to make sure names, symbols and totals sync up properly.
-      const affectedTxs = await db.select({ accountId: transactions.accountId }).from(transactions).where(eq(transactions.securityId, id));
-      const affectedAccountIds = [...new Set(affectedTxs.map(t => t.accountId))];
-      await Promise.all(affectedAccountIds.map(accId => recalculateAccountHoldings(accId)));
+    if (srcCat.isSystem) {
+      res
+        .status(400)
+        .json({
+          error: "System categories cannot be merged as a source category",
+        });
+      return;
     }
 
-    const finalSec = await db.select().from(securities).where(eq(securities.id, finalSecurityId)).get();
-    res.json({
-      success: true,
-      merged,
-      security: finalSec
+    // Wrap in SQLite transaction
+    const result = await db.transaction(async (txClient) => {
+      // 1. Update ledger transactions
+      const updatedLedgerTx = await txClient
+        .update(ledgerTransactions)
+        .set({ categoryId: destinationId })
+        .where(eq(ledgerTransactions.categoryId, sourceId))
+        .returning({ id: ledgerTransactions.id });
+
+      // 2. Update ledger splits
+      const updatedSplits = await txClient
+        .update(ledgerSplits)
+        .set({ categoryId: destinationId })
+        .where(eq(ledgerSplits.categoryId, sourceId))
+        .returning({ id: ledgerSplits.id });
+
+      // 3. Update investment transactions
+      const updatedTx = await txClient
+        .update(transactions)
+        .set({ categoryId: destinationId })
+        .where(eq(transactions.categoryId, sourceId))
+        .returning({ id: transactions.id });
+
+      // 4. Update auto-category rules
+      const updatedRules = await txClient
+        .update(autoCategoryRules)
+        .set({ assignCategoryId: destinationId })
+        .where(eq(autoCategoryRules.assignCategoryId, sourceId))
+        .returning({ id: autoCategoryRules.id });
+
+      // 5. Update recurring transactions
+      const updatedRecurring = await txClient
+        .update(ledgerRecurringTransactions)
+        .set({ categoryId: destinationId })
+        .where(eq(ledgerRecurringTransactions.categoryId, sourceId))
+        .returning({ id: ledgerRecurringTransactions.id });
+
+      // Also update any recurring transactions with splits JSON
+      const allRecurringWithSplits = await txClient
+        .select()
+        .from(ledgerRecurringTransactions)
+        .all();
+
+      for (const rec of allRecurringWithSplits) {
+        if (rec.splits && rec.splits.includes(sourceId)) {
+          try {
+            const splitsArr = JSON.parse(rec.splits);
+            let modified = false;
+            for (const s of splitsArr) {
+              if (s.categoryId === sourceId) {
+                s.categoryId = destinationId;
+                modified = true;
+              }
+            }
+            if (modified) {
+              await txClient
+                .update(ledgerRecurringTransactions)
+                .set({ splits: JSON.stringify(splitsArr) })
+                .where(eq(ledgerRecurringTransactions.id, rec.id));
+            }
+          } catch {
+            // Ignore parse errors on splits
+          }
+        }
+      }
+
+      // 6. Delete source category
+      await txClient
+        .delete(expenseCategories)
+        .where(eq(expenseCategories.id, sourceId));
+
+      // 7. Record in audit trail
+      await txClient.insert(auditTrail).values({
+        id: crypto.randomUUID(),
+        timestamp: new Date().toISOString(),
+        userId: req.user?.id || "anonymous",
+        action: "merge_categories",
+        tableName: "expense_categories",
+        recordId: destinationId,
+        oldData: JSON.stringify(srcCat),
+        newData: JSON.stringify({
+          mergedInto: destCat,
+          affectedCounts: {
+            ledgerTransactions: updatedLedgerTx.length,
+            ledgerSplits: updatedSplits.length,
+            transactions: updatedTx.length,
+            rules: updatedRules.length,
+            recurring: updatedRecurring.length,
+          },
+        }),
+      });
+
+      return {
+        success: true,
+        sourceCategory: srcCat,
+        destinationCategory: destCat,
+        affectedCounts: {
+          ledgerTransactions: updatedLedgerTx.length,
+          ledgerSplits: updatedSplits.length,
+          transactions: updatedTx.length,
+          rules: updatedRules.length,
+          recurring: updatedRecurring.length,
+          total:
+            updatedLedgerTx.length +
+            updatedSplits.length +
+            updatedTx.length +
+            updatedRules.length +
+            updatedRecurring.length,
+        },
+      };
     });
+
+    res.json(result);
   } catch (err: any) {
-    logger.error(err, "POST /securities/:id/update-security-info failed");
-    res.status(500).json({ error: "Internal Server Error" });
+    logger.error(err, "POST /categories/merge failed");
+    res
+      .status(500)
+      .json({ error: err.message || "Failed to merge categories" });
   }
 });
+
+// POST /securities/:id/update-security-info
+router.post(
+  "/securities/:id/update-security-info",
+  async (req: AuthRequest, res) => {
+    const id = req.params.id as string;
+    const {
+      symbol,
+      name,
+      mer,
+      yield: yld,
+      summary,
+      assetAllocations,
+    } = req.body;
+
+    if (!symbol || !symbol.trim()) {
+      res.status(400).json({ error: "Symbol is required" });
+      return;
+    }
+
+    try {
+      // 1. Get the current security
+      const currentSec = await db
+        .select()
+        .from(securities)
+        .where(eq(securities.id, id))
+        .get();
+      if (!currentSec) {
+        res.status(404).json({ error: "Security not found" });
+        return;
+      }
+
+      const newSymbol = symbol.trim().toUpperCase();
+      const newName = name?.trim() || currentSec.name;
+
+      // 2. Check if another security already has the new symbol
+      const existingSec = await db
+        .select()
+        .from(securities)
+        .where(and(eq(securities.symbol, newSymbol), ne(securities.id, id)))
+        .get();
+
+      let merged = false;
+      let finalSecurityId = id;
+
+      if (existingSec) {
+        // MERGE CASE
+        merged = true;
+        finalSecurityId = existingSec.id;
+
+        // Find all accounts affected by transactions referencing the old security
+        const oldTxs = await db
+          .select({ accountId: transactions.accountId })
+          .from(transactions)
+          .where(eq(transactions.securityId, id));
+        const affectedAccountIds = [...new Set(oldTxs.map((t) => t.accountId))];
+
+        // Update all transactions referencing the old security to point to the existing security
+        await db
+          .update(transactions)
+          .set({ securityId: existingSec.id })
+          .where(eq(transactions.securityId, id));
+
+        // Delete the holdings that refer to the old security
+        await db.delete(holdings).where(eq(holdings.securityId, id));
+
+        // Delete the old security record
+        await db.delete(securities).where(eq(securities.id, id));
+
+        // Update the existing security record with the new name, mer, yield, summary, allocations if provided
+        const updateObj: any = {};
+        if (newName) updateObj.name = newName;
+        if (mer !== undefined) updateObj.mer = mer;
+        if (yld !== undefined) updateObj.yield = yld;
+        if (summary !== undefined) updateObj.summary = summary;
+        if (assetAllocations !== undefined)
+          updateObj.assetAllocations = assetAllocations;
+
+        if (Object.keys(updateObj).length > 0) {
+          await db
+            .update(securities)
+            .set(updateObj)
+            .where(eq(securities.id, existingSec.id));
+        }
+
+        // Recalculate holdings for all affected accounts to ensure averages, shares etc. are updated
+        await Promise.all(
+          affectedAccountIds.map((accId) => recalculateAccountHoldings(accId)),
+        );
+      } else {
+        // STANDARD RENAME / UPDATE CASE
+        const updateObj: any = {
+          symbol: newSymbol,
+          name: newName,
+          mer: mer !== undefined ? mer : null,
+          yield: yld !== undefined ? yld : null,
+          summary: summary !== undefined ? summary : null,
+          assetAllocations:
+            assetAllocations !== undefined ? assetAllocations : null,
+        };
+
+        await db.update(securities).set(updateObj).where(eq(securities.id, id));
+
+        // Recalculate holdings for any accounts that hold this security to make sure names, symbols and totals sync up properly.
+        const affectedTxs = await db
+          .select({ accountId: transactions.accountId })
+          .from(transactions)
+          .where(eq(transactions.securityId, id));
+        const affectedAccountIds = [
+          ...new Set(affectedTxs.map((t) => t.accountId)),
+        ];
+        await Promise.all(
+          affectedAccountIds.map((accId) => recalculateAccountHoldings(accId)),
+        );
+      }
+
+      const finalSec = await db
+        .select()
+        .from(securities)
+        .where(eq(securities.id, finalSecurityId))
+        .get();
+      res.json({
+        success: true,
+        merged,
+        security: finalSec,
+      });
+    } catch (err: any) {
+      logger.error(err, "POST /securities/:id/update-security-info failed");
+      res.status(500).json({ error: "Internal Server Error" });
+    }
+  },
+);
 
 // GET /securities/:id/fmp-raw-data
 router.get("/securities/:id/fmp-raw-data", async (req: AuthRequest, res) => {
   const id = req.params.id as string;
   const endpoint = req.query.endpoint as string;
-  
+
   try {
-    const sec = await db.select().from(securities).where(eq(securities.id, id)).get();
+    const sec = await db
+      .select()
+      .from(securities)
+      .where(eq(securities.id, id))
+      .get();
     if (!sec) {
       res.status(404).json({ error: "Security not found" });
       return;
     }
 
-    const settings = await db.select().from(appSettings).where(eq(appSettings.id, "default")).get();
-    const baseUrl = (settings?.fmpBaseUrl || "https://financialmodelingprep.com").trim().replace(/\/$/, "");
+    const settings = await db
+      .select()
+      .from(appSettings)
+      .where(eq(appSettings.id, "default"))
+      .get();
+    const baseUrl = (
+      settings?.fmpBaseUrl || "https://financialmodelingprep.com"
+    )
+      .trim()
+      .replace(/\/$/, "");
     const apiKey = settings?.fmpApiKey?.trim();
 
     if (!apiKey) {
@@ -1020,21 +1545,21 @@ router.get("/securities/:id/fmp-raw-data", async (req: AuthRequest, res) => {
 
     const fmpRes = await fetch(url, {
       headers: {
-        "apikey": apiKey,
-        "User-Agent": "Finney/1.0"
-      }
+        apikey: apiKey,
+        "User-Agent": "Finney/1.0",
+      },
     });
     if (!fmpRes.ok) {
       if (endpoint === "info") {
         const fallbackUrl = `${baseUrl}/api/v4/etf-info?symbol=${cleanSymbol}&apikey=${apiKey}`;
         const fallbackRes = await fetch(fallbackUrl, {
           headers: {
-            "apikey": apiKey,
-            "User-Agent": "Finney/1.0"
-          }
+            apikey: apiKey,
+            "User-Agent": "Finney/1.0",
+          },
         });
         if (fallbackRes.ok) {
-          const data = await fallbackRes.json() as any;
+          const data = (await fallbackRes.json()) as any;
           if (data && data["Error Message"]) {
             res.status(400).json({ error: data["Error Message"] });
             return;
@@ -1043,27 +1568,32 @@ router.get("/securities/:id/fmp-raw-data", async (req: AuthRequest, res) => {
           return;
         }
       }
-      
+
       let errorDetails = "";
       try {
-        const errJson = await fmpRes.json() as any;
-        errorDetails = errJson["Error Message"] || errJson.error || JSON.stringify(errJson);
+        const errJson = (await fmpRes.json()) as any;
+        errorDetails =
+          errJson["Error Message"] || errJson.error || JSON.stringify(errJson);
       } catch (_) {
         try {
           errorDetails = await fmpRes.text();
         } catch (__) {}
       }
       if (fmpRes.status === 402) {
-        res.status(402).json({ 
-          error: `FMP API returned HTTP 402 (Payment Required): The '${endpoint}' endpoint or symbol '${sec.symbol}' is restricted under your current Financial Modeling Prep subscription tier.${errorDetails ? ' ' + errorDetails : ''}` 
+        res.status(402).json({
+          error: `FMP API returned HTTP 402 (Payment Required): The '${endpoint}' endpoint or symbol '${sec.symbol}' is restricted under your current Financial Modeling Prep subscription tier.${errorDetails ? " " + errorDetails : ""}`,
         });
         return;
       }
-      res.status(fmpRes.status).json({ error: `FMP API returned HTTP ${fmpRes.status}${errorDetails ? ': ' + errorDetails : ''}` });
+      res
+        .status(fmpRes.status)
+        .json({
+          error: `FMP API returned HTTP ${fmpRes.status}${errorDetails ? ": " + errorDetails : ""}`,
+        });
       return;
     }
 
-    const data = await fmpRes.json() as any;
+    const data = (await fmpRes.json()) as any;
     if (data && data["Error Message"]) {
       res.status(400).json({ error: data["Error Message"] });
       return;
@@ -1078,8 +1608,18 @@ router.get("/securities/:id/fmp-raw-data", async (req: AuthRequest, res) => {
 // POST /finance/test-fmp-connection
 router.post("/finance/test-fmp-connection", async (req: AuthRequest, res) => {
   try {
-    const settings = await db.select().from(appSettings).where(eq(appSettings.id, "default")).get();
-    const baseUrl = (req.body.baseUrl || settings?.fmpBaseUrl || "https://financialmodelingprep.com").trim().replace(/\/$/, "");
+    const settings = await db
+      .select()
+      .from(appSettings)
+      .where(eq(appSettings.id, "default"))
+      .get();
+    const baseUrl = (
+      req.body.baseUrl ||
+      settings?.fmpBaseUrl ||
+      "https://financialmodelingprep.com"
+    )
+      .trim()
+      .replace(/\/$/, "");
     const apiKey = (req.body.apiKey || settings?.fmpApiKey || "").trim();
 
     if (!apiKey) {
@@ -1092,9 +1632,9 @@ router.post("/finance/test-fmp-connection", async (req: AuthRequest, res) => {
 
     const response = await fetch(url, {
       headers: {
-        "apikey": apiKey,
-        "User-Agent": "Finney/1.0"
-      }
+        apikey: apiKey,
+        "User-Agent": "Finney/1.0",
+      },
     });
 
     let body: any = null;
@@ -1113,8 +1653,8 @@ router.post("/finance/test-fmp-connection", async (req: AuthRequest, res) => {
         res.status(402).json({
           status: 402,
           success: false,
-          error: `HTTP 402 Payment Required: FMP restricted '${testSymbol}'. ${errorMsg || 'This endpoint/ticker requires a paid plan.'}`,
-          details: errorMsg
+          error: `HTTP 402 Payment Required: FMP restricted '${testSymbol}'. ${errorMsg || "This endpoint/ticker requires a paid plan."}`,
+          details: errorMsg,
         });
         return;
       }
@@ -1122,7 +1662,7 @@ router.post("/finance/test-fmp-connection", async (req: AuthRequest, res) => {
         status: response.status,
         success: false,
         error: `FMP API returned HTTP ${response.status}: ${errorMsg || response.statusText}`,
-        details: errorMsg
+        details: errorMsg,
       });
       return;
     }
@@ -1132,7 +1672,7 @@ router.post("/finance/test-fmp-connection", async (req: AuthRequest, res) => {
         status: 400,
         success: false,
         error: `FMP API Error: ${body["Error Message"]}`,
-        details: body["Error Message"]
+        details: body["Error Message"],
       });
       return;
     }
@@ -1141,52 +1681,80 @@ router.post("/finance/test-fmp-connection", async (req: AuthRequest, res) => {
     res.json({
       status: 200,
       success: true,
-      message: `Successfully connected to FMP API! Profile fetched for ${testSymbol} (${profile?.companyName || profile?.symbol || 'OK'}).`,
-      profile
+      message: `Successfully connected to FMP API! Profile fetched for ${testSymbol} (${profile?.companyName || profile?.symbol || "OK"}).`,
+      profile,
     });
   } catch (err: any) {
     logger.error({ err }, "Error testing FMP connection");
-    res.status(500).json({ error: err.message || "Failed to test FMP connection" });
+    res
+      .status(500)
+      .json({ error: err.message || "Failed to test FMP connection" });
   }
 });
 
 // GET /securities/:id/cached-profile (deprecated, return empty page with explanation)
 router.get("/securities/:id/cached-profile", async (req: AuthRequest, res) => {
   res.setHeader("Content-Type", "text/html");
-  res.send("<html><body><h3>FMP API mode is active</h3><p>Flat-file HTML caching has been disabled in favor of dynamic FMP components.</p></body></html>");
+  res.send(
+    "<html><body><h3>FMP API mode is active</h3><p>Flat-file HTML caching has been disabled in favor of dynamic FMP components.</p></body></html>",
+  );
 });
 
 // POST /securities/:id/refresh-profile-cache (legacy endpoint redirect)
-router.post("/securities/:id/refresh-profile-cache", async (req: AuthRequest, res) => {
-  const id = req.params.id as string;
-  try {
-    await fetchAndSaveFmpData(id);
-    res.json({ success: true });
-  } catch (err: any) {
-    logger.error({ err, id }, "Error in POST /securities/:id/refresh-profile-cache");
-    const is402 = err.message?.includes("402") || err.message?.includes("Payment Required");
-    res.status(is402 ? 402 : 500).json({ error: err.message || "Internal Server Error" });
-  }
-});
+router.post(
+  "/securities/:id/refresh-profile-cache",
+  async (req: AuthRequest, res) => {
+    const id = req.params.id as string;
+    try {
+      await fetchAndSaveFmpData(id);
+      res.json({ success: true });
+    } catch (err: any) {
+      logger.error(
+        { err, id },
+        "Error in POST /securities/:id/refresh-profile-cache",
+      );
+      const is402 =
+        err.message?.includes("402") ||
+        err.message?.includes("Payment Required");
+      res
+        .status(is402 ? 402 : 500)
+        .json({ error: err.message || "Internal Server Error" });
+    }
+  },
+);
 
 // POST /securities/:id/refresh-fmp-data
-router.post("/securities/:id/refresh-fmp-data", async (req: AuthRequest, res) => {
-  const id = req.params.id as string;
-  try {
-    await fetchAndSaveFmpData(id);
-    res.json({ success: true });
-  } catch (err: any) {
-    logger.error({ err, id }, "Error in POST /securities/:id/refresh-fmp-data");
-    const is402 = err.message?.includes("402") || err.message?.includes("Payment Required");
-    res.status(is402 ? 402 : 500).json({ error: err.message || "Internal Server Error" });
-  }
-});
+router.post(
+  "/securities/:id/refresh-fmp-data",
+  async (req: AuthRequest, res) => {
+    const id = req.params.id as string;
+    try {
+      await fetchAndSaveFmpData(id);
+      res.json({ success: true });
+    } catch (err: any) {
+      logger.error(
+        { err, id },
+        "Error in POST /securities/:id/refresh-fmp-data",
+      );
+      const is402 =
+        err.message?.includes("402") ||
+        err.message?.includes("Payment Required");
+      res
+        .status(is402 ? 402 : 500)
+        .json({ error: err.message || "Internal Server Error" });
+    }
+  },
+);
 
 // GET /securities/:id/yahoo-raw-data
 router.get("/securities/:id/yahoo-raw-data", async (req: AuthRequest, res) => {
   const id = req.params.id as string;
   try {
-    const sec = await db.select().from(securities).where(eq(securities.id, id)).get();
+    const sec = await db
+      .select()
+      .from(securities)
+      .where(eq(securities.id, id))
+      .get();
     if (!sec) {
       res.status(404).json({ error: "Security not found" });
       return;
@@ -1196,14 +1764,14 @@ router.get("/securities/:id/yahoo-raw-data", async (req: AuthRequest, res) => {
 
     const data = await yahooFinance.quoteSummary(cleanSymbol, {
       modules: [
-        'summaryDetail',
-        'assetProfile',
-        'defaultKeyStatistics',
-        'topHoldings',
-        'fundProfile',
-        'fundPerformance',
-        'price'
-      ]
+        "summaryDetail",
+        "assetProfile",
+        "defaultKeyStatistics",
+        "topHoldings",
+        "fundProfile",
+        "fundPerformance",
+        "price",
+      ],
     });
     res.json(data);
   } catch (err: any) {
@@ -1213,19 +1781,29 @@ router.get("/securities/:id/yahoo-raw-data", async (req: AuthRequest, res) => {
 });
 
 // POST /securities/:id/refresh-yahoo-data
-router.post("/securities/:id/refresh-yahoo-data", async (req: AuthRequest, res) => {
-  const id = req.params.id as string;
-  try {
-    await fetchAndSaveYahooData(id);
-    res.json({ success: true });
-  } catch (err: any) {
-    logger.error({ err, id }, "Error in POST /securities/:id/refresh-yahoo-data");
-    res.status(500).json({ error: "Internal Server Error" });
-  }
-});
+router.post(
+  "/securities/:id/refresh-yahoo-data",
+  async (req: AuthRequest, res) => {
+    const id = req.params.id as string;
+    try {
+      await fetchAndSaveYahooData(id);
+      res.json({ success: true });
+    } catch (err: any) {
+      logger.error(
+        { err, id },
+        "Error in POST /securities/:id/refresh-yahoo-data",
+      );
+      res.status(500).json({ error: "Internal Server Error" });
+    }
+  },
+);
 
 export async function fetchAndSaveYahooData(id: string): Promise<any> {
-  const sec = await db.select().from(securities).where(eq(securities.id, id)).get();
+  const sec = await db
+    .select()
+    .from(securities)
+    .where(eq(securities.id, id))
+    .get();
   if (!sec) {
     throw new Error("Security not found");
   }
@@ -1235,29 +1813,29 @@ export async function fetchAndSaveYahooData(id: string): Promise<any> {
 
   let data: any = null;
   const candidateSymbols = [cleanSymbol];
-  if (cleanSymbol.endsWith('.TO')) {
-    candidateSymbols.push(cleanSymbol.replace(/\.TO$/, '.NE'));
-    candidateSymbols.push(cleanSymbol.replace(/\.TO$/, '.V'));
-    candidateSymbols.push(cleanSymbol.replace(/\.TO$/, ''));
-  } else if (cleanSymbol.endsWith('.NE')) {
-    candidateSymbols.push(cleanSymbol.replace(/\.NE$/, '.TO'));
-  } else if (!cleanSymbol.includes('.')) {
-    candidateSymbols.push(cleanSymbol + '.TO');
-    candidateSymbols.push(cleanSymbol + '.NE');
-    candidateSymbols.push(cleanSymbol + '.V');
+  if (cleanSymbol.endsWith(".TO")) {
+    candidateSymbols.push(cleanSymbol.replace(/\.TO$/, ".NE"));
+    candidateSymbols.push(cleanSymbol.replace(/\.TO$/, ".V"));
+    candidateSymbols.push(cleanSymbol.replace(/\.TO$/, ""));
+  } else if (cleanSymbol.endsWith(".NE")) {
+    candidateSymbols.push(cleanSymbol.replace(/\.NE$/, ".TO"));
+  } else if (!cleanSymbol.includes(".")) {
+    candidateSymbols.push(cleanSymbol + ".TO");
+    candidateSymbols.push(cleanSymbol + ".NE");
+    candidateSymbols.push(cleanSymbol + ".V");
   }
 
   for (const sym of candidateSymbols) {
     try {
       data = await yahooFinance.quoteSummary(sym, {
         modules: [
-          'summaryDetail',
-          'assetProfile',
-          'defaultKeyStatistics',
-          'topHoldings',
-          'fundProfile',
-          'price'
-        ]
+          "summaryDetail",
+          "assetProfile",
+          "defaultKeyStatistics",
+          "topHoldings",
+          "fundProfile",
+          "price",
+        ],
       });
       if (data && (data.price || data.topHoldings || data.summaryDetail)) {
         break;
@@ -1271,27 +1849,37 @@ export async function fetchAndSaveYahooData(id: string): Promise<any> {
     throw new Error(`Yahoo Finance data not found for ${cleanSymbol}`);
   }
 
-  const isEtf = data.fundProfile?.legalType === "Exchange Traded Fund" || sec.type.toUpperCase() === "ETF";
+  const isEtf =
+    data.fundProfile?.legalType === "Exchange Traded Fund" ||
+    sec.type.toUpperCase() === "ETF";
 
   let mer: number | null = null;
-  const rawMer = data.defaultKeyStatistics?.expenseRatio ?? data.fundProfile?.feesExpensesInvestment?.annualReportExpenseRatio;
+  const rawMer =
+    data.defaultKeyStatistics?.expenseRatio ??
+    data.fundProfile?.feesExpensesInvestment?.annualReportExpenseRatio;
   if (rawMer != null) {
     mer = Number((rawMer * 100).toFixed(4));
   }
 
   let yld: number | null = null;
-  const rawYield = data.summaryDetail?.yield ?? data.summaryDetail?.dividendYield ?? data.defaultKeyStatistics?.yield;
+  const rawYield =
+    data.summaryDetail?.yield ??
+    data.summaryDetail?.dividendYield ??
+    data.defaultKeyStatistics?.yield;
   if (rawYield != null) {
     yld = Number((rawYield * 100).toFixed(4));
   }
 
   const name = data.price?.longName || data.price?.shortName || sec.name;
-  const summary = data.assetProfile?.longBusinessSummary || data.assetProfile?.description || sec.summary;
+  const summary =
+    data.assetProfile?.longBusinessSummary ||
+    data.assetProfile?.description ||
+    sec.summary;
   const homepageUrl = data.assetProfile?.website || sec.homepageUrl;
 
   const computedAllocations: any[] = [];
   const allCats = await db.select().from(assetCategories);
-  const catMap = new Map(allCats.map(c => [c.name.toLowerCase(), c.id]));
+  const catMap = new Map(allCats.map((c) => [c.name.toLowerCase(), c.id]));
 
   const canEqId = catMap.get("canadian equity");
   const usEqId = catMap.get("us equity");
@@ -1393,7 +1981,11 @@ export async function fetchAndSaveYahooData(id: string): Promise<any> {
       } else if (isIntl) {
         intlWeight += weight;
       } else {
-        if (symStr.endsWith(".to") || symStr.endsWith(".v") || symStr.endsWith(".ne")) {
+        if (
+          symStr.endsWith(".to") ||
+          symStr.endsWith(".v") ||
+          symStr.endsWith(".ne")
+        ) {
           canadaWeight += weight;
         } else {
           usWeight += weight;
@@ -1407,26 +1999,60 @@ export async function fetchAndSaveYahooData(id: string): Promise<any> {
       const usRatio = usWeight / totalCountry;
       const intlRatio = intlWeight / totalCountry;
 
-      if (canEqId && canRatio > 0) computedAllocations.push({ categoryId: canEqId, weight: Number((equityWeight * canRatio).toFixed(4)) });
-      if (usEqId && usRatio > 0) computedAllocations.push({ categoryId: usEqId, weight: Number((equityWeight * usRatio).toFixed(4)) });
-      if (intEqId && intlRatio > 0) computedAllocations.push({ categoryId: intEqId, weight: Number((equityWeight * intlRatio).toFixed(4)) });
+      if (canEqId && canRatio > 0)
+        computedAllocations.push({
+          categoryId: canEqId,
+          weight: Number((equityWeight * canRatio).toFixed(4)),
+        });
+      if (usEqId && usRatio > 0)
+        computedAllocations.push({
+          categoryId: usEqId,
+          weight: Number((equityWeight * usRatio).toFixed(4)),
+        });
+      if (intEqId && intlRatio > 0)
+        computedAllocations.push({
+          categoryId: intEqId,
+          weight: Number((equityWeight * intlRatio).toFixed(4)),
+        });
     } else {
       let fallbackEqId = usEqId;
-      if (cleanSymbol.endsWith(".TO") || cleanSymbol.endsWith(".V") || cleanSymbol.endsWith(".NE")) {
+      if (
+        cleanSymbol.endsWith(".TO") ||
+        cleanSymbol.endsWith(".V") ||
+        cleanSymbol.endsWith(".NE")
+      ) {
         fallbackEqId = canEqId;
       }
       if (fallbackEqId) {
-        computedAllocations.push({ categoryId: fallbackEqId, weight: Number(equityWeight.toFixed(4)) });
+        computedAllocations.push({
+          categoryId: fallbackEqId,
+          weight: Number(equityWeight.toFixed(4)),
+        });
       }
     }
 
-    if (fiId && fixedIncomeWeight > 0) computedAllocations.push({ categoryId: fiId, weight: Number(fixedIncomeWeight.toFixed(4)) });
-    if (cashId && cashWeight > 0) computedAllocations.push({ categoryId: cashId, weight: Number(cashWeight.toFixed(4)) });
+    if (fiId && fixedIncomeWeight > 0)
+      computedAllocations.push({
+        categoryId: fiId,
+        weight: Number(fixedIncomeWeight.toFixed(4)),
+      });
+    if (cashId && cashWeight > 0)
+      computedAllocations.push({
+        categoryId: cashId,
+        weight: Number(cashWeight.toFixed(4)),
+      });
   } else {
     let categoryId = usEqId;
-    if (cleanSymbol.endsWith(".TO") || cleanSymbol.endsWith(".V") || cleanSymbol.endsWith(".NE")) {
+    if (
+      cleanSymbol.endsWith(".TO") ||
+      cleanSymbol.endsWith(".V") ||
+      cleanSymbol.endsWith(".NE")
+    ) {
       categoryId = canEqId;
-    } else if (data.price?.exchange === "PNK" || data.price?.exchange === "LSE") {
+    } else if (
+      data.price?.exchange === "PNK" ||
+      data.price?.exchange === "LSE"
+    ) {
       categoryId = intEqId;
     }
     if (categoryId) {
@@ -1441,11 +2067,11 @@ export async function fetchAndSaveYahooData(id: string): Promise<any> {
     if (entry) {
       const [key, val] = entry;
       const readableName = key
-        .replace(/_/g, ' ')
-        .replace(/\b\w/g, c => c.toUpperCase());
+        .replace(/_/g, " ")
+        .replace(/\b\w/g, (c) => c.toUpperCase());
       sectorWeightings.push({
         sector: readableName,
-        weight: Number((Number(val) * 100).toFixed(4))
+        weight: Number((Number(val) * 100).toFixed(4)),
       });
     }
   }
@@ -1453,8 +2079,10 @@ export async function fetchAndSaveYahooData(id: string): Promise<any> {
   const currency = data.price?.currency;
 
   const updateObj: any = {};
-  if (computedAllocations.length > 0) updateObj.assetAllocations = JSON.stringify(computedAllocations);
-  if (sectorWeightings.length > 0) updateObj.sectorWeightings = JSON.stringify(sectorWeightings);
+  if (computedAllocations.length > 0)
+    updateObj.assetAllocations = JSON.stringify(computedAllocations);
+  if (sectorWeightings.length > 0)
+    updateObj.sectorWeightings = JSON.stringify(sectorWeightings);
   updateObj.geographicWeightings = null;
   if (mer !== null) updateObj.mer = mer;
   if (yld !== null) updateObj.yield = yld;
@@ -1480,15 +2108,25 @@ export async function runStartupProfileCaching() {
 
     if (activeSecuritiesList.length === 0) return;
 
-    logger.info(`Starting background security profile caching check for ${activeSecuritiesList.length} active holdings...`);
-    
-    const settings = await db.select().from(appSettings).where(eq(appSettings.id, "default")).get();
+    logger.info(
+      `Starting background security profile caching check for ${activeSecuritiesList.length} active holdings...`,
+    );
+
+    const settings = await db
+      .select()
+      .from(appSettings)
+      .where(eq(appSettings.id, "default"))
+      .get();
     const apiKey = settings?.fmpApiKey?.trim();
 
     // Refresh if needed, i.e. if the security details are missing allocations or summary
     for (const sec of activeSecuritiesList) {
       try {
-        const fullSec = await db.select().from(securities).where(eq(securities.id, sec.id)).get();
+        const fullSec = await db
+          .select()
+          .from(securities)
+          .where(eq(securities.id, sec.id))
+          .get();
         if (fullSec && (!fullSec.assetAllocations || !fullSec.summary)) {
           let fetched = false;
           if (apiKey) {
@@ -1496,7 +2134,9 @@ export async function runStartupProfileCaching() {
               await fetchAndSaveFmpData(sec.id);
               fetched = true;
             } catch (fmpErr: any) {
-              logger.warn(`FMP startup fetch failed for ${fullSec.symbol} (${fmpErr.message}). Falling back to Yahoo Finance...`);
+              logger.warn(
+                `FMP startup fetch failed for ${fullSec.symbol} (${fmpErr.message}). Falling back to Yahoo Finance...`,
+              );
             }
           }
           if (!fetched) {
@@ -1504,17 +2144,24 @@ export async function runStartupProfileCaching() {
           }
         }
       } catch (err: any) {
-        logger.error(`Failed background metadata fetch for security ${sec.symbol} (${sec.id}): ${err.message}`);
+        logger.error(
+          `Failed background metadata fetch for security ${sec.symbol} (${sec.id}): ${err.message}`,
+        );
       }
     }
     logger.info("Background security profile caching check completed.");
   } catch (err: any) {
-    logger.error(`Error in background startup security caching: ${err.message}`);
+    logger.error(
+      `Error in background startup security caching: ${err.message}`,
+    );
   }
 }
 
 async function ensureReinvestedCapitalGainType() {
-  const existing = await db.select().from(transactionTypes).where(eq(transactionTypes.name, "Reinvested Capital Gain"));
+  const existing = await db
+    .select()
+    .from(transactionTypes)
+    .where(eq(transactionTypes.name, "Reinvested Capital Gain"));
   if (existing.length === 0) {
     logger.info("Seeding transaction type: Reinvested Capital Gain");
     await db.insert(transactionTypes).values({
@@ -1523,100 +2170,121 @@ async function ensureReinvestedCapitalGainType() {
       cashImpact: "none",
       costBasisImpact: "increase",
       sharesImpact: "none",
-      isSystem: true
+      isSystem: true,
     });
   }
 }
 
-router.post("/accounts/:accountId/process-cds", async (req: AuthRequest, res) => {
-  const accountId = req.params.accountId as string;
-  const canEdit = await checkAccountAccess(req, accountId, "edit");
-  if (!canEdit) {
-    res.status(403).json({ error: "Forbidden" });
-    return;
-  }
-
-  const { pdfDirectory } = req.body;
-  const directory = pdfDirectory || "";
-
-  if (!fs.existsSync(directory)) {
-    res.status(400).json({ error: `Directory not found: ${directory}` });
-    return;
-  }
-
-  // Set up chunked streaming
-  res.setHeader("Content-Type", "application/json-stream");
-  res.setHeader("Cache-Control", "no-cache");
-  res.setHeader("Connection", "keep-alive");
-
-  // Fetch Canadian holdings in this account to check against
-  const accHoldings = await db.select().from(holdings).where(eq(holdings.accountId, accountId));
-  const accSecurities = await db.select().from(securities);
-  const secMap = new Map(accSecurities.map(s => [s.id, s]));
-
-  // Clean symbols of holdings to match CDS (e.g. VGRO.TO -> VGRO)
-  const canadianHoldingTickers = new Set<string>();
-  for (const h of accHoldings) {
-    const sec = secMap.get(h.securityId);
-    if (sec && sec.currency === 'CAD') {
-      const cleanSymbol = sec.symbol.split('.')[0].toUpperCase();
-      canadianHoldingTickers.add(cleanSymbol);
+router.post(
+  "/accounts/:accountId/process-cds",
+  async (req: AuthRequest, res) => {
+    const accountId = req.params.accountId as string;
+    const canEdit = await checkAccountAccess(req, accountId, "edit");
+    if (!canEdit) {
+      res.status(403).json({ error: "Forbidden" });
+      return;
     }
-  }
 
-  logger.info(`Starting CDS PDF parse process for account ${accountId} in dir ${directory}`);
+    const { pdfDirectory } = req.body;
+    const directory =
+      pdfDirectory || "";
 
-  // Spawn the python process
-  const { spawn } = require("child_process");
-  const readline = require("readline");
-  const scriptPath = path.join(process.cwd(), "scripts", "extract_cds.py");
+    if (!fs.existsSync(directory)) {
+      res.status(400).json({ error: `Directory not found: ${directory}` });
+      return;
+    }
 
-  const pyProcess = spawn("python", [scriptPath, directory]);
+    // Set up chunked streaming
+    res.setHeader("Content-Type", "application/json-stream");
+    res.setHeader("Cache-Control", "no-cache");
+    res.setHeader("Connection", "keep-alive");
 
-  const rl = readline.createInterface({
-    input: pyProcess.stdout,
-    terminal: false
-  });
+    // Fetch Canadian holdings in this account to check against
+    const accHoldings = await db
+      .select()
+      .from(holdings)
+      .where(eq(holdings.accountId, accountId));
+    const accSecurities = await db.select().from(securities);
+    const secMap = new Map(accSecurities.map((s) => [s.id, s]));
 
-  rl.on("line", async (line: string) => {
-    try {
-      const data = JSON.parse(line);
-      res.write(JSON.stringify(data) + "\n");
+    // Clean symbols of holdings to match CDS (e.g. VGRO.TO -> VGRO)
+    const canadianHoldingTickers = new Set<string>();
+    for (const h of accHoldings) {
+      const sec = secMap.get(h.securityId);
+      if (sec && sec.currency === "CAD") {
+        const cleanSymbol = sec.symbol.split(".")[0].toUpperCase();
+        canadianHoldingTickers.add(cleanSymbol);
+      }
+    }
 
-      // Save parsed data to DB on "completed" status
-      if (data.status === "completed") {
-        const { ticker, year, method, totalDistribution, filename, pdfPath, boxes } = data;
-        const cleanTicker = ticker.trim().toUpperCase();
+    logger.info(
+      `Starting CDS PDF parse process for account ${accountId} in dir ${directory}`,
+    );
 
-        // Map box values
-        const boxColumns = [21, 23, 24, 25, 26, 29, 30, 31, 33, 34, 37, 38, 39, 42, 49, 50, 51];
-        const boxData: any = {};
-        for (const num of boxColumns) {
-          boxData[`box${num}`] = boxes[num.toString()] || 0.0;
-        }
+    // Spawn the python process
+    const { spawn } = require("child_process");
+    const readline = require("readline");
+    const scriptPath = path.join(process.cwd(), "scripts", "extract_cds.py");
 
-        // Check if already exists in DB
-        const existing = await db.select().from(cdsTaxBreakdowns).where(
-          and(
-            eq(cdsTaxBreakdowns.ticker, cleanTicker),
-            eq(cdsTaxBreakdowns.year, parseInt(year)),
-            eq(cdsTaxBreakdowns.filename, filename)
-          )
-        );
+    const pyProcess = spawn("python", [scriptPath, directory]);
 
-        if (existing.length > 0) {
-          await db.update(cdsTaxBreakdowns)
-            .set({
-              method,
-              totalDistribution: parseFloat(totalDistribution) || 0.0,
-              ...boxData,
-              pdfPath,
-              fetchedAt: new Date().toISOString()
-            })
-            .where(eq(cdsTaxBreakdowns.id, existing[0].id));
-        } else {
-          await db.insert(cdsTaxBreakdowns)
-            .values({
+    const rl = readline.createInterface({
+      input: pyProcess.stdout,
+      terminal: false,
+    });
+
+    rl.on("line", async (line: string) => {
+      try {
+        const data = JSON.parse(line);
+        res.write(JSON.stringify(data) + "\n");
+
+        // Save parsed data to DB on "completed" status
+        if (data.status === "completed") {
+          const {
+            ticker,
+            year,
+            method,
+            totalDistribution,
+            filename,
+            pdfPath,
+            boxes,
+          } = data;
+          const cleanTicker = ticker.trim().toUpperCase();
+
+          // Map box values
+          const boxColumns = [
+            21, 23, 24, 25, 26, 29, 30, 31, 33, 34, 37, 38, 39, 42, 49, 50, 51,
+          ];
+          const boxData: any = {};
+          for (const num of boxColumns) {
+            boxData[`box${num}`] = boxes[num.toString()] || 0.0;
+          }
+
+          // Check if already exists in DB
+          const existing = await db
+            .select()
+            .from(cdsTaxBreakdowns)
+            .where(
+              and(
+                eq(cdsTaxBreakdowns.ticker, cleanTicker),
+                eq(cdsTaxBreakdowns.year, parseInt(year)),
+                eq(cdsTaxBreakdowns.filename, filename),
+              ),
+            );
+
+          if (existing.length > 0) {
+            await db
+              .update(cdsTaxBreakdowns)
+              .set({
+                method,
+                totalDistribution: parseFloat(totalDistribution) || 0.0,
+                ...boxData,
+                pdfPath,
+                fetchedAt: new Date().toISOString(),
+              })
+              .where(eq(cdsTaxBreakdowns.id, existing[0].id));
+          } else {
+            await db.insert(cdsTaxBreakdowns).values({
               id: crypto.randomUUID(),
               ticker: cleanTicker,
               year: parseInt(year),
@@ -1625,167 +2293,208 @@ router.post("/accounts/:accountId/process-cds", async (req: AuthRequest, res) =>
               ...boxData,
               filename,
               pdfPath,
-              fetchedAt: new Date().toISOString()
+              fetchedAt: new Date().toISOString(),
             });
+          }
         }
+      } catch (err: any) {
+        logger.error(`Error processing streamed CDS log line: ${err.message}`);
       }
-    } catch (err: any) {
-      logger.error(`Error processing streamed CDS log line: ${err.message}`);
-    }
-  });
-
-  pyProcess.stderr.on("data", (data: any) => {
-    logger.error(`CDS Python Stderr: ${data.toString()}`);
-  });
-
-  pyProcess.on("close", (code: number) => {
-    logger.info(`CDS Python process exited with code ${code}`);
-    res.end();
-  });
-});
-
-router.post("/accounts/:accountId/apply-cds-ledger", async (req: AuthRequest, res) => {
-  const accountId = req.params.accountId as string;
-  const canEdit = await checkAccountAccess(req, accountId, "edit");
-  if (!canEdit) {
-    res.status(403).json({ error: "Forbidden" });
-    return;
-  }
-
-  const { ticker, year } = req.body;
-  if (!ticker || !year) {
-    res.status(400).json({ error: "Missing ticker or year" });
-    return;
-  }
-
-  try {
-    // Ensure "Reinvested Capital Gain" transaction type exists in DB
-    await ensureReinvestedCapitalGainType();
-
-    // 1. Get the security ID
-    const cleanTicker = ticker.trim().toUpperCase();
-    const sec = await db.select().from(securities).where(eq(securities.symbol, cleanTicker)).get();
-    
-    // Fallback: search for clean symbol if ticker has suffix (e.g. cleanTicker === VGRO but DB has VGRO.TO)
-    let matchedSec = sec;
-    if (!matchedSec) {
-      const allSecs = await db.select().from(securities);
-      matchedSec = allSecs.find(s => s.symbol.split('.')[0].toUpperCase() === cleanTicker);
-    }
-
-    if (!matchedSec) {
-      res.status(404).json({ error: `Security ${ticker} not found in database.` });
-      return;
-    }
-
-    // 2. Fetch CDS Tax Breakdown for this ticker and year
-    const breakdowns = await db.select().from(cdsTaxBreakdowns).where(
-      and(
-        eq(cdsTaxBreakdowns.ticker, cleanTicker),
-        eq(cdsTaxBreakdowns.year, parseInt(year))
-      )
-    );
-
-    if (breakdowns.length === 0) {
-      res.status(404).json({ error: `No parsed CDS T3/T5 data found for ${ticker} in ${year}.` });
-      return;
-    }
-
-    const breakdown = breakdowns[0];
-
-    // 3. Calculate shares held on Dec 31 of that year
-    const targetDate = `${year}-12-31`;
-    const txs = await db.select().from(transactions).where(
-      and(
-        eq(transactions.accountId, accountId),
-        eq(transactions.securityId, matchedSec.id)
-      )
-    );
-
-    // Filter transactions up to Dec 31
-    const txsBeforeYearEnd = txs.filter(t => t.date.split('T')[0] <= targetDate);
-
-    const allTxTypes = await db.select().from(transactionTypes);
-    const txTypeMap = new Map<string, typeof allTxTypes[0]>();
-    for (const t of allTxTypes) {
-      txTypeMap.set(t.name.toLowerCase(), t);
-    }
-
-    const calculatedHoldings = calculateHoldings(txsBeforeYearEnd as any, accountId, txTypeMap as any);
-    const matchedHolding = calculatedHoldings.find(h => h.securityId === matchedSec!.id);
-    const sharesHeld = matchedHolding ? matchedHolding.shares : 0;
-
-    if (sharesHeld <= 0) {
-      res.status(400).json({ error: `No shares of ${ticker} were held in this account on ${targetDate}.` });
-      return;
-    }
-
-    // 4. Calculate box values
-    const rocPerUnit = breakdown.box42 || 0.0;
-    const cgPerUnit = breakdown.box21 || 0.0;
-
-    const rocAmount = sharesHeld * rocPerUnit;
-    const cgAmount = sharesHeld * cgPerUnit;
-
-    const createdTxs = [];
-
-    // Helper to delete previous adjustment transactions to prevent duplicates
-    await db.delete(transactions).where(
-      and(
-        eq(transactions.accountId, accountId),
-        eq(transactions.securityId, matchedSec.id),
-        eq(transactions.date, targetDate),
-        inArray(transactions.type, ["Return of Capital", "Reinvested Capital Gain"])
-      )
-    );
-
-    // Create Return of Capital transaction if amount > 0
-    if (rocAmount > 0) {
-      const rocTxId = crypto.randomUUID();
-      await db.insert(transactions).values({
-        id: rocTxId,
-        accountId,
-        securityId: matchedSec.id,
-        date: targetDate,
-        type: "Return of Capital",
-        amount: parseFloat(rocAmount.toFixed(4)),
-        currency: "CAD",
-        isManual: true,
-        description: `[CDS T3/T5 Adjustment] Return of Capital (Box 42) for ${cleanTicker} (${sharesHeld.toFixed(4)} shares @ $${rocPerUnit.toFixed(6)}/unit)`
-      });
-      createdTxs.push({ type: "Return of Capital", amount: rocAmount });
-    }
-
-    // Create Reinvested Capital Gain transaction if amount > 0
-    if (cgAmount > 0) {
-      const cgTxId = crypto.randomUUID();
-      await db.insert(transactions).values({
-        id: cgTxId,
-        accountId,
-        securityId: matchedSec.id,
-        date: targetDate,
-        type: "Reinvested Capital Gain",
-        amount: parseFloat(cgAmount.toFixed(4)),
-        currency: "CAD",
-        isManual: true,
-        description: `[CDS T3/T5 Adjustment] Reinvested Capital Gain (Box 21) for ${cleanTicker} (${sharesHeld.toFixed(4)} shares @ $${cgPerUnit.toFixed(6)}/unit)`
-      });
-      createdTxs.push({ type: "Reinvested Capital Gain", amount: cgAmount });
-    }
-
-    // 5. Recalculate account holdings to make sure ACB updates
-    await recalculateAccountHoldings(accountId);
-
-    res.json({
-      success: true,
-      sharesHeld,
-      transactionsCreated: createdTxs
     });
-  } catch (err: any) {
-    logger.error(`Error applying CDS tax adjustments to ledger: ${err.message}`);
-    res.status(500).json({ error: "Internal Server Error" });
-  }
-});
+
+    pyProcess.stderr.on("data", (data: any) => {
+      logger.error(`CDS Python Stderr: ${data.toString()}`);
+    });
+
+    pyProcess.on("close", (code: number) => {
+      logger.info(`CDS Python process exited with code ${code}`);
+      res.end();
+    });
+  },
+);
+
+router.post(
+  "/accounts/:accountId/apply-cds-ledger",
+  async (req: AuthRequest, res) => {
+    const accountId = req.params.accountId as string;
+    const canEdit = await checkAccountAccess(req, accountId, "edit");
+    if (!canEdit) {
+      res.status(403).json({ error: "Forbidden" });
+      return;
+    }
+
+    const { ticker, year } = req.body;
+    if (!ticker || !year) {
+      res.status(400).json({ error: "Missing ticker or year" });
+      return;
+    }
+
+    try {
+      // Ensure "Reinvested Capital Gain" transaction type exists in DB
+      await ensureReinvestedCapitalGainType();
+
+      // 1. Get the security ID
+      const cleanTicker = ticker.trim().toUpperCase();
+      const sec = await db
+        .select()
+        .from(securities)
+        .where(eq(securities.symbol, cleanTicker))
+        .get();
+
+      // Fallback: search for clean symbol if ticker has suffix (e.g. cleanTicker === VGRO but DB has VGRO.TO)
+      let matchedSec = sec;
+      if (!matchedSec) {
+        const allSecs = await db.select().from(securities);
+        matchedSec = allSecs.find(
+          (s) => s.symbol.split(".")[0].toUpperCase() === cleanTicker,
+        );
+      }
+
+      if (!matchedSec) {
+        res
+          .status(404)
+          .json({ error: `Security ${ticker} not found in database.` });
+        return;
+      }
+
+      // 2. Fetch CDS Tax Breakdown for this ticker and year
+      const breakdowns = await db
+        .select()
+        .from(cdsTaxBreakdowns)
+        .where(
+          and(
+            eq(cdsTaxBreakdowns.ticker, cleanTicker),
+            eq(cdsTaxBreakdowns.year, parseInt(year)),
+          ),
+        );
+
+      if (breakdowns.length === 0) {
+        res
+          .status(404)
+          .json({
+            error: `No parsed CDS T3/T5 data found for ${ticker} in ${year}.`,
+          });
+        return;
+      }
+
+      const breakdown = breakdowns[0];
+
+      // 3. Calculate shares held on Dec 31 of that year
+      const targetDate = `${year}-12-31`;
+      const txs = await db
+        .select()
+        .from(transactions)
+        .where(
+          and(
+            eq(transactions.accountId, accountId),
+            eq(transactions.securityId, matchedSec.id),
+          ),
+        );
+
+      // Filter transactions up to Dec 31
+      const txsBeforeYearEnd = txs.filter(
+        (t) => t.date.split("T")[0] <= targetDate,
+      );
+
+      const allTxTypes = await db.select().from(transactionTypes);
+      const txTypeMap = new Map<string, (typeof allTxTypes)[0]>();
+      for (const t of allTxTypes) {
+        txTypeMap.set(t.name.toLowerCase(), t);
+      }
+
+      const calculatedHoldings = calculateHoldings(
+        txsBeforeYearEnd as any,
+        accountId,
+        txTypeMap as any,
+      );
+      const matchedHolding = calculatedHoldings.find(
+        (h) => h.securityId === matchedSec!.id,
+      );
+      const sharesHeld = matchedHolding ? matchedHolding.shares : 0;
+
+      if (sharesHeld <= 0) {
+        res
+          .status(400)
+          .json({
+            error: `No shares of ${ticker} were held in this account on ${targetDate}.`,
+          });
+        return;
+      }
+
+      // 4. Calculate box values
+      const rocPerUnit = breakdown.box42 || 0.0;
+      const cgPerUnit = breakdown.box21 || 0.0;
+
+      const rocAmount = sharesHeld * rocPerUnit;
+      const cgAmount = sharesHeld * cgPerUnit;
+
+      const createdTxs = [];
+
+      // Helper to delete previous adjustment transactions to prevent duplicates
+      await db
+        .delete(transactions)
+        .where(
+          and(
+            eq(transactions.accountId, accountId),
+            eq(transactions.securityId, matchedSec.id),
+            eq(transactions.date, targetDate),
+            inArray(transactions.type, [
+              "Return of Capital",
+              "Reinvested Capital Gain",
+            ]),
+          ),
+        );
+
+      // Create Return of Capital transaction if amount > 0
+      if (rocAmount > 0) {
+        const rocTxId = crypto.randomUUID();
+        await db.insert(transactions).values({
+          id: rocTxId,
+          accountId,
+          securityId: matchedSec.id,
+          date: targetDate,
+          type: "Return of Capital",
+          amount: parseFloat(rocAmount.toFixed(4)),
+          currency: "CAD",
+          isManual: true,
+          description: `[CDS T3/T5 Adjustment] Return of Capital (Box 42) for ${cleanTicker} (${sharesHeld.toFixed(4)} shares @ $${rocPerUnit.toFixed(6)}/unit)`,
+        });
+        createdTxs.push({ type: "Return of Capital", amount: rocAmount });
+      }
+
+      // Create Reinvested Capital Gain transaction if amount > 0
+      if (cgAmount > 0) {
+        const cgTxId = crypto.randomUUID();
+        await db.insert(transactions).values({
+          id: cgTxId,
+          accountId,
+          securityId: matchedSec.id,
+          date: targetDate,
+          type: "Reinvested Capital Gain",
+          amount: parseFloat(cgAmount.toFixed(4)),
+          currency: "CAD",
+          isManual: true,
+          description: `[CDS T3/T5 Adjustment] Reinvested Capital Gain (Box 21) for ${cleanTicker} (${sharesHeld.toFixed(4)} shares @ $${cgPerUnit.toFixed(6)}/unit)`,
+        });
+        createdTxs.push({ type: "Reinvested Capital Gain", amount: cgAmount });
+      }
+
+      // 5. Recalculate account holdings to make sure ACB updates
+      await recalculateAccountHoldings(accountId);
+
+      res.json({
+        success: true,
+        sharesHeld,
+        transactionsCreated: createdTxs,
+      });
+    } catch (err: any) {
+      logger.error(
+        `Error applying CDS tax adjustments to ledger: ${err.message}`,
+      );
+      res.status(500).json({ error: "Internal Server Error" });
+    }
+  },
+);
 
 router.post("/import-tddi/process", async (req: AuthRequest, res) => {
   const { directory } = req.body;
@@ -1814,7 +2523,7 @@ router.post("/import-tddi/process", async (req: AuthRequest, res) => {
 
   const rl = readline.createInterface({
     input: pyProcess.stdout,
-    terminal: false
+    terminal: false,
   });
 
   rl.on("line", (line: string) => {
@@ -1831,6 +2540,4 @@ router.post("/import-tddi/process", async (req: AuthRequest, res) => {
   });
 });
 
-
 export default router;
-

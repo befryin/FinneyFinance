@@ -1,10 +1,11 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { ResponsiveContainer, AreaChart, Area, YAxis, Tooltip } from 'recharts';
-import { formatCurrency } from '@/lib/csvUtils';
-import { cn } from '@/lib/utils';
-import { Loader2 } from 'lucide-react';
+import React, { useState, useEffect, useRef, useMemo } from "react";
+import { ResponsiveContainer, AreaChart, Area, YAxis, Tooltip } from "recharts";
+import { formatCurrency } from "@/lib/csvUtils";
+import { cn } from "@/lib/utils";
+import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
+import { Loader2, TrendingUp, TrendingDown, LineChart } from "lucide-react";
 
-export type SparklinePeriod = '5d' | '15d' | '30d';
+export type SparklinePeriod = "3mo" | "6mo" | "1y" | "ytd";
 
 interface HoldingItem {
   accountId: string;
@@ -41,6 +42,7 @@ interface Props {
   usdCadRate: number | null;
   isBlurred?: boolean;
   onScrub?: (point: ScrubPoint | null) => void;
+  className?: string;
 }
 
 type SeriesPoint = { date: string; close: number };
@@ -48,13 +50,21 @@ type ChartApiResponse = { series: Record<string, SeriesPoint[]> };
 
 function getInterval(period: SparklinePeriod): string {
   switch (period) {
-    case '5d': return '15m';
-    case '15d': return '1d';
-    case '30d': return '1d';
+    case "3mo":
+      return "1d";
+    case "6mo":
+      return "1d";
+    case "1y":
+      return "1d";
+    case "ytd":
+      return "1d";
   }
 }
 
-function closestPrice(series: SeriesPoint[] | undefined, targetTime: number): number | null {
+function closestPrice(
+  series: SeriesPoint[] | undefined,
+  targetTime: number,
+): number | null {
   if (!series || series.length === 0) return null;
   let best = series[0]!;
   let bestDist = Math.abs(new Date(best.date).getTime() - targetTime);
@@ -80,27 +90,33 @@ export function NetWorthSparkline({
   currentNetWorth,
   usdCadRate,
   isBlurred = false,
-  onScrub
+  onScrub,
+  className,
 }: Props) {
-  const [period, setPeriod] = useState<SparklinePeriod>('5d');
-  const [chartData, setChartData] = useState<Array<{ time: string; value: number; displayTime: string }>>([]);
+  const [period, setPeriod] = useState<SparklinePeriod>("ytd");
+  const [chartData, setChartData] = useState<
+    Array<{ time: string; value: number; displayTime: string }>
+  >([]);
   const [loading, setLoading] = useState(false);
-  const [isScrubbing, setIsScrubbing] = useState(false);
-  const cacheRef = useRef<Record<string, Array<{ time: string; value: number; displayTime: string }>>>({});
+  const cacheRef = useRef<
+    Record<string, Array<{ time: string; value: number; displayTime: string }>>
+  >({});
   const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
-    setIsScrubbing(false);
     onScrub?.(null);
   }, [period, onScrub]);
 
   // Active positions consolidated by symbol
   const positions = useMemo(() => {
     const excludedSet = new Set(excludedAccountIds);
-    const accMap = new Map(accounts.map(a => [a.id, a]));
-    const secMap = new Map(securities.map(s => [s.id, s]));
+    const accMap = new Map(accounts.map((a) => [a.id, a]));
+    const secMap = new Map(securities.map((s) => [s.id, s]));
 
-    const symMap = new Map<string, { symbol: string; shares: number; currency: string }>();
+    const symMap = new Map<
+      string,
+      { symbol: string; shares: number; currency: string }
+    >();
 
     for (const h of holdings) {
       if (excludedSet.has(h.accountId)) continue;
@@ -112,7 +128,7 @@ export function NetWorthSparkline({
       if (!sec?.symbol) continue;
 
       const symbol = sec.symbol.toUpperCase();
-      const currency = sec.currency || acc?.currency || 'USD';
+      const currency = sec.currency || acc?.currency || "USD";
 
       const existing = symMap.get(symbol);
       if (existing) {
@@ -127,12 +143,14 @@ export function NetWorthSparkline({
 
   useEffect(() => {
     if (positions.length === 0) {
-      setChartData([{ time: 'Now', value: currentNetWorth, displayTime: 'Now' }]);
+      setChartData([
+        { time: "Now", value: currentNetWorth, displayTime: "Now" },
+      ]);
       return;
     }
 
     // Check cache
-    const cacheKey = `${period}_${positions.map(p => `${p.symbol}:${p.shares}`).join('_')}_${cashTotal.toFixed(0)}`;
+    const cacheKey = `${period}_${positions.map((p) => `${p.symbol}:${p.shares}`).join("_")}_${cashTotal.toFixed(0)}`;
     if (cacheRef.current[cacheKey]) {
       setChartData(cacheRef.current[cacheKey]!);
       return;
@@ -142,22 +160,24 @@ export function NetWorthSparkline({
     const ctrl = new AbortController();
     abortRef.current = ctrl;
 
-    const symbolsToFetch = Array.from(new Set([...positions.map(p => p.symbol), 'USDCAD=X']));
+    const symbolsToFetch = Array.from(
+      new Set([...positions.map((p) => p.symbol), "USDCAD=X"]),
+    );
     const interval = getInterval(period);
 
     setLoading(true);
 
     fetch(
-      `/api/chart?symbols=${encodeURIComponent(symbolsToFetch.join(','))}&period=${period}&interval=${interval}`,
+      `/api/chart?symbols=${encodeURIComponent(symbolsToFetch.join(","))}&period=${period}&interval=${interval}`,
       {
         signal: ctrl.signal,
         headers: {
-          'Authorization': `Bearer ${localStorage.getItem('finney_token')}`
-        }
-      }
+          Authorization: `Bearer ${localStorage.getItem("finney_token")}`,
+        },
+      },
     )
       .then(async (res) => {
-        if (!res.ok) throw new Error('Chart fetch failed');
+        if (!res.ok) throw new Error("Chart fetch failed");
         const data = (await res.json()) as ChartApiResponse;
         const series = data.series || {};
 
@@ -170,27 +190,35 @@ export function NetWorthSparkline({
           }
         }
 
-        const sortedTimestamps = Array.from(allTimestampsSet).sort((a, b) => a - b);
+        const sortedTimestamps = Array.from(allTimestampsSet).sort(
+          (a, b) => a - b,
+        );
         if (sortedTimestamps.length === 0) {
-          setChartData([{ time: 'Now', value: currentNetWorth, displayTime: 'Now' }]);
+          setChartData([
+            { time: "Now", value: currentNetWorth, displayTime: "Now" },
+          ]);
           setLoading(false);
           return;
         }
 
         const fallbackRate = usdCadRate || 1.35;
-        const resultPoints: Array<{ time: string; value: number; displayTime: string }> = [];
+        const resultPoints: Array<{
+          time: string;
+          value: number;
+          displayTime: string;
+        }> = [];
 
         for (const ts of sortedTimestamps) {
           let total = cashTotal;
-          const fxRate = closestPrice(series['USDCAD=X'], ts) || fallbackRate;
+          const fxRate = closestPrice(series["USDCAD=X"], ts) || fallbackRate;
 
           for (const pos of positions) {
             const price = closestPrice(series[pos.symbol], ts);
             if (price !== null && price > 0) {
               let val = pos.shares * price;
-              if (pos.currency === 'USD' && homeCurrency === 'CAD') {
+              if (pos.currency === "USD" && homeCurrency === "CAD") {
                 val *= fxRate;
-              } else if (pos.currency === 'CAD' && homeCurrency === 'USD') {
+              } else if (pos.currency === "CAD" && homeCurrency === "USD") {
                 val /= fxRate;
               }
               total += val;
@@ -198,23 +226,24 @@ export function NetWorthSparkline({
           }
 
           const dateObj = new Date(ts);
-          let displayTime = '';
-          if (period === '5d') {
-            displayTime = `${dateObj.toLocaleDateString([], { weekday: 'short' })} ${dateObj.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
-          } else {
-            displayTime = dateObj.toLocaleDateString([], { month: 'short', day: 'numeric' });
-          }
+          const displayTime = dateObj.toLocaleDateString([], {
+            month: "short",
+            day: "numeric",
+            year: "numeric",
+          });
 
           resultPoints.push({
             time: new Date(ts).toISOString(),
             value: Number(total.toFixed(2)),
-            displayTime
+            displayTime,
           });
         }
 
         // Ensure current net worth is the latest point if plausible
         if (currentNetWorth > 0 && resultPoints.length > 0) {
-          resultPoints[resultPoints.length - 1]!.value = Number(currentNetWorth.toFixed(2));
+          resultPoints[resultPoints.length - 1]!.value = Number(
+            currentNetWorth.toFixed(2),
+          );
         }
 
         cacheRef.current[cacheKey] = resultPoints;
@@ -222,8 +251,8 @@ export function NetWorthSparkline({
         setLoading(false);
       })
       .catch((err) => {
-        if (err.name !== 'AbortError') {
-          console.warn('Sparkline fetch error:', err);
+        if (err.name !== "AbortError") {
+          console.warn("Sparkline fetch error:", err);
           setLoading(false);
         }
       });
@@ -234,66 +263,170 @@ export function NetWorthSparkline({
   }, [period, positions, cashTotal, homeCurrency, currentNetWorth, usdCadRate]);
 
   // Compute trend metrics
-  const { isPositive, pctChange } = useMemo(() => {
-    if (chartData.length < 2) return { isPositive: true, pctChange: 0 };
+  const { isPositive, diffAmount, pctChange } = useMemo(() => {
+    if (chartData.length < 2)
+      return { isPositive: true, diffAmount: 0, pctChange: 0 };
     const first = chartData[0]!.value;
     const last = chartData[chartData.length - 1]!.value;
     const diff = last - first;
     const pct = first > 0 ? (diff / first) * 100 : 0;
     return {
       isPositive: diff >= 0,
-      pctChange: pct
+      diffAmount: diff,
+      pctChange: pct,
     };
   }, [chartData]);
 
-  const strokeColor = isPositive ? '#34d399' : '#f87171';
+  const strokeColor = isPositive ? "#10b981" : "#f43f5e";
   const gradientId = `sparklineGrad_${period}`;
 
   return (
-    <div className="flex flex-col items-end gap-1.5 shrink-0 min-w-0">
-      {/* Sparkline Graphic with Overlaid Percentage Badge (Aligned with Net Worth number) */}
-      <div
-        className={cn(
-          "w-24 sm:w-28 h-8 sm:h-9 relative rounded overflow-hidden transition-all duration-300",
-          isBlurred && "filter blur-md select-none pointer-events-none"
-        )}
-      >
-        {loading && chartData.length === 0 ? (
-          <div className="w-full h-full flex items-center justify-center bg-white/5 rounded">
-            <Loader2 className="h-3.5 w-3.5 text-white/50 animate-spin" />
+    <Card
+      className={cn(
+        "glass-card border border-border/60 overflow-hidden bg-card/60 backdrop-blur-md flex flex-col justify-between",
+        className,
+      )}
+    >
+      <CardHeader className="p-4 sm:p-5 pb-2 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 space-y-0">
+        <div>
+          <div className="flex items-center gap-2">
+            <div className="p-1.5 rounded-md bg-blue-500/10 text-blue-500">
+              <LineChart className="h-4 w-4" />
+            </div>
+            <CardTitle className="text-sm sm:text-base font-bold tracking-tight">
+              Net Worth History
+            </CardTitle>
           </div>
-        ) : chartData.length > 1 ? (
-          <>
+          <div className="flex items-center gap-2 mt-1.5 flex-wrap">
+            <span
+              className={cn(
+                "text-xs font-bold px-2 py-0.5 rounded-md inline-flex items-center gap-1",
+                isPositive
+                  ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20"
+                  : "bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/20",
+                isBlurred && "filter blur-sm select-none",
+              )}
+            >
+              {isPositive ? (
+                <TrendingUp className="h-3 w-3" />
+              ) : (
+                <TrendingDown className="h-3 w-3" />
+              )}
+              <span>
+                {isPositive ? "+" : ""}
+                {formatCurrency(diffAmount, homeCurrency)} (
+                {isPositive ? "+" : ""}
+                {pctChange.toFixed(1)}%)
+              </span>
+            </span>
+            <span className="text-[11px] text-muted-foreground font-medium">
+              {period === "3mo"
+                ? "3 Months"
+                : period === "6mo"
+                  ? "6 Months"
+                  : period === "1y"
+                    ? "12 Months"
+                    : "YTD"}
+            </span>
+          </div>
+        </div>
+
+        {/* Buttons: 3M, 6M, 12M, YTD */}
+        <div className="flex items-center gap-1 bg-muted/60 p-1 rounded-lg border border-border/40">
+          {(["3mo", "6mo", "1y", "ytd"] as const).map((p) => {
+            const label =
+              p === "3mo"
+                ? "3 Months"
+                : p === "6mo"
+                  ? "6 Months"
+                  : p === "1y"
+                    ? "12 Months"
+                    : "YTD";
+            const shortLabel =
+              p === "3mo"
+                ? "3M"
+                : p === "6mo"
+                  ? "6M"
+                  : p === "1y"
+                    ? "12M"
+                    : "YTD";
+            const isSelected = period === p;
+            return (
+              <button
+                key={p}
+                type="button"
+                onClick={() => setPeriod(p)}
+                className={cn(
+                  "px-2.5 py-1 text-xs font-semibold rounded-md transition-all cursor-pointer",
+                  isSelected
+                    ? "bg-primary text-primary-foreground shadow-xs"
+                    : "text-muted-foreground hover:text-foreground hover:bg-muted/50",
+                )}
+                title={label}
+              >
+                <span className="hidden sm:inline">{label}</span>
+                <span className="sm:hidden">{shortLabel}</span>
+              </button>
+            );
+          })}
+        </div>
+      </CardHeader>
+
+      <CardContent className="p-4 sm:p-5 pt-1">
+        <div
+          className={cn(
+            "h-[140px] sm:h-[150px] w-full relative",
+            isBlurred && "filter blur-md select-none pointer-events-none",
+          )}
+        >
+          {loading && chartData.length === 0 ? (
+            <div className="w-full h-full flex items-center justify-center bg-muted/10 rounded-lg">
+              <Loader2 className="h-5 w-5 text-muted-foreground animate-spin" />
+            </div>
+          ) : chartData.length > 1 ? (
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart
                 data={chartData}
-                margin={{ top: 2, right: 2, left: 2, bottom: 2 }}
+                margin={{ top: 8, right: 8, left: -20, bottom: 0 }}
                 onMouseMove={(e: any) => {
-                  if (e && e.activePayload && e.activePayload.length > 0 && e.activePayload[0].payload) {
-                    setIsScrubbing(true);
+                  if (
+                    e &&
+                    e.activePayload &&
+                    e.activePayload.length > 0 &&
+                    e.activePayload[0].payload
+                  ) {
                     onScrub?.(e.activePayload[0].payload);
                   }
                 }}
                 onMouseLeave={() => {
-                  setIsScrubbing(false);
                   onScrub?.(null);
                 }}
               >
                 <defs>
                   <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor={strokeColor} stopOpacity={0.45} />
-                    <stop offset="100%" stopColor={strokeColor} stopOpacity={0.05} />
+                    <stop
+                      offset="0%"
+                      stopColor={strokeColor}
+                      stopOpacity={0.3}
+                    />
+                    <stop
+                      offset="100%"
+                      stopColor={strokeColor}
+                      stopOpacity={0.02}
+                    />
                   </linearGradient>
                 </defs>
-                <YAxis domain={['dataMin', 'dataMax']} hide />
+                <YAxis domain={["dataMin", "dataMax"]} hide />
                 <Tooltip
                   content={({ active, payload }) => {
                     if (active && payload && payload.length && payload[0]) {
                       const data = payload[0].payload;
                       return (
-                        <div className="bg-slate-900/90 text-white border border-slate-700/60 rounded px-2 py-1 text-[10px] shadow-lg backdrop-blur-md z-50 pointer-events-none font-mono">
-                          <div className="text-slate-400 text-[9px]">{data.displayTime}</div>
-                          <div className="font-bold text-white">
+                        <div className="bg-background/95 border border-border p-2 rounded-md shadow-lg backdrop-blur-md text-xs font-mono">
+                          <div className="text-muted-foreground text-[10px]">
+                            {data.displayTime}
+                          </div>
+                          <div className="font-bold text-foreground">
                             {formatCurrency(data.value, homeCurrency)}
                           </div>
                         </div>
@@ -306,61 +439,20 @@ export function NetWorthSparkline({
                   type="monotone"
                   dataKey="value"
                   stroke={strokeColor}
-                  strokeWidth={1.75}
+                  strokeWidth={2}
                   fill={`url(#${gradientId})`}
                   isAnimationActive={false}
                   dot={false}
                 />
               </AreaChart>
             </ResponsiveContainer>
-
-            {/* Overlaid percentage change on top of sparkline with opacity (hidden when cursor scrubbing) */}
-            <div
-              className={cn(
-                "absolute inset-0 flex items-center justify-center pointer-events-none transition-opacity duration-150",
-                isScrubbing ? "opacity-0 invisible" : "opacity-100 visible"
-              )}
-            >
-              <span
-                className={cn(
-                  "px-1.5 py-0.5 rounded text-[10px] font-mono font-bold leading-none select-none tracking-tight shadow-xs backdrop-blur-[2px]",
-                  isPositive
-                    ? "bg-emerald-950/70 text-emerald-300 border border-emerald-500/30"
-                    : "bg-rose-950/70 text-rose-300 border border-rose-500/30"
-                )}
-              >
-                {isPositive ? '+' : ''}{pctChange.toFixed(2)}%
-              </span>
+          ) : (
+            <div className="w-full h-full flex items-center justify-center text-xs text-muted-foreground">
+              No historical data available
             </div>
-          </>
-        ) : (
-          <div className="w-full h-full flex items-center justify-center text-[10px] text-white/40 bg-white/5 rounded">
-            —
-          </div>
-        )}
-      </div>
-
-      {/* Timeframe Selector Tabs (Placed Below Sparkline) */}
-      <div className="flex items-center bg-black/20 backdrop-blur-md p-0.5 rounded-md text-[10px] font-semibold border border-white/10 shadow-2xs">
-        {(['5d', '15d', '30d'] as const).map(tab => (
-          <button
-            key={tab}
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              setPeriod(tab);
-            }}
-            className={cn(
-              "px-1.5 py-0.5 rounded transition-all cursor-pointer uppercase font-mono leading-none select-none",
-              period === tab
-                ? "bg-white text-blue-900 shadow-xs font-bold"
-                : "text-white/70 hover:text-white hover:bg-white/10"
-            )}
-          >
-            {tab}
-          </button>
-        ))}
-      </div>
-    </div>
+          )}
+        </div>
+      </CardContent>
+    </Card>
   );
 }

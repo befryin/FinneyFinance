@@ -14,7 +14,13 @@ type ChartResp = {
 };
 
 // Map custom periods to Yahoo Finance API ranges
-const YAHOO_RANGE_MAP: Record<string, string> = { "15d": "1mo", "30d": "1mo", "3y": "5y", "20y": "max" };
+const YAHOO_RANGE_MAP: Record<string, string> = {
+  "15d": "1mo",
+  "30d": "1mo",
+  "12mo": "1y",
+  "3y": "5y",
+  "20y": "max",
+};
 
 let cachedCookie = "";
 let cookieExpiry = 0;
@@ -26,8 +32,9 @@ async function getYahooCookie(): Promise<string> {
   try {
     const fcRes = await fetch("https://fc.yahoo.com", {
       headers: {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        "Accept": "*/*",
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        Accept: "*/*",
       },
     });
     const setCookie = fcRes.headers.get("set-cookie");
@@ -58,8 +65,9 @@ async function fetchSeries(
   for (const url of urls) {
     try {
       const headers: Record<string, string> = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        "Accept": "*/*",
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        Accept: "*/*",
       };
       if (cookie) {
         headers["Cookie"] = cookie;
@@ -78,7 +86,13 @@ async function fetchSeries(
       for (let i = 0; i < timestamps.length; i++) {
         const ts = timestamps[i];
         const close = closes[i];
-        if (ts && close !== null && close !== undefined && isFinite(close) && close > 0) {
+        if (
+          ts &&
+          close !== null &&
+          close !== undefined &&
+          isFinite(close) &&
+          close > 0
+        ) {
           const date = isIntraday
             ? new Date(ts * 1000).toISOString()
             : new Date(ts * 1000).toISOString().split("T")[0]!;
@@ -93,8 +107,34 @@ async function fetchSeries(
   return [];
 }
 
-const ALLOWED_PERIODS = new Set(["1d", "5d", "15d", "30d", "1mo", "3mo", "6mo", "1y", "2y", "3y", "5y", "10y", "20y"]);
-const ALLOWED_INTERVALS = new Set(["2m", "5m", "15m", "30m", "60m", "1h", "1d", "1wk", "1mo"]);
+const ALLOWED_PERIODS = new Set([
+  "1d",
+  "5d",
+  "15d",
+  "30d",
+  "1mo",
+  "3mo",
+  "6mo",
+  "1y",
+  "12mo",
+  "2y",
+  "3y",
+  "5y",
+  "10y",
+  "20y",
+  "ytd",
+]);
+const ALLOWED_INTERVALS = new Set([
+  "2m",
+  "5m",
+  "15m",
+  "30m",
+  "60m",
+  "1h",
+  "1d",
+  "1wk",
+  "1mo",
+]);
 
 router.get("/chart", async (req, res) => {
   const rawSymbols = (req.query["symbols"] as string | undefined) ?? "";
@@ -124,16 +164,30 @@ router.get("/chart", async (req, res) => {
     })),
   );
 
-  // For mapped periods (15d, 30d, 3y, 20y), trim series to the target time window
-  const PERIOD_DAYS: Record<string, number> = { "15d": 15, "30d": 30, "3y": 1095, "20y": 7300 };
+  // For mapped periods (15d, 30d, 3y, 20y, ytd), trim series to the target time window
+  const PERIOD_DAYS: Record<string, number> = {
+    "15d": 15,
+    "30d": 30,
+    "3y": 1095,
+    "20y": 7300,
+  };
   const trimDays = PERIOD_DAYS[period];
+  const ytdStart = new Date(new Date().getFullYear(), 0, 1)
+    .toISOString()
+    .split("T")[0]!;
   const cutoffDate = trimDays
-    ? new Date(Date.now() - trimDays * 24 * 60 * 60 * 1000).toISOString().split("T")[0]!
-    : null;
+    ? new Date(Date.now() - trimDays * 24 * 60 * 60 * 1000)
+        .toISOString()
+        .split("T")[0]!
+    : period === "ytd"
+      ? ytdStart
+      : null;
 
   const series: Record<string, Array<{ date: string; close: number }>> = {};
   for (const { symbol, data } of results) {
-    const trimmed = cutoffDate ? data.filter(d => d.date >= cutoffDate) : data;
+    const trimmed = cutoffDate
+      ? data.filter((d) => d.date >= cutoffDate)
+      : data;
     if (trimmed.length > 0) series[symbol] = trimmed;
   }
 

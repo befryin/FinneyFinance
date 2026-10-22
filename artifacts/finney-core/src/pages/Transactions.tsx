@@ -196,7 +196,7 @@ export default function Transactions() {
   );
 
   // Grid density and inspector
-  const { density } = useDensity();
+  const { density, toggleDensity } = useDensity();
   const { hideLabels } = useMobileNavPreferences();
   const [inspectingTx, setInspectingTx] =
     useState<InspectableTransaction | null>(null);
@@ -1491,17 +1491,17 @@ export default function Transactions() {
             </Button>
           )}
 
-          {/* In mobile icon-only mode, render Stats, Filters, and Table/Cards toggle right here next to heading */}
+          {/* In mobile icon-only mode, render Stats, Filters, Table/Cards toggle, and Compact toggle right here next to heading */}
           {hideLabels && (
             <div className="flex md:hidden items-center gap-1">
               <Button
                 variant="ghost"
                 size="sm"
                 className={cn(
-                  "h-8 w-8 p-0 flex items-center justify-center rounded-md transition-all active:scale-95 border border-border/60",
+                  "h-8 w-8 p-0 flex items-center justify-center rounded-md transition-all active:scale-95 border",
                   showMobileStats
-                    ? "bg-primary/10 text-primary hover:bg-primary/20 dark:bg-primary/20 dark:text-primary-foreground font-semibold"
-                    : "text-muted-foreground hover:bg-muted",
+                    ? "bg-primary/10 text-primary hover:bg-primary/20 dark:bg-primary/20 dark:text-primary font-semibold border-primary/30"
+                    : "text-muted-foreground hover:bg-muted hover:text-foreground border-border/60",
                 )}
                 onClick={() => setShowMobileStats(!showMobileStats)}
                 title="Toggle summary details"
@@ -1514,10 +1514,10 @@ export default function Transactions() {
                 variant="ghost"
                 size="sm"
                 className={cn(
-                  "h-8 w-8 p-0 flex items-center justify-center rounded-md transition-all active:scale-95 border border-border/60",
+                  "h-8 w-8 p-0 flex items-center justify-center rounded-md transition-all active:scale-95 border",
                   showMobileFilters
-                    ? "bg-primary/10 text-primary hover:bg-primary/20 dark:bg-primary/20 dark:text-primary-foreground font-semibold"
-                    : "text-muted-foreground hover:bg-muted",
+                    ? "bg-primary/10 text-primary hover:bg-primary/20 dark:bg-primary/20 dark:text-primary font-semibold border-primary/30"
+                    : "text-muted-foreground hover:bg-muted hover:text-foreground border-border/60",
                 )}
                 onClick={() => setShowMobileFilters(!showMobileFilters)}
                 title="Toggle search and filters"
@@ -1529,7 +1529,12 @@ export default function Transactions() {
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-8 w-8 p-0 flex items-center justify-center rounded-md transition-all text-muted-foreground hover:bg-muted active:scale-95 border border-border/60"
+                className={cn(
+                  "h-8 w-8 p-0 flex items-center justify-center rounded-md transition-all active:scale-95 border",
+                  mobileViewMode === "cards"
+                    ? "bg-primary/10 text-primary hover:bg-primary/20 dark:bg-primary/20 dark:text-primary font-semibold border-primary/30"
+                    : "text-muted-foreground hover:bg-muted hover:text-foreground border-border/60",
+                )}
                 onClick={() =>
                   setMobileViewMode(
                     mobileViewMode === "cards" ? "table" : "cards",
@@ -1547,6 +1552,26 @@ export default function Transactions() {
                 ) : (
                   <LayoutGrid className="h-3.5 w-3.5" />
                 )}
+              </Button>
+
+              <Button
+                variant="ghost"
+                size="sm"
+                className={cn(
+                  "h-8 w-8 p-0 flex items-center justify-center rounded-md transition-all active:scale-95 border",
+                  density === "compact"
+                    ? "bg-primary/10 text-primary hover:bg-primary/20 dark:bg-primary/20 dark:text-primary font-semibold border-primary/30"
+                    : "text-muted-foreground hover:bg-muted hover:text-foreground border-border/60",
+                )}
+                onClick={toggleDensity}
+                title={
+                  density === "compact"
+                    ? "Switch to standard row height (44px)"
+                    : "Switch to compact row height (28px)"
+                }
+                aria-label="Toggle Table Density"
+              >
+                <Rows3 className="h-3.5 w-3.5" />
               </Button>
             </div>
           )}
@@ -1566,8 +1591,8 @@ export default function Transactions() {
               className={cn(
                 "h-7.5 rounded-md transition-all active:scale-95 px-2 gap-1 text-xs",
                 showMobileStats
-                  ? "bg-primary/10 text-primary hover:bg-primary/20 dark:bg-primary/20 dark:text-primary-foreground font-semibold"
-                  : "text-muted-foreground hover:bg-muted",
+                  ? "bg-primary/10 text-primary hover:bg-primary/20 dark:bg-primary/20 dark:text-primary font-semibold border border-primary/30"
+                  : "text-muted-foreground hover:bg-muted hover:text-foreground border border-transparent",
               )}
               onClick={() => setShowMobileStats(!showMobileStats)}
               title="Toggle summary details"
@@ -1583,8 +1608,8 @@ export default function Transactions() {
               className={cn(
                 "h-7.5 rounded-md transition-all active:scale-95 px-2 gap-1 text-xs",
                 showMobileFilters
-                  ? "bg-primary/10 text-primary hover:bg-primary/20 dark:bg-primary/20 dark:text-primary-foreground font-semibold"
-                  : "text-muted-foreground hover:bg-muted",
+                  ? "bg-primary/10 text-primary hover:bg-primary/20 dark:bg-primary/20 dark:text-primary font-semibold border border-primary/30"
+                  : "text-muted-foreground hover:bg-muted hover:text-foreground border border-transparent",
               )}
               onClick={() => setShowMobileFilters(!showMobileFilters)}
               title="Toggle filters"
@@ -1597,7 +1622,12 @@ export default function Transactions() {
             <Button
               variant="ghost"
               size="sm"
-              className="h-7.5 rounded-md transition-all text-muted-foreground hover:bg-muted active:scale-95 px-2 gap-1 text-xs"
+              className={cn(
+                "h-7.5 rounded-md transition-all active:scale-95 px-2 gap-1 text-xs",
+                mobileViewMode === "cards"
+                  ? "bg-primary/10 text-primary hover:bg-primary/20 dark:bg-primary/20 dark:text-primary font-semibold border border-primary/30"
+                  : "text-muted-foreground hover:bg-muted hover:text-foreground border border-transparent",
+              )}
               onClick={() =>
                 setMobileViewMode(
                   mobileViewMode === "cards" ? "table" : "cards",
@@ -1621,6 +1651,27 @@ export default function Transactions() {
                   <span>Cards</span>
                 </>
               )}
+            </Button>
+
+            <Button
+              variant="ghost"
+              size="sm"
+              className={cn(
+                "h-7.5 rounded-md transition-all active:scale-95 px-2 gap-1 text-xs",
+                density === "compact"
+                  ? "bg-primary/10 text-primary hover:bg-primary/20 dark:bg-primary/20 dark:text-primary font-semibold border border-primary/30"
+                  : "text-muted-foreground hover:bg-muted hover:text-foreground border border-transparent",
+              )}
+              onClick={toggleDensity}
+              title={
+                density === "compact"
+                  ? "Switch to standard row height (44px)"
+                  : "Switch to compact row height (28px)"
+              }
+              aria-label="Toggle Table Density"
+            >
+              <Rows3 className="h-3.5 w-3.5" />
+              <span>Compact</span>
             </Button>
           </div>
         </div>

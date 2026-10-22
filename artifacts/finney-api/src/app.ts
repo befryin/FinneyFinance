@@ -6,8 +6,22 @@ import { logger } from "./lib/logger";
 
 const app: Express = express();
 
-// Trust immediate reverse proxy (Nginx container in Docker)
-app.set("trust proxy", 1);
+// Trust proxies (e.g., Nginx, Docker internal networks, Cloudflare, NPM) so req.ip resolves to the true client IP
+const trustProxyEnv = process.env.TRUST_PROXY;
+if (trustProxyEnv !== undefined) {
+  if (trustProxyEnv === "true") {
+    app.set("trust proxy", true);
+  } else if (trustProxyEnv === "false") {
+    app.set("trust proxy", false);
+  } else if (!isNaN(Number(trustProxyEnv))) {
+    app.set("trust proxy", Number(trustProxyEnv));
+  } else {
+    app.set("trust proxy", trustProxyEnv);
+  }
+} else {
+  // Trust internal loopback and private/local subnet reverse proxies
+  app.set("trust proxy", ["loopback", "linklocal", "uniquelocal"]);
+}
 
 app.use(
   pinoHttp({
@@ -28,41 +42,86 @@ app.use(
     },
   }),
 );
-// Custom Rate Limiter
+// Rate Limiting & Proxy Configuration
 interface RateLimitInfo {
   count: number;
   resetTime: number;
 }
-const rateLimitStore = new Map<string, RateLimitInfo>();
 
-function createRateLimiter(options: { windowMs: number; max: number; message: string }) {
+const isRateLimitDisabled =
+  process.env.DISABLE_RATE_LIMIT === "true" || process.env.ENABLE_RATE_LIMIT === "false";
+
+function getClientIp(req: any): string {
+  const cfIp = req.headers["cf-connecting-ip"];
+  if (typeof cfIp === "string" && cfIp.trim()) {
+    return cfIp.trim();
+  }
+  const realIp = req.headers["x-real-ip"];
+  if (typeof realIp === "string" && realIp.trim()) {
+    return realIp.trim();
+  }
+  return req.ip || req.socket.remoteAddress || "unknown";
+}
+
+function isPrivateIp(ip: string): boolean {
+  if (!ip || ip === "unknown") return false;
+  const clean = ip.replace(/^::ffff:/, "");
+  if (clean === "127.0.0.1" || clean === "::1" || clean === "localhost") return true;
+  if (clean.startsWith("192.168.") || clean.startsWith("10.")) return true;
+  const match172 = clean.match(/^172\.(\d+)\./);
+  if (match172) {
+    const octet = parseInt(match172[1], 10);
+    if (octet >= 16 && octet <= 31) return true;
+  }
+  return false;
+}
+
+function createGlobalRateLimiter(options: { windowMs: number; max: number; message: string }) {
+  if (isRateLimitDisabled) {
+    return (_req: any, _res: any, next: any) => next();
+  }
+
+  const store = new Map<string, RateLimitInfo>();
+
+  const cleanupInterval = setInterval(() => {
+    const now = Date.now();
+    for (const [key, info] of store.entries()) {
+      if (now > info.resetTime) {
+        store.delete(key);
+      }
+    }
+  }, 5 * 60 * 1000);
+  cleanupInterval.unref();
+
   return (req: any, res: any, next: any) => {
-    // When trust proxy is configured, req.ip resolves to the true client IP
-    const ip = req.ip || req.socket.remoteAddress || "unknown";
+    // Authenticated users are completely exempt from global rate limits
+    if (req.headers.authorization?.startsWith("Bearer ")) {
+      next();
+      return;
+    }
 
-    // Only exempt genuine internal loopback connections that did NOT originate from an external proxy header
-    const isDirectLoopback =
-      (ip === "127.0.0.1" || ip === "::1" || ip === "::ffff:127.0.0.1" || ip === "localhost") &&
-      !req.headers["x-forwarded-for"];
-    if (isDirectLoopback) {
+    const ip = getClientIp(req);
+
+    // Private network / home LAN and loopback connections are exempt
+    if (isPrivateIp(ip)) {
       next();
       return;
     }
 
     const now = Date.now();
-    let info = rateLimitStore.get(ip);
+    let info = store.get(ip);
     if (!info || now > info.resetTime) {
       info = { count: 0, resetTime: now + options.windowMs };
     }
-    
+
     info.count++;
-    rateLimitStore.set(ip, info);
-    
+    store.set(ip, info);
+
     if (info.count > options.max) {
       res.status(429).json({ error: options.message });
       return;
     }
-    
+
     res.setHeader("X-RateLimit-Limit", options.max);
     res.setHeader("X-RateLimit-Remaining", Math.max(0, options.max - info.count));
     res.setHeader("X-RateLimit-Reset", Math.round(info.resetTime / 1000));
@@ -70,16 +129,80 @@ function createRateLimiter(options: { windowMs: number; max: number; message: st
   };
 }
 
-const globalRateLimiter = createRateLimiter({
+function createFailedAuthRateLimiter(options: { windowMs: number; max: number; message: string }) {
+  if (isRateLimitDisabled) {
+    return (_req: any, _res: any, next: any) => next();
+  }
+
+  const store = new Map<string, RateLimitInfo>();
+
+  const cleanupInterval = setInterval(() => {
+    const now = Date.now();
+    for (const [key, info] of store.entries()) {
+      if (now > info.resetTime) {
+        store.delete(key);
+      }
+    }
+  }, 60 * 1000);
+  cleanupInterval.unref();
+
+  return (req: any, res: any, next: any) => {
+    const ip = getClientIp(req);
+
+    // Private network / home LAN and loopback connections are exempt
+    if (isPrivateIp(ip)) {
+      next();
+      return;
+    }
+
+    const now = Date.now();
+    const info = store.get(ip);
+
+    // If currently locked out due to too many failed attempts in the window
+    if (info && now <= info.resetTime && info.count >= options.max) {
+      const remainingSeconds = Math.max(1, Math.ceil((info.resetTime - now) / 1000));
+      res.setHeader("Retry-After", remainingSeconds);
+      res.status(429).json({
+        error: options.message,
+        retryAfter: remainingSeconds,
+      });
+      return;
+    }
+
+    // Only count FAILED authentication attempts (HTTP 400 or 401)
+    res.on("finish", () => {
+      if (res.statusCode === 400 || res.statusCode === 401) {
+        const cur = store.get(ip);
+        if (!cur || now > cur.resetTime) {
+          store.set(ip, { count: 1, resetTime: now + options.windowMs });
+        } else {
+          cur.count++;
+          store.set(ip, cur);
+        }
+      } else if (res.statusCode >= 200 && res.statusCode < 300) {
+        // Successful authentication immediately resets the failed attempts
+        store.delete(ip);
+      }
+    });
+
+    next();
+  };
+}
+
+const globalMax = Number(process.env.RATE_LIMIT_GLOBAL_MAX) || 20000;
+const authMax = Number(process.env.RATE_LIMIT_AUTH_MAX) || 20;
+const authWindowMs = Number(process.env.RATE_LIMIT_AUTH_WINDOW_MS) || 60 * 1000; // 1 minute window
+
+const globalRateLimiter = createGlobalRateLimiter({
   windowMs: 15 * 60 * 1000,
-  max: 1000,
-  message: "Too many requests, please try again after 15 minutes."
+  max: globalMax,
+  message: "Too many unauthenticated requests, please try again in a few minutes."
 });
 
-const authRateLimiter = createRateLimiter({
-  windowMs: 15 * 60 * 1000,
-  max: 30,
-  message: "Too many login/registration attempts, please try again after 15 minutes."
+const authRateLimiter = createFailedAuthRateLimiter({
+  windowMs: authWindowMs,
+  max: authMax,
+  message: "Too many failed login attempts, please try again in a minute."
 });
 
 // Configure CORS

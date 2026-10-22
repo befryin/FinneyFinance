@@ -183,24 +183,28 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           <button
             onClick={toggleDensity}
             className={cn(
-              "h-8 w-8 flex items-center justify-center rounded-lg text-sidebar-foreground/75 hover:text-sidebar-foreground hover:bg-sidebar-accent/50 active:scale-95 transition-all",
-              isCompact && "text-primary bg-sidebar-accent/30"
+              "h-8 w-8 flex items-center justify-center rounded-lg active:scale-95 transition-all",
+              isCompact
+                ? "text-white bg-sidebar-accent border border-sidebar-border/80"
+                : "text-sidebar-foreground/75 hover:text-sidebar-foreground hover:bg-sidebar-accent/50"
             )}
             title={`Row Density: ${density === 'compact' ? 'Compact' : 'Standard'} (⌘⇧D)`}
             aria-label={`Row Density: ${density}`}
           >
-            <Rows3 className={cn("h-4 w-4", isCompact && "text-primary")} />
+            <Rows3 className={cn("h-4 w-4", isCompact && "text-white")} />
           </button>
           <button
             onClick={toggleHideLabels}
             className={cn(
-              "h-8 w-8 flex items-center justify-center rounded-lg text-sidebar-foreground/75 hover:text-sidebar-foreground hover:bg-sidebar-accent/50 active:scale-95 transition-all",
-              hideLabels && "text-primary bg-sidebar-accent/30"
+              "h-8 w-8 flex items-center justify-center rounded-lg active:scale-95 transition-all",
+              hideLabels
+                ? "text-white bg-sidebar-accent border border-sidebar-border/80"
+                : "text-sidebar-foreground/75 hover:text-sidebar-foreground hover:bg-sidebar-accent/50"
             )}
             title={hideLabels ? "Toolbar Icon-Only Mode Active" : "Switch Toolbar to Icon-Only"}
             aria-label="Toggle Toolbar Icon-Only Mode"
           >
-            <PanelBottom className={cn("h-4 w-4", hideLabels && "text-primary")} />
+            <PanelBottom className={cn("h-4 w-4", hideLabels && "text-white")} />
           </button>
           <button
             onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}

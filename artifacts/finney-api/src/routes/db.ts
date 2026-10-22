@@ -1,7 +1,7 @@
 import { Router } from "express";
 import * as schema from "@workspace/db";
 import { db } from "@workspace/db";
-import { eq, inArray, and, or, getTableColumns, desc, asc } from "drizzle-orm";
+import { eq, inArray, and, or, getTableColumns, desc, asc, isNull } from "drizzle-orm";
 import { requireAuth, AuthRequest } from "../middlewares/auth";
 import crypto from "crypto";
 import { computeAllowedDomains } from "../lib/domains";
@@ -29,11 +29,17 @@ async function logAudit(req: AuthRequest, action: string, tableName: string, rec
   }
 }
 
-const ADMIN_ONLY_TABLES = ['users', 'accountPermissions', 'portfolioPermissions', 'auditTrail'];
+const ADMIN_ONLY_READ_TABLES = ['users', 'auditTrail'];
+const ADMIN_ONLY_WRITE_TABLES = ['users', 'accountPermissions', 'portfolioPermissions', 'auditTrail', 'appSettings'];
 
-function checkTableRestrictions(req: AuthRequest, tableName: string): boolean {
-  if (req.user?.role !== 'admin' && ADMIN_ONLY_TABLES.includes(tableName)) {
-    return false;
+function checkTableRestrictions(req: AuthRequest, tableName: string, action: 'read' | 'write' = 'read'): boolean {
+  if (req.user?.role !== 'admin') {
+    if (action === 'read' && ADMIN_ONLY_READ_TABLES.includes(tableName)) {
+      return false;
+    }
+    if (action === 'write' && ADMIN_ONLY_WRITE_TABLES.includes(tableName)) {
+      return false;
+    }
   }
   return true;
 }
@@ -85,23 +91,67 @@ function normalizeBulkPayload(table: any, body: any[]) {
   });
 }
 
+// Check if user has explicit restrictions configured in the system
+async function hasAnyExplicitPermissions(userId: string): Promise<boolean> {
+  const [acctPerms, portPerms] = await Promise.all([
+    db.select({ id: schema.accountPermissions.id }).from(schema.accountPermissions).where(eq(schema.accountPermissions.userId, userId)).limit(1),
+    db.select({ id: schema.portfolioPermissions.id }).from(schema.portfolioPermissions).where(eq(schema.portfolioPermissions.userId, userId)).limit(1),
+  ]);
+  return acctPerms.length > 0 || portPerms.length > 0;
+}
+
 // Helper to get allowed accounts for current user
 async function getAllowedAccountIds(userId: string): Promise<string[]> {
-  const perms = await db.select().from(schema.accountPermissions).where(eq(schema.accountPermissions.userId, userId));
-  return perms.map(p => p.accountId);
+  const hasPerms = await hasAnyExplicitPermissions(userId);
+  if (!hasPerms) {
+    // Unrestricted household default: user has access to all accounts
+    const allAccounts = await db.select({ id: schema.accounts.id }).from(schema.accounts);
+    return allAccounts.map(a => a.id);
+  }
+
+  const acctPerms = await db.select().from(schema.accountPermissions).where(eq(schema.accountPermissions.userId, userId));
+  const directAccountIds = acctPerms.map(p => p.accountId);
+
+  const portPerms = await db.select().from(schema.portfolioPermissions).where(eq(schema.portfolioPermissions.userId, userId));
+  const portIds = portPerms.map(p => p.portfolioId);
+
+  let portfolioAccountIds: string[] = [];
+  if (portIds.length > 0) {
+    const acctsInPortfolios = await db.select({ id: schema.accounts.id }).from(schema.accounts).where(inArray(schema.accounts.portfolioId, portIds));
+    portfolioAccountIds = acctsInPortfolios.map(a => a.id);
+  }
+
+  return Array.from(new Set([...directAccountIds, ...portfolioAccountIds]));
 }
 
 // Helper to get allowed portfolios for current user
 async function getAllowedPortfolioIds(userId: string): Promise<string[]> {
-  const perms = await db.select().from(schema.portfolioPermissions).where(eq(schema.portfolioPermissions.userId, userId));
-  return perms.map(p => p.portfolioId);
+  const hasPerms = await hasAnyExplicitPermissions(userId);
+  if (!hasPerms) {
+    // Unrestricted household default: user has access to all portfolios
+    const allPortfolios = await db.select({ id: schema.portfolios.id }).from(schema.portfolios);
+    return allPortfolios.map(p => p.id);
+  }
+
+  const portPerms = await db.select().from(schema.portfolioPermissions).where(eq(schema.portfolioPermissions.userId, userId));
+  const directPortfolioIds = portPerms.map(p => p.portfolioId);
+
+  const acctPerms = await db.select().from(schema.accountPermissions).where(eq(schema.accountPermissions.userId, userId));
+  const directAccountIds = acctPerms.map(p => p.accountId);
+  let acctPortfolioIds: string[] = [];
+  if (directAccountIds.length > 0) {
+    const accts = await db.select({ portfolioId: schema.accounts.portfolioId }).from(schema.accounts).where(inArray(schema.accounts.id, directAccountIds));
+    acctPortfolioIds = accts.map(a => a.portfolioId).filter(Boolean);
+  }
+
+  return Array.from(new Set([...directPortfolioIds, ...acctPortfolioIds]));
 }
 
 // GET /api/db/:table
 router.get("/:table", async (req: AuthRequest, res) => {
   try {
     const tableParam = req.params.table as string;
-    if (!checkTableRestrictions(req, tableParam)) {
+    if (!checkTableRestrictions(req, tableParam, 'read')) {
       res.status(403).json({ error: "Access denied" });
       return;
     }
@@ -110,51 +160,75 @@ router.get("/:table", async (req: AuthRequest, res) => {
     
     const filters: any[] = [];
     
-    // Auto-apply RLS for tables with accountId
-    if (req.user?.role !== 'admin' && table.accountId) {
-      const allowedIds = await getAllowedAccountIds(req.user!.id);
-      if (allowedIds.length === 0) {
-        res.json([]); // No access
-        return;
+    // Non-admin querying permissions table: only return their own permissions
+    if (req.user?.role !== 'admin' && tableParam === 'accountPermissions') {
+      filters.push(eq(table.userId, req.user!.id));
+    } else if (req.user?.role !== 'admin' && tableParam === 'portfolioPermissions') {
+      filters.push(eq(table.userId, req.user!.id));
+    }
+
+    // Auto-apply RLS for tables with accountId (excluding permission table)
+    if (req.user?.role !== 'admin' && table.accountId && tableParam !== 'accountPermissions') {
+      const hasExplicit = await hasAnyExplicitPermissions(req.user!.id);
+      if (hasExplicit) {
+        const allowedIds = await getAllowedAccountIds(req.user!.id);
+        if (allowedIds.length === 0) {
+          res.json([]); // No access
+          return;
+        }
+        // In ledgerSplits, split rows without an explicit accountId inherit from the parent transaction
+        if (tableParam === 'ledgerSplits') {
+          filters.push(or(inArray(table.accountId, allowedIds), isNull(table.accountId)));
+        } else {
+          filters.push(inArray(table.accountId, allowedIds));
+        }
       }
-      filters.push(inArray(table.accountId, allowedIds));
     }
     
     // Auto-apply RLS for accounts table
     if (req.user?.role !== 'admin' && tableParam === 'accounts') {
-      const allowedPortIds = await getAllowedPortfolioIds(req.user!.id);
-      const allowedAcctIds = await getAllowedAccountIds(req.user!.id);
-      
-      const portfolioFilter = allowedPortIds.length > 0 ? inArray(table.portfolioId, allowedPortIds) : null;
-      const accountFilter = allowedAcctIds.length > 0 ? inArray(table.id, allowedAcctIds) : null;
-      
-      if (portfolioFilter && accountFilter) {
-        filters.push(or(portfolioFilter, accountFilter));
-      } else if (portfolioFilter) {
-        filters.push(portfolioFilter);
-      } else if (accountFilter) {
-        filters.push(accountFilter);
-      } else {
-        res.json([]);
-        return;
+      const hasExplicit = await hasAnyExplicitPermissions(req.user!.id);
+      if (hasExplicit) {
+        const allowedPortIds = await getAllowedPortfolioIds(req.user!.id);
+        const allowedAcctIds = await getAllowedAccountIds(req.user!.id);
+        
+        const portfolioFilter = allowedPortIds.length > 0 ? inArray(table.portfolioId, allowedPortIds) : null;
+        const accountFilter = allowedAcctIds.length > 0 ? inArray(table.id, allowedAcctIds) : null;
+        
+        if (portfolioFilter && accountFilter) {
+          filters.push(or(portfolioFilter, accountFilter));
+        } else if (portfolioFilter) {
+          filters.push(portfolioFilter);
+        } else if (accountFilter) {
+          filters.push(accountFilter);
+        } else {
+          res.json([]);
+          return;
+        }
       }
     }
     
-    // Auto-apply RLS for tables with portfolioId (excluding accounts table) or the portfolios table itself
-    if (req.user?.role !== 'admin' && table.portfolioId && tableParam !== 'accounts') {
-      const allowedIds = await getAllowedPortfolioIds(req.user!.id);
-      if (allowedIds.length === 0) {
-        res.json([]);
-        return;
+    // Auto-apply RLS for tables with portfolioId (excluding accounts and permissions) or portfolios table itself
+    if (req.user?.role !== 'admin' && table.portfolioId && tableParam !== 'accounts' && tableParam !== 'portfolioPermissions') {
+      const hasExplicit = await hasAnyExplicitPermissions(req.user!.id);
+      if (hasExplicit) {
+        const allowedIds = await getAllowedPortfolioIds(req.user!.id);
+        if (allowedIds.length === 0) {
+          res.json([]);
+          return;
+        }
+        filters.push(inArray(table.portfolioId, allowedIds));
       }
-      filters.push(inArray(table.portfolioId, allowedIds));
     } else if (req.user?.role !== 'admin' && req.params.table === 'portfolios') {
-      const allowedIds = await getAllowedPortfolioIds(req.user!.id);
-      if (allowedIds.length === 0) {
-        res.json([]);
-        return;
+      const hasExplicit = await hasAnyExplicitPermissions(req.user!.id);
+      if (hasExplicit) {
+        const allowedIds = await getAllowedPortfolioIds(req.user!.id);
+        if (allowedIds.length === 0) {
+          res.json([]);
+          return;
+        }
+        filters.push(inArray(table.id, allowedIds));
       }
-      filters.push(inArray(table.id, allowedIds));
     }
 
     for (const [key, value] of Object.entries(req.query)) {
@@ -231,11 +305,15 @@ async function checkEditAccess(
 
   const tableName = req.params?.table as string;
   // Block non-admins from modifying global config / auth tables
-  if (['accountPermissions', 'portfolioPermissions', 'users', 'appSettings'].includes(tableName)) {
+  if (['accountPermissions', 'portfolioPermissions', 'users', 'appSettings', 'auditTrail'].includes(tableName)) {
     return false;
   }
   
   if (!table.accountId && !table.portfolioId && tableName !== 'portfolios') return true; // Global tables allow edit by anyone for now
+
+  // If user has no explicit restrictions configured, default to household edit access
+  const hasExplicit = await hasAnyExplicitPermissions(req.user!.id);
+  if (!hasExplicit) return true;
   
   // Check account access
   let accountIdToCheck = bodyOrId.accountId;
@@ -267,7 +345,22 @@ async function checkEditAccess(
         eq(schema.accountPermissions.accountId, accountIdToCheck)
       )
     );
-    if (perms.length === 0 || perms[0].permissionLevel !== 'edit') return false;
+    if (perms.length > 0) {
+      if (perms[0].permissionLevel === 'edit') return true;
+    } else {
+      // Inherit from parent portfolio if configured
+      const accts = await db.select().from(schema.accounts).where(eq(schema.accounts.id, accountIdToCheck));
+      if (accts.length > 0 && accts[0].portfolioId) {
+        const portPerms = await db.select().from(schema.portfolioPermissions).where(
+          and(
+            eq(schema.portfolioPermissions.userId, req.user!.id),
+            eq(schema.portfolioPermissions.portfolioId, accts[0].portfolioId)
+          )
+        );
+        if (portPerms.length > 0 && portPerms[0].permissionLevel === 'edit') return true;
+      }
+    }
+    return false;
   }
   
   if (portfolioIdToCheck) {
@@ -292,11 +385,15 @@ async function checkEditAccessBulk(
 
   const tableName = req.params?.table as string;
   // Block non-admins from modifying global config / auth tables
-  if (['accountPermissions', 'portfolioPermissions', 'users', 'appSettings'].includes(tableName)) {
+  if (['accountPermissions', 'portfolioPermissions', 'users', 'appSettings', 'auditTrail'].includes(tableName)) {
     return false;
   }
   
   if (!table.accountId && !table.portfolioId && tableName !== 'portfolios') return true; // Global tables allow edit by anyone for now
+
+  // If user has no explicit restrictions configured, default to household edit access
+  const hasExplicit = await hasAnyExplicitPermissions(req.user!.id);
+  if (!hasExplicit) return true;
 
   // Fetch records for any items that only have an ID but lack explicit accountId/portfolioId
   const idsToFetch = items.filter(item => !item.accountId && !item.portfolioId && item.id).map(item => item.id as string);
@@ -348,7 +445,20 @@ async function checkEditAccessBulk(
       perms.filter(p => p.permissionLevel === 'edit').map(p => p.accountId)
     );
     for (const accId of accountIds) {
-      if (!allowedAccounts.has(accId)) return false;
+      if (!allowedAccounts.has(accId)) {
+        // Check portfolio inheritance
+        const accts = await db.select().from(schema.accounts).where(eq(schema.accounts.id, accId));
+        if (accts.length > 0 && accts[0].portfolioId) {
+          const portPerms = await db.select().from(schema.portfolioPermissions).where(
+            and(
+              eq(schema.portfolioPermissions.userId, req.user!.id),
+              eq(schema.portfolioPermissions.portfolioId, accts[0].portfolioId)
+            )
+          );
+          if (portPerms.length > 0 && portPerms[0].permissionLevel === 'edit') continue;
+        }
+        return false;
+      }
     }
   }
 
@@ -375,7 +485,7 @@ async function checkEditAccessBulk(
 router.post("/:table", async (req: AuthRequest, res) => {
   try {
     const tableParam = req.params.table as string;
-    if (!checkTableRestrictions(req, tableParam)) {
+    if (!checkTableRestrictions(req, tableParam, 'write')) {
       res.status(403).json({ error: "Access denied" });
       return;
     }
@@ -404,7 +514,7 @@ router.post("/:table", async (req: AuthRequest, res) => {
 router.post("/:table/bulk", async (req: AuthRequest, res) => {
   try {
     const tableParam = req.params.table as string;
-    if (!checkTableRestrictions(req, tableParam)) {
+    if (!checkTableRestrictions(req, tableParam, 'write')) {
       res.status(403).json({ error: "Access denied" });
       return;
     }
@@ -434,7 +544,7 @@ router.post("/:table/bulk", async (req: AuthRequest, res) => {
 router.put("/:table/bulk", async (req: AuthRequest, res) => {
   try {
     const tableParam = req.params.table as string;
-    if (!checkTableRestrictions(req, tableParam)) {
+    if (!checkTableRestrictions(req, tableParam, 'write')) {
       res.status(403).json({ error: "Access denied" });
       return;
     }
@@ -474,7 +584,7 @@ router.put("/:table/bulk", async (req: AuthRequest, res) => {
 router.patch("/:table/:id", async (req: AuthRequest, res) => {
   try {
     const tableParam = req.params.table as string;
-    if (!checkTableRestrictions(req, tableParam)) {
+    if (!checkTableRestrictions(req, tableParam, 'write')) {
       res.status(403).json({ error: "Access denied" });
       return;
     }
@@ -516,7 +626,7 @@ router.patch("/:table/:id", async (req: AuthRequest, res) => {
 router.delete("/:table/:id", async (req: AuthRequest, res) => {
   try {
     const tableParam = req.params.table as string;
-    if (!checkTableRestrictions(req, tableParam)) {
+    if (!checkTableRestrictions(req, tableParam, 'write')) {
       res.status(403).json({ error: "Access denied" });
       return;
     }
@@ -551,7 +661,7 @@ router.delete("/:table/:id", async (req: AuthRequest, res) => {
 router.delete("/:table", async (req: AuthRequest, res) => {
   try {
     const tableParam = req.params.table as string;
-    if (!checkTableRestrictions(req, tableParam)) {
+    if (!checkTableRestrictions(req, tableParam, 'write')) {
       res.status(403).json({ error: "Access denied" });
       return;
     }

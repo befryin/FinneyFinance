@@ -219,7 +219,7 @@ export function useCdsTaxBreakdowns() {
 export function useAccountPermissions() {
   const { user } = useAuth();
   return useQuery({
-    queryKey: ["accountPermissions"],
+    queryKey: ["accountPermissions", user?.id],
     queryFn: () => apiFetch("/db/accountPermissions") as Promise<{id: string, userId: string, accountId: string, permissionLevel: 'view' | 'edit'}[]>,
     enabled: !!user,
     staleTime: STALE.static,
@@ -229,7 +229,7 @@ export function useAccountPermissions() {
 export function usePortfolioPermissions() {
   const { user } = useAuth();
   return useQuery({
-    queryKey: ["portfolioPermissions"],
+    queryKey: ["portfolioPermissions", user?.id],
     queryFn: () => apiFetch("/db/portfolioPermissions") as Promise<{id: string, userId: string, portfolioId: string, permissionLevel: 'view' | 'edit'}[]>,
     enabled: !!user,
     staleTime: STALE.static,

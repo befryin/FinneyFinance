@@ -6,6 +6,7 @@ import {
   transactions,
   holdings,
   accountPermissions,
+  portfolioPermissions,
   transactionTypes,
   securities,
   assetCategories,
@@ -34,6 +35,36 @@ const yahooFinance = new YahooFinance({ suppressNotices: ["yahooSurvey"] });
 const CACHE_DIR = path.join(process.cwd(), "data", "cached_profiles");
 fs.mkdirSync(CACHE_DIR, { recursive: true });
 
+async function hasAnyExplicitPermissions(userId: string): Promise<boolean> {
+  const [acctPerms, portPerms] = await Promise.all([
+    db.select({ id: accountPermissions.id }).from(accountPermissions).where(eq(accountPermissions.userId, userId)).limit(1),
+    db.select({ id: portfolioPermissions.id }).from(portfolioPermissions).where(eq(portfolioPermissions.userId, userId)).limit(1),
+  ]);
+  return acctPerms.length > 0 || portPerms.length > 0;
+}
+
+async function getAllowedAccountIds(userId: string): Promise<string[]> {
+  const hasPerms = await hasAnyExplicitPermissions(userId);
+  if (!hasPerms) {
+    const allAccounts = await db.select({ id: accounts.id }).from(accounts);
+    return allAccounts.map(a => a.id);
+  }
+
+  const acctPerms = await db.select().from(accountPermissions).where(eq(accountPermissions.userId, userId));
+  const directAccountIds = acctPerms.map(p => p.accountId);
+
+  const portPerms = await db.select().from(portfolioPermissions).where(eq(portfolioPermissions.userId, userId));
+  const portIds = portPerms.map(p => p.portfolioId);
+
+  let portfolioAccountIds: string[] = [];
+  if (portIds.length > 0) {
+    const acctsInPortfolios = await db.select({ id: accounts.id }).from(accounts).where(inArray(accounts.portfolioId, portIds));
+    portfolioAccountIds = acctsInPortfolios.map(a => a.id);
+  }
+
+  return Array.from(new Set([...directAccountIds, ...portfolioAccountIds]));
+}
+
 // Helper to check if a user has access to an account
 async function checkAccountAccess(
   req: AuthRequest,
@@ -42,6 +73,9 @@ async function checkAccountAccess(
 ) {
   if (req.user?.role === "admin") return true;
   if (!req.user?.id) return false;
+
+  const hasPerms = await hasAnyExplicitPermissions(req.user.id);
+  if (!hasPerms) return true; // Unrestricted household default
 
   const perms = await db
     .select()
@@ -53,10 +87,30 @@ async function checkAccountAccess(
       ),
     );
 
-  if (perms.length === 0) return false;
-  if (level === "edit" && perms[0].permissionLevel !== "edit") return false;
+  if (perms.length > 0) {
+    if (level === "edit" && perms[0].permissionLevel !== "edit") return false;
+    return true;
+  }
 
-  return true;
+  // Check parent portfolio permission
+  const acct = await db.select().from(accounts).where(eq(accounts.id, accountId));
+  if (acct.length > 0 && acct[0].portfolioId) {
+    const portPerms = await db
+      .select()
+      .from(portfolioPermissions)
+      .where(
+        and(
+          eq(portfolioPermissions.userId, req.user.id),
+          eq(portfolioPermissions.portfolioId, acct[0].portfolioId),
+        ),
+      );
+    if (portPerms.length > 0) {
+      if (level === "edit" && portPerms[0].permissionLevel !== "edit") return false;
+      return true;
+    }
+  }
+
+  return false;
 }
 
 // Fetch Portfolios (for now we return all, or just those they have accounts for)
@@ -87,11 +141,7 @@ router.get("/accounts", async (req: AuthRequest, res) => {
     if (req.user?.role === "admin") {
       filtered = await db.select().from(accounts);
     } else {
-      const perms = await db
-        .select()
-        .from(accountPermissions)
-        .where(eq(accountPermissions.userId, req.user!.id));
-      const allowedIds = perms.map((p) => p.accountId);
+      const allowedIds = await getAllowedAccountIds(req.user!.id);
       if (allowedIds.length === 0) {
         res.json([]);
         return;
@@ -238,11 +288,7 @@ router.get(
         res.json(txs);
         return;
       } else {
-        const perms = await db
-          .select()
-          .from(accountPermissions)
-          .where(eq(accountPermissions.userId, req.user!.id));
-        const allowedIds = perms.map((p) => p.accountId);
+        const allowedIds = await getAllowedAccountIds(req.user!.id);
         if (allowedIds.length === 0) {
           res.json([]);
           return;

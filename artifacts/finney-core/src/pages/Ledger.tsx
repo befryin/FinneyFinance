@@ -363,8 +363,6 @@ export default function Ledger() {
   const recurringTxsQuery = useLedgerRecurringTransactions();
 
   const isLoading =
-    accountPermissionsQuery.isLoading ||
-    appSettingsQuery.isLoading ||
     accountsQuery.isLoading ||
     categoriesQuery.isLoading ||
     transactionsQuery.isLoading ||
@@ -372,7 +370,6 @@ export default function Ledger() {
     recurringTxsQuery.isLoading;
 
   const isError =
-    accountPermissionsQuery.isError ||
     appSettingsQuery.isError ||
     accountsQuery.isError ||
     categoriesQuery.isError ||

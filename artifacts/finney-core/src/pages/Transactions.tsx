@@ -1270,8 +1270,7 @@ export default function Transactions() {
     securitiesQuery.isError ||
     allTxQuery.isError ||
     txTypesQuery.isError ||
-    assetCategoriesQuery.isError ||
-    accountPermissionsQuery.isError;
+    assetCategoriesQuery.isError;
 
   const handleRetry = () => {
     accountsQuery.refetch();

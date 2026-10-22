@@ -143,6 +143,7 @@ export default function Portfolios() {
 
   const hasEditAccessForPortfolio = (portfolioId: string) => {
     if (user?.role === 'admin') return true;
+    if (!portfolioPermissions || portfolioPermissions.length === 0) return true;
     const perm = portfolioPermissions.find(p => p.portfolioId === portfolioId);
     return perm?.permissionLevel === 'edit';
   };

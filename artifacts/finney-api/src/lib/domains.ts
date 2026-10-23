@@ -1,13 +1,57 @@
 import { db, appSettings } from "@workspace/db";
 import { eq } from "drizzle-orm";
 
+export function isPrivateOrLocalHost(hostname: string): boolean {
+  const host = hostname.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  if (
+    !host ||
+    host === "localhost" ||
+    host === "127.0.0.1" ||
+    host === "::1" ||
+    host === "::" ||
+    host === "0.0.0.0" ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal") ||
+    host === "metadata.google.internal"
+  ) {
+    return true;
+  }
+  // Check IPv4 and IPv4-mapped IPv6 private and link-local ranges
+  const normalizedIpv4 = host.startsWith("::ffff:") ? host.slice(7) : host;
+  if (
+    normalizedIpv4.startsWith("10.") ||
+    normalizedIpv4.startsWith("127.") ||
+    normalizedIpv4.startsWith("169.254.") ||
+    normalizedIpv4.startsWith("192.168.") ||
+    /^172\.(1[6-9]|2[0-9]|3[0-1])\./.test(normalizedIpv4)
+  ) {
+    return true;
+  }
+  // Check IPv6 unique-local (fc00::/7) and link-local (fe80::/10)
+  if (
+    host.startsWith("fc") ||
+    host.startsWith("fd") ||
+    host.startsWith("fe80:")
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export function getRootDomain(hostname: string): string {
   const trimmed = hostname.trim().toLowerCase();
   const parts = trimmed.split(".");
   if (parts.length > 2) {
     const last2 = parts.slice(-2).join(".");
-    const tlds = ["co.uk", "com.br", "net.au", "org.uk", "gov.uk", "com.cn", "net.cn", "org.cn", "co.jp", "com.tw", "com.hk"];
-    if (tlds.some(tld => last2.endsWith(tld))) {
+    const tlds = [
+      "co.uk", "org.uk", "gov.uk",
+      "com.br", "net.au", "com.au", "gov.au",
+      "com.cn", "net.cn", "org.cn",
+      "co.jp", "com.tw", "com.hk", "co.nz", "co.za",
+      "gc.ca", "on.ca", "bc.ca", "qc.ca", "ab.ca",
+      "mb.ca", "sk.ca", "ns.ca", "nb.ca", "nl.ca", "pe.ca"
+    ];
+    if (tlds.some(tld => last2 === tld || last2.endsWith("." + tld))) {
       return parts.slice(-3).join(".");
     }
     return last2;

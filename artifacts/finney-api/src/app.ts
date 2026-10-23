@@ -52,15 +52,13 @@ const isRateLimitDisabled =
   process.env.DISABLE_RATE_LIMIT === "true" || process.env.ENABLE_RATE_LIMIT === "false";
 
 function getClientIp(req: any): string {
-  const cfIp = req.headers["cf-connecting-ip"];
-  if (typeof cfIp === "string" && cfIp.trim()) {
-    return cfIp.trim();
+  if (process.env.TRUST_CLOUDFLARE === "true") {
+    const cfIp = req.headers["cf-connecting-ip"];
+    if (typeof cfIp === "string" && cfIp.trim()) {
+      return cfIp.trim();
+    }
   }
-  const realIp = req.headers["x-real-ip"];
-  if (typeof realIp === "string" && realIp.trim()) {
-    return realIp.trim();
-  }
-  return req.ip || req.socket.remoteAddress || "unknown";
+  return req.ip || req.socket?.remoteAddress || "unknown";
 }
 
 function isPrivateIp(ip: string): boolean {
@@ -94,15 +92,9 @@ function createGlobalRateLimiter(options: { windowMs: number; max: number; messa
   cleanupInterval.unref();
 
   return (req: any, res: any, next: any) => {
-    // Authenticated users are completely exempt from global rate limits
-    if (req.headers.authorization?.startsWith("Bearer ")) {
-      next();
-      return;
-    }
-
     const ip = getClientIp(req);
 
-    // Private network / home LAN and loopback connections are exempt
+    // Private network / home LAN and loopback connections are exempt from general API request limits
     if (isPrivateIp(ip)) {
       next();
       return;
@@ -148,13 +140,6 @@ function createFailedAuthRateLimiter(options: { windowMs: number; max: number; m
 
   return (req: any, res: any, next: any) => {
     const ip = getClientIp(req);
-
-    // Private network / home LAN and loopback connections are exempt
-    if (isPrivateIp(ip)) {
-      next();
-      return;
-    }
-
     const now = Date.now();
     const info = store.get(ip);
 
@@ -169,9 +154,9 @@ function createFailedAuthRateLimiter(options: { windowMs: number; max: number; m
       return;
     }
 
-    // Only count FAILED authentication attempts (HTTP 400 or 401)
+    // Only count FAILED authentication attempts (HTTP 400, 401, or 403)
     res.on("finish", () => {
-      if (res.statusCode === 400 || res.statusCode === 401) {
+      if (res.statusCode === 400 || res.statusCode === 401 || res.statusCode === 403) {
         const cur = store.get(ip);
         if (!cur || now > cur.resetTime) {
           store.set(ip, { count: 1, resetTime: now + options.windowMs });
@@ -260,14 +245,27 @@ const corsOptions = {
 };
 
 app.use(cors(corsOptions));
-app.use(express.json({ limit: '50mb' }));
-app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
-// Apply rate limits
+// Security headers
+app.use((_req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  res.setHeader("X-Permitted-Cross-Domain-Policies", "none");
+  next();
+});
+
+// Apply rate limits before body parsing to prevent unauthenticated large-payload DoS
 app.use("/api", globalRateLimiter);
 app.use("/api/auth/login", authRateLimiter);
 app.use("/api/auth/register", authRateLimiter);
 app.use("/api/auth/change-password", authRateLimiter);
+
+// Scoped 50mb limit for bulk import / database endpoints; 2mb default elsewhere
+app.use("/api/db", express.json({ limit: "50mb" }));
+app.use("/api/finance", express.json({ limit: "50mb" }));
+app.use(express.json({ limit: "2mb" }));
+app.use(express.urlencoded({ extended: true, limit: "2mb" }));
 
 app.use("/api", router);
 

@@ -35,37 +35,128 @@ const yahooFinance = new YahooFinance({ suppressNotices: ["yahooSurvey"] });
 const CACHE_DIR = path.join(process.cwd(), "data", "cached_profiles");
 fs.mkdirSync(CACHE_DIR, { recursive: true });
 
-async function hasAnyExplicitPermissions(userId: string): Promise<boolean> {
-  const [acctPerms, portPerms] = await Promise.all([
-    db.select({ id: accountPermissions.id }).from(accountPermissions).where(eq(accountPermissions.userId, userId)).limit(1),
-    db.select({ id: portfolioPermissions.id }).from(portfolioPermissions).where(eq(portfolioPermissions.userId, userId)).limit(1),
-  ]);
-  return acctPerms.length > 0 || portPerms.length > 0;
+const ALLOWED_IMPORT_ROOT = path.resolve(
+  process.env.FINNEY_IMPORT_DIR || path.join(process.cwd(), "data", "imports"),
+);
+
+function resolveAllowedImportDirectory(inputDir: unknown): string | null {
+  if (!inputDir || typeof inputDir !== "string") return null;
+  const resolved = path.resolve(inputDir.trim());
+  if (
+    resolved === ALLOWED_IMPORT_ROOT ||
+    resolved.startsWith(ALLOWED_IMPORT_ROOT + path.sep)
+  ) {
+    return resolved;
+  }
+  return null;
 }
 
-async function getAllowedAccountIds(userId: string): Promise<string[]> {
-  const hasPerms = await hasAnyExplicitPermissions(userId);
-  if (!hasPerms) {
-    const allAccounts = await db.select({ id: accounts.id }).from(accounts);
-    return allAccounts.map(a => a.id);
+function validateFmpBaseUrl(rawUrl?: string | null): string {
+  const candidate = (rawUrl || "https://financialmodelingprep.com")
+    .trim()
+    .replace(/\/$/, "");
+  let parsed: URL;
+  try {
+    parsed = new URL(candidate);
+  } catch {
+    throw new Error("Invalid FMP Base URL");
   }
+  if (parsed.protocol !== "https:") {
+    throw new Error("FMP Base URL must use HTTPS");
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (
+    host !== "financialmodelingprep.com" &&
+    !host.endsWith(".financialmodelingprep.com")
+  ) {
+    throw new Error(
+      "FMP Base URL hostname must be financialmodelingprep.com",
+    );
+  }
+  return `${parsed.origin}${parsed.pathname}`.replace(/\/$/, "");
+}
 
-  const acctPerms = await db.select().from(accountPermissions).where(eq(accountPermissions.userId, userId));
-  const directAccountIds = acctPerms.map(p => p.accountId);
+async function getAllowedAccountIds(
+  userId: string,
+  requireEdit = false,
+): Promise<string[]> {
+  const acctPerms = await db
+    .select()
+    .from(accountPermissions)
+    .where(eq(accountPermissions.userId, userId));
+  const directAccountIds = acctPerms
+    .filter((p) => !requireEdit || p.permissionLevel === "edit")
+    .map((p) => p.accountId);
+  const explicitlyRestrictedToView = new Set(
+    acctPerms
+      .filter((p) => p.permissionLevel !== "edit")
+      .map((p) => p.accountId),
+  );
 
-  const portPerms = await db.select().from(portfolioPermissions).where(eq(portfolioPermissions.userId, userId));
-  const portIds = portPerms.map(p => p.portfolioId);
+  const portPerms = await db
+    .select()
+    .from(portfolioPermissions)
+    .where(eq(portfolioPermissions.userId, userId));
+  const portIds = portPerms
+    .filter((p) => !requireEdit || p.permissionLevel === "edit")
+    .map((p) => p.portfolioId);
 
   let portfolioAccountIds: string[] = [];
   if (portIds.length > 0) {
-    const acctsInPortfolios = await db.select({ id: accounts.id }).from(accounts).where(inArray(accounts.portfolioId, portIds));
-    portfolioAccountIds = acctsInPortfolios.map(a => a.id);
+    const acctsInPortfolios = await db
+      .select({ id: accounts.id })
+      .from(accounts)
+      .where(inArray(accounts.portfolioId, portIds));
+    portfolioAccountIds = acctsInPortfolios
+      .map((a) => a.id)
+      .filter((id) => !requireEdit || !explicitlyRestrictedToView.has(id));
   }
 
   return Array.from(new Set([...directAccountIds, ...portfolioAccountIds]));
 }
 
-// Helper to check if a user has access to an account
+async function getAllowedPortfolioIds(
+  userId: string,
+  requireEdit = false,
+): Promise<string[]> {
+  const portPerms = await db
+    .select()
+    .from(portfolioPermissions)
+    .where(eq(portfolioPermissions.userId, userId));
+  const directPortfolioIds = portPerms
+    .filter((p) => !requireEdit || p.permissionLevel === "edit")
+    .map((p) => p.portfolioId);
+
+  if (requireEdit) {
+    return Array.from(new Set(directPortfolioIds));
+  }
+
+  const acctPerms = await db
+    .select()
+    .from(accountPermissions)
+    .where(eq(accountPermissions.userId, userId));
+  const directAccountIds = acctPerms.map((p) => p.accountId);
+  let acctPortfolioIds: string[] = [];
+  if (directAccountIds.length > 0) {
+    const accts = await db
+      .select({ portfolioId: accounts.portfolioId })
+      .from(accounts)
+      .where(inArray(accounts.id, directAccountIds));
+    acctPortfolioIds = accts.map((a) => a.portfolioId).filter(Boolean);
+  }
+
+  return Array.from(new Set([...directPortfolioIds, ...acctPortfolioIds]));
+}
+
+async function userHasAnyEditPermission(userId: string): Promise<boolean> {
+  const [editableAccounts, editablePortfolios] = await Promise.all([
+    getAllowedAccountIds(userId, true),
+    getAllowedPortfolioIds(userId, true),
+  ]);
+  return editableAccounts.length > 0 || editablePortfolios.length > 0;
+}
+
+// Helper to check if a user has access to an account (least-privilege: explicit grants only)
 async function checkAccountAccess(
   req: AuthRequest,
   accountId: string,
@@ -73,9 +164,6 @@ async function checkAccountAccess(
 ) {
   if (req.user?.role === "admin") return true;
   if (!req.user?.id) return false;
-
-  const hasPerms = await hasAnyExplicitPermissions(req.user.id);
-  if (!hasPerms) return true; // Unrestricted household default
 
   const perms = await db
     .select()
@@ -113,10 +201,23 @@ async function checkAccountAccess(
   return false;
 }
 
-// Fetch Portfolios (for now we return all, or just those they have accounts for)
+// Fetch Portfolios (filtered by user permissions for non-admins)
 router.get("/portfolios", async (req: AuthRequest, res) => {
-  const allPorts = await db.select().from(portfolios);
-  res.json(allPorts);
+  if (req.user?.role === "admin") {
+    const allPorts = await db.select().from(portfolios);
+    res.json(allPorts);
+    return;
+  }
+  const allowedIds = await getAllowedPortfolioIds(req.user!.id);
+  if (allowedIds.length === 0) {
+    res.json([]);
+    return;
+  }
+  const allowedPorts = await db
+    .select()
+    .from(portfolios)
+    .where(inArray(portfolios.id, allowedIds));
+  res.json(allowedPorts);
 });
 
 router.post("/portfolios", async (req: AuthRequest, res) => {
@@ -240,6 +341,13 @@ router.get("/accounts", async (req: AuthRequest, res) => {
       }
     }
 
+    // Round currency balances to 2 decimal places to eliminate IEEE-754 float drift
+    for (const bals of balancesByAccount.values()) {
+      for (const curr of Object.keys(bals)) {
+        bals[curr] = Math.round((bals[curr] + Number.EPSILON) * 100) / 100;
+      }
+    }
+
     const enriched = filtered.map((a) => ({
       ...a,
       balances: balancesByAccount.get(a.id) || {},
@@ -258,22 +366,34 @@ router.post("/accounts", async (req: AuthRequest, res) => {
     return;
   }
   const { id, portfolioId, name, type, institution, currency } = req.body;
-  await db.insert(accounts).values({
-    id: id || crypto.randomUUID(),
-    portfolioId,
-    name,
-    type,
-    institution,
-    currency,
-  });
-  // Auto-grant admin edit access
-  await db.insert(accountPermissions).values({
-    id: crypto.randomUUID(),
-    userId: req.user!.id,
-    accountId: id,
-    permissionLevel: "edit",
-  });
-  res.json({ success: true });
+  const accountId = id || crypto.randomUUID();
+
+  db.transaction(
+    (tx) => {
+      tx.insert(accounts)
+        .values({
+          id: accountId,
+          portfolioId,
+          name,
+          type,
+          institution,
+          currency,
+        })
+        .run();
+      // Auto-grant creator edit access
+      tx.insert(accountPermissions)
+        .values({
+          id: crypto.randomUUID(),
+          userId: req.user!.id,
+          accountId,
+          permissionLevel: "edit",
+        })
+        .run();
+    },
+    { behavior: "immediate" },
+  );
+
+  res.json({ success: true, id: accountId });
 });
 
 // Transactions
@@ -334,40 +454,58 @@ router.post(
   },
 );
 
+export function recalculateAccountHoldingsSync(
+  accountId: string,
+  txClient?: any,
+) {
+  const runRecalc = (client: any) => {
+    const txs = client
+      .select()
+      .from(transactions)
+      .where(eq(transactions.accountId, accountId))
+      .all();
+    const allTxTypes = client.select().from(transactionTypes).all();
+    const txTypeMap = new Map<string, (typeof allTxTypes)[0]>();
+    for (const t of allTxTypes) {
+      txTypeMap.set(t.name.toLowerCase(), t);
+    }
+
+    const newHoldings = calculateHoldings(
+      txs as any,
+      accountId,
+      txTypeMap as any,
+    );
+
+    client.delete(holdings).where(eq(holdings.accountId, accountId)).run();
+
+    if (newHoldings.length > 0) {
+      client
+        .insert(holdings)
+        .values(
+          newHoldings.map((h: any) => ({
+            id: crypto.randomUUID(),
+            accountId: h.accountId,
+            securityId: h.securityId,
+            shares: h.shares,
+            averageCost: h.averageCost,
+          })),
+        )
+        .run();
+    }
+  };
+
+  if (txClient) {
+    runRecalc(txClient);
+  } else {
+    db.transaction((tx) => runRecalc(tx), { behavior: "immediate" });
+  }
+}
+
 export async function recalculateAccountHoldings(
   accountId: string,
   txClient?: any,
 ) {
-  const client = txClient || db;
-  const txs = await client
-    .select()
-    .from(transactions)
-    .where(eq(transactions.accountId, accountId));
-  const allTxTypes = await client.select().from(transactionTypes);
-  const txTypeMap = new Map<string, (typeof allTxTypes)[0]>();
-  for (const t of allTxTypes) {
-    txTypeMap.set(t.name.toLowerCase(), t);
-  }
-
-  const newHoldings = calculateHoldings(
-    txs as any,
-    accountId,
-    txTypeMap as any,
-  );
-
-  await client.delete(holdings).where(eq(holdings.accountId, accountId));
-
-  if (newHoldings.length > 0) {
-    await client.insert(holdings).values(
-      newHoldings.map((h: any) => ({
-        id: crypto.randomUUID(),
-        accountId: h.accountId,
-        securityId: h.securityId,
-        shares: h.shares,
-        averageCost: h.averageCost,
-      })),
-    );
-  }
+  recalculateAccountHoldingsSync(accountId, txClient);
 }
 
 router.post(
@@ -380,7 +518,7 @@ router.post(
       return;
     }
 
-    await recalculateAccountHoldings(accountId as string);
+    recalculateAccountHoldingsSync(accountId as string);
     res.json({ success: true });
   },
 );
@@ -415,24 +553,31 @@ router.post("/transactions/bulk-delete", async (req: AuthRequest, res) => {
       }
     }
 
-    await db.transaction(async (txClient) => {
-      await txClient.delete(transactions).where(inArray(transactions.id, ids));
+    db.transaction(
+      (txClient) => {
+        txClient.delete(transactions).where(inArray(transactions.id, ids)).run();
 
-      for (const acctId of accountIds) {
-        await recalculateAccountHoldings(acctId, txClient);
-      }
+        for (const acctId of accountIds) {
+          recalculateAccountHoldingsSync(acctId, txClient);
+        }
 
-      await txClient.insert(auditTrail).values({
-        id: crypto.randomUUID(),
-        timestamp: new Date().toISOString(),
-        userId: req.user?.id || "anonymous",
-        action: "bulk_delete",
-        tableName: "transactions",
-        recordId: "bulk",
-        oldData: JSON.stringify({ count: existingTxs.length, ids }),
-        newData: null,
-      });
-    });
+        txClient
+          .insert(auditTrail)
+          .values({
+            id: crypto.randomUUID(),
+            timestamp: new Date().toISOString(),
+            userId: req.user?.id || "anonymous",
+            username: req.user?.username || null,
+            action: "bulk_delete",
+            tableName: "transactions",
+            recordId: "bulk",
+            oldData: JSON.stringify({ count: existingTxs.length, ids }),
+            newData: null,
+          })
+          .run();
+      },
+      { behavior: "immediate" },
+    );
 
     res.json({ success: true, count: existingTxs.length });
   } catch (err: any) {
@@ -482,27 +627,35 @@ router.post("/transactions/bulk-update", async (req: AuthRequest, res) => {
       }
     }
 
-    await db.transaction(async (txClient) => {
-      await txClient
-        .update(transactions)
-        .set(updates)
-        .where(inArray(transactions.id, ids));
+    db.transaction(
+      (txClient) => {
+        txClient
+          .update(transactions)
+          .set(updates)
+          .where(inArray(transactions.id, ids))
+          .run();
 
-      for (const acctId of Array.from(affectedAccountIds)) {
-        await recalculateAccountHoldings(acctId, txClient);
-      }
+        for (const acctId of Array.from(affectedAccountIds)) {
+          recalculateAccountHoldingsSync(acctId, txClient);
+        }
 
-      await txClient.insert(auditTrail).values({
-        id: crypto.randomUUID(),
-        timestamp: new Date().toISOString(),
-        userId: req.user?.id || "anonymous",
-        action: "bulk_update",
-        tableName: "transactions",
-        recordId: "bulk",
-        oldData: JSON.stringify({ count: existingTxs.length, ids }),
-        newData: JSON.stringify(updates),
-      });
-    });
+        txClient
+          .insert(auditTrail)
+          .values({
+            id: crypto.randomUUID(),
+            timestamp: new Date().toISOString(),
+            userId: req.user?.id || "anonymous",
+            username: req.user?.username || null,
+            action: "bulk_update",
+            tableName: "transactions",
+            recordId: "bulk",
+            oldData: JSON.stringify({ count: existingTxs.length, ids }),
+            newData: JSON.stringify(updates),
+          })
+          .run();
+      },
+      { behavior: "immediate" },
+    );
 
     res.json({ success: true, count: existingTxs.length });
   } catch (err: any) {
@@ -540,29 +693,43 @@ router.post(
         "Line of Credit",
         "Expenses",
       ].includes(acct.type);
-      if (isBanking) {
-        // Delete matching ledgerSplits using a subquery select of transactionIds
-        await db
-          .delete(ledgerSplits)
-          .where(
-            inArray(
-              ledgerSplits.transactionId,
-              db
-                .select({ id: ledgerTransactions.id })
-                .from(ledgerTransactions)
-                .where(eq(ledgerTransactions.accountId, accountId)),
-            ),
-          );
-        // Delete ledgerTransactions
-        await db
-          .delete(ledgerTransactions)
-          .where(eq(ledgerTransactions.accountId, accountId));
-      } else {
-        await db
-          .delete(transactions)
-          .where(eq(transactions.accountId, accountId));
-        await db.delete(holdings).where(eq(holdings.accountId, accountId));
-      }
+
+      db.transaction(
+        (txClient) => {
+          if (isBanking) {
+            const txIds = txClient
+              .select({ id: ledgerTransactions.id })
+              .from(ledgerTransactions)
+              .where(eq(ledgerTransactions.accountId, accountId))
+              .all()
+              .map((t) => t.id);
+            if (txIds.length > 0) {
+              txClient
+                .delete(ledgerSplits)
+                .where(inArray(ledgerSplits.transactionId, txIds))
+                .run();
+            }
+            txClient
+              .delete(ledgerSplits)
+              .where(eq(ledgerSplits.accountId, accountId))
+              .run();
+            txClient
+              .delete(ledgerTransactions)
+              .where(eq(ledgerTransactions.accountId, accountId))
+              .run();
+          } else {
+            txClient
+              .delete(transactions)
+              .where(eq(transactions.accountId, accountId))
+              .run();
+            txClient
+              .delete(holdings)
+              .where(eq(holdings.accountId, accountId))
+              .run();
+          }
+        },
+        { behavior: "immediate" },
+      );
 
       res.json({ success: true });
     } catch (err: any) {
@@ -604,28 +771,7 @@ router.post(
         return;
       }
 
-      if (replacementTypeName) {
-        // Find affected accounts before reassigning
-        const affectedTxs = await db
-          .select({ accountId: transactions.accountId })
-          .from(transactions)
-          .where(eq(transactions.type, typeToDelete.name));
-        const affectedAccountIds = [
-          ...new Set(affectedTxs.map((t) => t.accountId)),
-        ];
-
-        // Reassign transactions
-        await db
-          .update(transactions)
-          .set({ type: replacementTypeName })
-          .where(eq(transactions.type, typeToDelete.name));
-
-        // Recalculate holdings for affected accounts
-        await Promise.all(
-          affectedAccountIds.map((accId) => recalculateAccountHoldings(accId)),
-        );
-      } else {
-        // Check if there are any transactions using this type
+      if (!replacementTypeName) {
         const existingTxs = await db
           .select()
           .from(transactions)
@@ -642,8 +788,37 @@ router.post(
         }
       }
 
-      // Now delete the type
-      await db.delete(transactionTypes).where(eq(transactionTypes.id, typeId));
+      db.transaction(
+        (txClient) => {
+          if (replacementTypeName) {
+            const affectedTxs = txClient
+              .select({ accountId: transactions.accountId })
+              .from(transactions)
+              .where(eq(transactions.type, typeToDelete.name))
+              .all();
+            const affectedAccountIds = [
+              ...new Set(affectedTxs.map((t) => t.accountId)),
+            ];
+
+            txClient
+              .update(transactions)
+              .set({ type: replacementTypeName })
+              .where(eq(transactions.type, typeToDelete.name))
+              .run();
+
+            for (const accId of affectedAccountIds) {
+              recalculateAccountHoldingsSync(accId, txClient);
+            }
+          }
+
+          txClient
+            .delete(transactionTypes)
+            .where(eq(transactionTypes.id, typeId))
+            .run();
+        },
+        { behavior: "immediate" },
+      );
+
       res.json({ success: true });
     } catch (err: any) {
       logger.error(err, "DELETE /transaction-types/:id failed");
@@ -667,9 +842,7 @@ export async function fetchAndSaveFmpData(id: string): Promise<any> {
     .from(appSettings)
     .where(eq(appSettings.id, "default"))
     .get();
-  const baseUrl = (settings?.fmpBaseUrl || "https://financialmodelingprep.com")
-    .trim()
-    .replace(/\/$/, "");
+  const baseUrl = validateFmpBaseUrl(settings?.fmpBaseUrl);
   const apiKey = settings?.fmpApiKey?.trim();
 
   if (!apiKey) {
@@ -1161,11 +1334,21 @@ router.post(
 
 // POST /securities/merge
 router.post("/securities/merge", async (req: AuthRequest, res) => {
+  if (
+    req.user?.role !== "admin" &&
+    !(req.user?.id && (await userHasAnyEditPermission(req.user.id)))
+  ) {
+    res.status(403).json({ error: "Edit permission required" });
+    return;
+  }
+
   const { sourceId, destinationId, nameOption, newName, newSymbol } = req.body;
-  if (!sourceId || !destinationId) {
+  if (!sourceId || !destinationId || sourceId === destinationId) {
     res
       .status(400)
-      .json({ error: "Source and destination security IDs are required" });
+      .json({
+        error: "Valid, distinct source and destination security IDs are required",
+      });
     return;
   }
 
@@ -1207,32 +1390,47 @@ router.post("/securities/merge", async (req: AuthRequest, res) => {
       finalSymbol = newSymbol;
     }
 
-    // Update destination security
-    await db
-      .update(securities)
-      .set({ name: finalName, symbol: finalSymbol })
-      .where(eq(securities.id, destinationId));
+    db.transaction(
+      (txClient) => {
+        // Update destination security
+        txClient
+          .update(securities)
+          .set({ name: finalName, symbol: finalSymbol })
+          .where(eq(securities.id, destinationId))
+          .run();
 
-    // Update transactions referencing source to destination
-    await db
-      .update(transactions)
-      .set({ securityId: destinationId })
-      .where(eq(transactions.securityId, sourceId));
+        // Update transactions referencing source to destination
+        txClient
+          .update(transactions)
+          .set({ securityId: destinationId })
+          .where(eq(transactions.securityId, sourceId))
+          .run();
 
-    // Delete source security
-    await db.delete(securities).where(eq(securities.id, sourceId));
+        // Delete source security
+        txClient.delete(securities).where(eq(securities.id, sourceId)).run();
 
-    // Clean up holdings and recalculate
-    const affectedTx = await db
-      .select({ accountId: transactions.accountId })
-      .from(transactions)
-      .where(eq(transactions.securityId, destinationId));
-    const affectedAccounts = Array.from(
-      new Set(affectedTx.map((t) => t.accountId)),
+        // Clean up holdings and recalculate for all affected accounts
+        const affectedTx = txClient
+          .select({ accountId: transactions.accountId })
+          .from(transactions)
+          .where(eq(transactions.securityId, destinationId))
+          .all();
+        const affectedAccounts = Array.from(
+          new Set(affectedTx.map((t) => t.accountId)),
+        );
+
+        txClient.delete(holdings).where(eq(holdings.securityId, sourceId)).run();
+        txClient
+          .delete(holdings)
+          .where(eq(holdings.securityId, destinationId))
+          .run();
+
+        for (const accId of affectedAccounts) {
+          recalculateAccountHoldingsSync(accId, txClient);
+        }
+      },
+      { behavior: "immediate" },
     );
-
-    await db.delete(holdings).where(eq(holdings.securityId, sourceId));
-    await db.delete(holdings).where(eq(holdings.securityId, destinationId));
 
     res.json({ success: true });
   } catch (err: any) {
@@ -1243,6 +1441,14 @@ router.post("/securities/merge", async (req: AuthRequest, res) => {
 
 // POST /categories/merge
 router.post("/categories/merge", async (req: AuthRequest, res) => {
+  if (
+    req.user?.role !== "admin" &&
+    !(req.user?.id && (await userHasAnyEditPermission(req.user.id)))
+  ) {
+    res.status(403).json({ error: "Edit permission required" });
+    return;
+  }
+
   const { sourceId, destinationId } = req.body;
   if (!sourceId || !destinationId) {
     res
@@ -1285,117 +1491,131 @@ router.post("/categories/merge", async (req: AuthRequest, res) => {
       return;
     }
 
-    // Wrap in SQLite transaction
-    const result = await db.transaction(async (txClient) => {
-      // 1. Update ledger transactions
-      const updatedLedgerTx = await txClient
-        .update(ledgerTransactions)
-        .set({ categoryId: destinationId })
-        .where(eq(ledgerTransactions.categoryId, sourceId))
-        .returning({ id: ledgerTransactions.id });
+    // Wrap in synchronous SQLite transaction
+    const result = db.transaction(
+      (txClient) => {
+        // 1. Update ledger transactions
+        const updatedLedgerTx = txClient
+          .update(ledgerTransactions)
+          .set({ categoryId: destinationId })
+          .where(eq(ledgerTransactions.categoryId, sourceId))
+          .returning({ id: ledgerTransactions.id })
+          .all();
 
-      // 2. Update ledger splits
-      const updatedSplits = await txClient
-        .update(ledgerSplits)
-        .set({ categoryId: destinationId })
-        .where(eq(ledgerSplits.categoryId, sourceId))
-        .returning({ id: ledgerSplits.id });
+        // 2. Update ledger splits
+        const updatedSplits = txClient
+          .update(ledgerSplits)
+          .set({ categoryId: destinationId })
+          .where(eq(ledgerSplits.categoryId, sourceId))
+          .returning({ id: ledgerSplits.id })
+          .all();
 
-      // 3. Update investment transactions
-      const updatedTx = await txClient
-        .update(transactions)
-        .set({ categoryId: destinationId })
-        .where(eq(transactions.categoryId, sourceId))
-        .returning({ id: transactions.id });
+        // 3. Update investment transactions
+        const updatedTx = txClient
+          .update(transactions)
+          .set({ categoryId: destinationId })
+          .where(eq(transactions.categoryId, sourceId))
+          .returning({ id: transactions.id })
+          .all();
 
-      // 4. Update auto-category rules
-      const updatedRules = await txClient
-        .update(autoCategoryRules)
-        .set({ assignCategoryId: destinationId })
-        .where(eq(autoCategoryRules.assignCategoryId, sourceId))
-        .returning({ id: autoCategoryRules.id });
+        // 4. Update auto-category rules
+        const updatedRules = txClient
+          .update(autoCategoryRules)
+          .set({ assignCategoryId: destinationId })
+          .where(eq(autoCategoryRules.assignCategoryId, sourceId))
+          .returning({ id: autoCategoryRules.id })
+          .all();
 
-      // 5. Update recurring transactions
-      const updatedRecurring = await txClient
-        .update(ledgerRecurringTransactions)
-        .set({ categoryId: destinationId })
-        .where(eq(ledgerRecurringTransactions.categoryId, sourceId))
-        .returning({ id: ledgerRecurringTransactions.id });
+        // 5. Update recurring transactions
+        const updatedRecurring = txClient
+          .update(ledgerRecurringTransactions)
+          .set({ categoryId: destinationId })
+          .where(eq(ledgerRecurringTransactions.categoryId, sourceId))
+          .returning({ id: ledgerRecurringTransactions.id })
+          .all();
 
-      // Also update any recurring transactions with splits JSON
-      const allRecurringWithSplits = await txClient
-        .select()
-        .from(ledgerRecurringTransactions)
-        .all();
+        // Also update any recurring transactions with splits JSON
+        const allRecurringWithSplits = txClient
+          .select()
+          .from(ledgerRecurringTransactions)
+          .all();
 
-      for (const rec of allRecurringWithSplits) {
-        if (rec.splits && rec.splits.includes(sourceId)) {
-          try {
-            const splitsArr = JSON.parse(rec.splits);
-            let modified = false;
-            for (const s of splitsArr) {
-              if (s.categoryId === sourceId) {
-                s.categoryId = destinationId;
-                modified = true;
+        for (const rec of allRecurringWithSplits) {
+          if (rec.splits && rec.splits.includes(sourceId)) {
+            try {
+              const splitsArr = JSON.parse(rec.splits);
+              let modified = false;
+              for (const s of splitsArr) {
+                if (s.categoryId === sourceId) {
+                  s.categoryId = destinationId;
+                  modified = true;
+                }
               }
+              if (modified) {
+                txClient
+                  .update(ledgerRecurringTransactions)
+                  .set({ splits: JSON.stringify(splitsArr) })
+                  .where(eq(ledgerRecurringTransactions.id, rec.id))
+                  .run();
+              }
+            } catch {
+              // Ignore parse errors on splits
             }
-            if (modified) {
-              await txClient
-                .update(ledgerRecurringTransactions)
-                .set({ splits: JSON.stringify(splitsArr) })
-                .where(eq(ledgerRecurringTransactions.id, rec.id));
-            }
-          } catch {
-            // Ignore parse errors on splits
           }
         }
-      }
 
-      // 6. Delete source category
-      await txClient
-        .delete(expenseCategories)
-        .where(eq(expenseCategories.id, sourceId));
+        // 6. Delete source category
+        txClient
+          .delete(expenseCategories)
+          .where(eq(expenseCategories.id, sourceId))
+          .run();
 
-      // 7. Record in audit trail
-      await txClient.insert(auditTrail).values({
-        id: crypto.randomUUID(),
-        timestamp: new Date().toISOString(),
-        userId: req.user?.id || "anonymous",
-        action: "merge_categories",
-        tableName: "expense_categories",
-        recordId: destinationId,
-        oldData: JSON.stringify(srcCat),
-        newData: JSON.stringify({
-          mergedInto: destCat,
+        // 7. Record in audit trail
+        txClient
+          .insert(auditTrail)
+          .values({
+            id: crypto.randomUUID(),
+            timestamp: new Date().toISOString(),
+            userId: req.user?.id || "anonymous",
+            username: req.user?.username || null,
+            action: "merge_categories",
+            tableName: "expense_categories",
+            recordId: destinationId,
+            oldData: JSON.stringify(srcCat),
+            newData: JSON.stringify({
+              mergedInto: destCat,
+              affectedCounts: {
+                ledgerTransactions: updatedLedgerTx.length,
+                ledgerSplits: updatedSplits.length,
+                transactions: updatedTx.length,
+                rules: updatedRules.length,
+                recurring: updatedRecurring.length,
+              },
+            }),
+          })
+          .run();
+
+        return {
+          success: true,
+          sourceCategory: srcCat,
+          destinationCategory: destCat,
           affectedCounts: {
             ledgerTransactions: updatedLedgerTx.length,
             ledgerSplits: updatedSplits.length,
             transactions: updatedTx.length,
             rules: updatedRules.length,
             recurring: updatedRecurring.length,
+            total:
+              updatedLedgerTx.length +
+              updatedSplits.length +
+              updatedTx.length +
+              updatedRules.length +
+              updatedRecurring.length,
           },
-        }),
-      });
-
-      return {
-        success: true,
-        sourceCategory: srcCat,
-        destinationCategory: destCat,
-        affectedCounts: {
-          ledgerTransactions: updatedLedgerTx.length,
-          ledgerSplits: updatedSplits.length,
-          transactions: updatedTx.length,
-          rules: updatedRules.length,
-          recurring: updatedRecurring.length,
-          total:
-            updatedLedgerTx.length +
-            updatedSplits.length +
-            updatedTx.length +
-            updatedRules.length +
-            updatedRecurring.length,
-        },
-      };
-    });
+        };
+      },
+      { behavior: "immediate" },
+    );
 
     res.json(result);
   } catch (err: any) {
@@ -1410,6 +1630,14 @@ router.post("/categories/merge", async (req: AuthRequest, res) => {
 router.post(
   "/securities/:id/update-security-info",
   async (req: AuthRequest, res) => {
+    if (
+      req.user?.role !== "admin" &&
+      !(req.user?.id && (await userHasAnyEditPermission(req.user.id)))
+    ) {
+      res.status(403).json({ error: "Edit permission required" });
+      return;
+    }
+
     const id = req.params.id as string;
     const {
       symbol,
@@ -1450,76 +1678,81 @@ router.post(
       let merged = false;
       let finalSecurityId = id;
 
-      if (existingSec) {
-        // MERGE CASE
-        merged = true;
-        finalSecurityId = existingSec.id;
+      db.transaction(
+        (txClient) => {
+          if (existingSec) {
+            merged = true;
+            finalSecurityId = existingSec.id;
 
-        // Find all accounts affected by transactions referencing the old security
-        const oldTxs = await db
-          .select({ accountId: transactions.accountId })
-          .from(transactions)
-          .where(eq(transactions.securityId, id));
-        const affectedAccountIds = [...new Set(oldTxs.map((t) => t.accountId))];
+            const oldTxs = txClient
+              .select({ accountId: transactions.accountId })
+              .from(transactions)
+              .where(eq(transactions.securityId, id))
+              .all();
+            const affectedAccountIds = [
+              ...new Set(oldTxs.map((t) => t.accountId)),
+            ];
 
-        // Update all transactions referencing the old security to point to the existing security
-        await db
-          .update(transactions)
-          .set({ securityId: existingSec.id })
-          .where(eq(transactions.securityId, id));
+            txClient
+              .update(transactions)
+              .set({ securityId: existingSec.id })
+              .where(eq(transactions.securityId, id))
+              .run();
 
-        // Delete the holdings that refer to the old security
-        await db.delete(holdings).where(eq(holdings.securityId, id));
+            txClient.delete(holdings).where(eq(holdings.securityId, id)).run();
+            txClient.delete(securities).where(eq(securities.id, id)).run();
 
-        // Delete the old security record
-        await db.delete(securities).where(eq(securities.id, id));
+            const updateObj: any = {};
+            if (newName) updateObj.name = newName;
+            if (mer !== undefined) updateObj.mer = mer;
+            if (yld !== undefined) updateObj.yield = yld;
+            if (summary !== undefined) updateObj.summary = summary;
+            if (assetAllocations !== undefined)
+              updateObj.assetAllocations = assetAllocations;
 
-        // Update the existing security record with the new name, mer, yield, summary, allocations if provided
-        const updateObj: any = {};
-        if (newName) updateObj.name = newName;
-        if (mer !== undefined) updateObj.mer = mer;
-        if (yld !== undefined) updateObj.yield = yld;
-        if (summary !== undefined) updateObj.summary = summary;
-        if (assetAllocations !== undefined)
-          updateObj.assetAllocations = assetAllocations;
+            if (Object.keys(updateObj).length > 0) {
+              txClient
+                .update(securities)
+                .set(updateObj)
+                .where(eq(securities.id, existingSec.id))
+                .run();
+            }
 
-        if (Object.keys(updateObj).length > 0) {
-          await db
-            .update(securities)
-            .set(updateObj)
-            .where(eq(securities.id, existingSec.id));
-        }
+            for (const accId of affectedAccountIds) {
+              recalculateAccountHoldingsSync(accId, txClient);
+            }
+          } else {
+            const updateObj: any = {
+              symbol: newSymbol,
+              name: newName,
+              mer: mer !== undefined ? mer : null,
+              yield: yld !== undefined ? yld : null,
+              summary: summary !== undefined ? summary : null,
+              assetAllocations:
+                assetAllocations !== undefined ? assetAllocations : null,
+            };
 
-        // Recalculate holdings for all affected accounts to ensure averages, shares etc. are updated
-        await Promise.all(
-          affectedAccountIds.map((accId) => recalculateAccountHoldings(accId)),
-        );
-      } else {
-        // STANDARD RENAME / UPDATE CASE
-        const updateObj: any = {
-          symbol: newSymbol,
-          name: newName,
-          mer: mer !== undefined ? mer : null,
-          yield: yld !== undefined ? yld : null,
-          summary: summary !== undefined ? summary : null,
-          assetAllocations:
-            assetAllocations !== undefined ? assetAllocations : null,
-        };
+            txClient
+              .update(securities)
+              .set(updateObj)
+              .where(eq(securities.id, id))
+              .run();
 
-        await db.update(securities).set(updateObj).where(eq(securities.id, id));
-
-        // Recalculate holdings for any accounts that hold this security to make sure names, symbols and totals sync up properly.
-        const affectedTxs = await db
-          .select({ accountId: transactions.accountId })
-          .from(transactions)
-          .where(eq(transactions.securityId, id));
-        const affectedAccountIds = [
-          ...new Set(affectedTxs.map((t) => t.accountId)),
-        ];
-        await Promise.all(
-          affectedAccountIds.map((accId) => recalculateAccountHoldings(accId)),
-        );
-      }
+            const affectedTxs = txClient
+              .select({ accountId: transactions.accountId })
+              .from(transactions)
+              .where(eq(transactions.securityId, id))
+              .all();
+            const affectedAccountIds = [
+              ...new Set(affectedTxs.map((t) => t.accountId)),
+            ];
+            for (const accId of affectedAccountIds) {
+              recalculateAccountHoldingsSync(accId, txClient);
+            }
+          }
+        },
+        { behavior: "immediate" },
+      );
 
       const finalSec = await db
         .select()
@@ -1540,6 +1773,10 @@ router.post(
 
 // GET /securities/:id/fmp-raw-data
 router.get("/securities/:id/fmp-raw-data", async (req: AuthRequest, res) => {
+  if (req.user?.role !== "admin") {
+    res.status(403).json({ error: "Admin access required" });
+    return;
+  }
   const id = req.params.id as string;
   const endpoint = req.query.endpoint as string;
 
@@ -1559,11 +1796,7 @@ router.get("/securities/:id/fmp-raw-data", async (req: AuthRequest, res) => {
       .from(appSettings)
       .where(eq(appSettings.id, "default"))
       .get();
-    const baseUrl = (
-      settings?.fmpBaseUrl || "https://financialmodelingprep.com"
-    )
-      .trim()
-      .replace(/\/$/, "");
+    const baseUrl = validateFmpBaseUrl(settings?.fmpBaseUrl);
     const apiKey = settings?.fmpApiKey?.trim();
 
     if (!apiKey) {
@@ -1653,19 +1886,23 @@ router.get("/securities/:id/fmp-raw-data", async (req: AuthRequest, res) => {
 
 // POST /finance/test-fmp-connection
 router.post("/finance/test-fmp-connection", async (req: AuthRequest, res) => {
+  if (req.user?.role !== "admin") {
+    res.status(403).json({ error: "Only admins can test FMP connection" });
+    return;
+  }
   try {
     const settings = await db
       .select()
       .from(appSettings)
       .where(eq(appSettings.id, "default"))
       .get();
-    const baseUrl = (
-      req.body.baseUrl ||
-      settings?.fmpBaseUrl ||
-      "https://financialmodelingprep.com"
-    )
-      .trim()
-      .replace(/\/$/, "");
+    let baseUrl: string;
+    try {
+      baseUrl = validateFmpBaseUrl(req.body.baseUrl || settings?.fmpBaseUrl);
+    } catch (urlErr: any) {
+      res.status(400).json({ error: urlErr.message });
+      return;
+    }
     const apiKey = (req.body.apiKey || settings?.fmpApiKey || "").trim();
 
     if (!apiKey) {
@@ -2232,8 +2469,13 @@ router.post(
     }
 
     const { pdfDirectory } = req.body;
-    const directory =
-      pdfDirectory || "";
+    const directory = resolveAllowedImportDirectory(pdfDirectory);
+    if (!directory) {
+      res.status(400).json({
+        error: `Invalid or disallowed PDF directory. Must reside within ${ALLOWED_IMPORT_ROOT}`,
+      });
+      return;
+    }
 
     if (!fs.existsSync(directory)) {
       res.status(400).json({ error: `Directory not found: ${directory}` });
@@ -2474,59 +2716,72 @@ router.post(
       const rocAmount = sharesHeld * rocPerUnit;
       const cgAmount = sharesHeld * cgPerUnit;
 
-      const createdTxs = [];
+      const createdTxs: { type: string; amount: number }[] = [];
 
-      // Helper to delete previous adjustment transactions to prevent duplicates
-      await db
-        .delete(transactions)
-        .where(
-          and(
-            eq(transactions.accountId, accountId),
-            eq(transactions.securityId, matchedSec.id),
-            eq(transactions.date, targetDate),
-            inArray(transactions.type, [
-              "Return of Capital",
-              "Reinvested Capital Gain",
-            ]),
-          ),
-        );
+      db.transaction(
+        (txClient) => {
+          // Delete previous adjustment transactions to prevent duplicates
+          txClient
+            .delete(transactions)
+            .where(
+              and(
+                eq(transactions.accountId, accountId),
+                eq(transactions.securityId, matchedSec.id),
+                eq(transactions.date, targetDate),
+                inArray(transactions.type, [
+                  "Return of Capital",
+                  "Reinvested Capital Gain",
+                ]),
+              ),
+            )
+            .run();
 
-      // Create Return of Capital transaction if amount > 0
-      if (rocAmount > 0) {
-        const rocTxId = crypto.randomUUID();
-        await db.insert(transactions).values({
-          id: rocTxId,
-          accountId,
-          securityId: matchedSec.id,
-          date: targetDate,
-          type: "Return of Capital",
-          amount: parseFloat(rocAmount.toFixed(4)),
-          currency: "CAD",
-          isManual: true,
-          description: `[CDS T3/T5 Adjustment] Return of Capital (Box 42) for ${cleanTicker} (${sharesHeld.toFixed(4)} shares @ $${rocPerUnit.toFixed(6)}/unit)`,
-        });
-        createdTxs.push({ type: "Return of Capital", amount: rocAmount });
-      }
+          if (rocAmount > 0) {
+            const rocTxId = crypto.randomUUID();
+            txClient
+              .insert(transactions)
+              .values({
+                id: rocTxId,
+                accountId,
+                securityId: matchedSec.id,
+                date: targetDate,
+                type: "Return of Capital",
+                amount: parseFloat(rocAmount.toFixed(4)),
+                currency: "CAD",
+                isManual: true,
+                description: `[CDS T3/T5 Adjustment] Return of Capital (Box 42) for ${cleanTicker} (${sharesHeld.toFixed(4)} shares @ $${rocPerUnit.toFixed(6)}/unit)`,
+              })
+              .run();
+            createdTxs.push({ type: "Return of Capital", amount: rocAmount });
+          }
 
-      // Create Reinvested Capital Gain transaction if amount > 0
-      if (cgAmount > 0) {
-        const cgTxId = crypto.randomUUID();
-        await db.insert(transactions).values({
-          id: cgTxId,
-          accountId,
-          securityId: matchedSec.id,
-          date: targetDate,
-          type: "Reinvested Capital Gain",
-          amount: parseFloat(cgAmount.toFixed(4)),
-          currency: "CAD",
-          isManual: true,
-          description: `[CDS T3/T5 Adjustment] Reinvested Capital Gain (Box 21) for ${cleanTicker} (${sharesHeld.toFixed(4)} shares @ $${cgPerUnit.toFixed(6)}/unit)`,
-        });
-        createdTxs.push({ type: "Reinvested Capital Gain", amount: cgAmount });
-      }
+          if (cgAmount > 0) {
+            const cgTxId = crypto.randomUUID();
+            txClient
+              .insert(transactions)
+              .values({
+                id: cgTxId,
+                accountId,
+                securityId: matchedSec.id,
+                date: targetDate,
+                type: "Reinvested Capital Gain",
+                amount: parseFloat(cgAmount.toFixed(4)),
+                currency: "CAD",
+                isManual: true,
+                description: `[CDS T3/T5 Adjustment] Reinvested Capital Gain (Box 21) for ${cleanTicker} (${sharesHeld.toFixed(4)} shares @ $${cgPerUnit.toFixed(6)}/unit)`,
+              })
+              .run();
+            createdTxs.push({
+              type: "Reinvested Capital Gain",
+              amount: cgAmount,
+            });
+          }
 
-      // 5. Recalculate account holdings to make sure ACB updates
-      await recalculateAccountHoldings(accountId);
+          // Recalculate account holdings atomically inside the same transaction
+          recalculateAccountHoldingsSync(accountId, txClient);
+        },
+        { behavior: "immediate" },
+      );
 
       res.json({
         success: true,
@@ -2543,15 +2798,25 @@ router.post(
 );
 
 router.post("/import-tddi/process", async (req: AuthRequest, res) => {
-  const { directory } = req.body;
-  if (!directory) {
-    res.status(400).json({ error: "Missing directory path" });
+  if (
+    req.user?.role !== "admin" &&
+    !(req.user?.id && (await userHasAnyEditPermission(req.user.id)))
+  ) {
+    res.status(403).json({ error: "Edit permission required" });
     return;
   }
 
-  const resolvedDir = path.resolve(directory);
+  const { directory } = req.body;
+  const resolvedDir = resolveAllowedImportDirectory(directory);
+  if (!resolvedDir) {
+    res.status(400).json({
+      error: `Invalid or disallowed import directory. Must reside within ${ALLOWED_IMPORT_ROOT}`,
+    });
+    return;
+  }
+
   if (!fs.existsSync(resolvedDir)) {
-    res.status(400).json({ error: `Directory not found: ${directory}` });
+    res.status(400).json({ error: `Directory not found: ${resolvedDir}` });
     return;
   }
 

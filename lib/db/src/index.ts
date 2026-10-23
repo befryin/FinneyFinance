@@ -13,6 +13,8 @@ const dbPath = process.env.DATABASE_URL || path.resolve(process.cwd(), "../../da
 export type SqliteDatabase = Database.Database;
 const sqlite: SqliteDatabase = new Database(dbPath, { timeout: 10000 });
 sqlite.pragma('journal_mode = WAL');
+sqlite.pragma('busy_timeout = 10000');
+sqlite.pragma('synchronous = NORMAL');
 export const db = drizzle(sqlite, { schema });
 
 export function runMigrations() {

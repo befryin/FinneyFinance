@@ -163,6 +163,35 @@ export function computeLots(
           lot.costPerShare = newCost;
         }
       }
+    } else if (type === 'reinvested capital gain' || (typeDef && typeDef.costBasisImpact === 'increase' && typeDef.sharesImpact === 'none')) {
+      if (totalSharesHeld > 0) {
+        const cgPerShare = (Math.abs(tx.amount || 0) + Math.abs(tx.commission ?? 0)) / totalSharesHeld;
+        for (const lot of queue) {
+          lot.costPerShare += cgPerShare;
+        }
+      }
+    } else if (
+      type === 'stock split' ||
+      type === 'split' ||
+      (typeDef && typeDef.sharesImpact !== 'none' && typeDef.costBasisImpact === 'none')
+    ) {
+      if (totalSharesHeld > 0) {
+        let ratio = 1;
+        if (tx.splitRatio && tx.splitRatio > 0) {
+          ratio = tx.splitRatio;
+        } else if (tx.shares && tx.shares !== 0) {
+          const delta = typeDef?.sharesImpact === 'decrease' ? -Math.abs(tx.shares) : Math.abs(tx.shares);
+          ratio = (totalSharesHeld + delta) / totalSharesHeld;
+        }
+        if (ratio > 0 && ratio !== 1) {
+          for (const lot of queue) {
+            lot.sharesOriginal *= ratio;
+            lot.sharesRemaining *= ratio;
+            lot.costPerShare /= ratio;
+          }
+          totalSharesHeld *= ratio;
+        }
+      }
     }
   }
 
@@ -274,6 +303,19 @@ export function calculateRealizedGainsPerSell(
       }
     } else if (type === 'return of capital' || (typeDef && typeDef.costBasisImpact === 'decrease' && typeDef.sharesImpact === 'none')) {
       bookValue = Math.max(0, bookValue - t.amount);
+    } else if (type === 'reinvested capital gain' || (typeDef && typeDef.costBasisImpact === 'increase' && typeDef.sharesImpact === 'none')) {
+      bookValue += Math.abs(t.amount || 0) + Math.abs(t.commission || 0);
+    } else if (
+      type === 'stock split' ||
+      type === 'split' ||
+      (typeDef && typeDef.sharesImpact !== 'none' && typeDef.costBasisImpact === 'none')
+    ) {
+      if (t.splitRatio && t.splitRatio > 0 && t.splitRatio !== 1) {
+        shares *= t.splitRatio;
+      } else if (t.shares && t.shares !== 0) {
+        const delta = typeDef?.sharesImpact === 'decrease' ? -Math.abs(t.shares) : Math.abs(t.shares);
+        shares = Math.max(0, shares + delta);
+      }
     }
   }
 

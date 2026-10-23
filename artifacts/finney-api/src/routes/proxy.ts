@@ -1,36 +1,12 @@
 import { Router, type IRouter } from "express";
 import { requireAuth } from "../middlewares/auth";
 import { db, appSettings } from "@workspace/db";
-import { computeAllowedDomains } from "../lib/domains";
+import { computeAllowedDomains, isPrivateOrLocalHost } from "../lib/domains";
 import { logger } from "../lib/logger";
 
 const router: IRouter = Router();
-
-function isPrivateOrLocalHost(hostname: string): boolean {
-  const host = hostname.toLowerCase();
-  if (
-    host === "localhost" ||
-    host === "127.0.0.1" ||
-    host === "::1" ||
-    host === "0.0.0.0" ||
-    host.endsWith(".local") ||
-    host.endsWith(".internal") ||
-    host === "metadata.google.internal"
-  ) {
-    return true;
-  }
-  // Check IPv4 private and link-local ranges
-  if (
-    host.startsWith("10.") ||
-    host.startsWith("127.") ||
-    host.startsWith("169.254.") || // Cloud metadata / link-local
-    host.startsWith("192.168.") ||
-    /^172\.(1[6-9]|2[0-9]|3[0-1])\./.test(host)
-  ) {
-    return true;
-  }
-  return false;
-}
+const MAX_PROXY_BYTES = 15 * 1024 * 1024; // 15 MB cap
+const PROXY_TIMEOUT_MS = 15000;
 
 function isDomainAllowed(targetUrl: URL, allowedSet: Set<string>): boolean {
   if (targetUrl.protocol !== "http:" && targetUrl.protocol !== "https:") {
@@ -98,6 +74,7 @@ router.get("/proxy-file", requireAuth, async (req, res) => {
       const hopResp = await fetch(currentUrl.toString(), {
         headers: { "user-agent": "Mozilla/5.0 (compatible; FinneyBot/1.0)" },
         redirect: "manual",
+        signal: AbortSignal.timeout(PROXY_TIMEOUT_MS),
       });
 
       if ([301, 302, 303, 307, 308].includes(hopResp.status)) {
@@ -123,16 +100,51 @@ router.get("/proxy-file", requireAuth, async (req, res) => {
       res.status(502).json({ error: `Upstream ${r.status}` });
       return;
     }
-    
+
+    const contentLengthHeader = r.headers.get("content-length");
+    if (contentLengthHeader) {
+      const contentLength = parseInt(contentLengthHeader, 10);
+      if (!isNaN(contentLength) && contentLength > MAX_PROXY_BYTES) {
+        res.status(413).json({ error: "Upstream file exceeds maximum allowed size (15 MB)" });
+        return;
+      }
+    }
+
     // Copy content-type header
     const contentType = r.headers.get("content-type");
     if (contentType) {
       res.setHeader("Content-Type", contentType);
     }
-    
-    const arrayBuffer = await r.arrayBuffer();
-    const buffer = Buffer.from(arrayBuffer);
-    res.send(buffer);
+
+    if (!r.body) {
+      const arrayBuffer = await r.arrayBuffer();
+      if (arrayBuffer.byteLength > MAX_PROXY_BYTES) {
+        res.status(413).json({ error: "Upstream file exceeds maximum allowed size (15 MB)" });
+        return;
+      }
+      res.send(Buffer.from(arrayBuffer));
+      return;
+    }
+
+    const reader = r.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        totalBytes += value.byteLength;
+        if (totalBytes > MAX_PROXY_BYTES) {
+          await reader.cancel();
+          res.status(413).json({ error: "Upstream file exceeds maximum allowed size (15 MB)" });
+          return;
+        }
+        chunks.push(value);
+      }
+    }
+
+    res.send(Buffer.concat(chunks));
   } catch (err: any) {
     logger.error({ err, target }, "Error in proxy-file endpoint");
     res.status(500).json({ error: "Internal Server Error" });

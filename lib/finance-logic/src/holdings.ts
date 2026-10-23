@@ -29,6 +29,13 @@ export function calculateHoldings(
       ? Math.abs(tx.shares! * (tx.pricePerShare != null ? tx.pricePerShare : tx.price!)!)
       : Math.abs(tx.amount || 0);
 
+    // Handle explicit stock split ratio (e.g., 2-for-1 split => splitRatio = 2)
+    if ((txType === 'stock split' || txType === 'split') && tx.splitRatio && tx.splitRatio > 0 && tx.splitRatio !== 1) {
+      current.shares *= tx.splitRatio;
+      holdingsMap.set(tx.securityId, current);
+      continue;
+    }
+
     // Apply share impacts
     if (typeDef.sharesImpact === 'increase') {
       current.shares += shares;

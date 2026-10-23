@@ -17,12 +17,13 @@ export function calculateModifiedDietz(
   if (totalDays <= 0) return 0;
 
   for (const t of transactions) {
-    if (t.type === 'Contribution' || t.type === 'Transfer In' || t.type === 'Deposit' || t.type === 'Cash') {
+    const type = (t.type || '').toLowerCase().trim();
+    if (type === 'contribution' || type === 'transfer in' || type === 'deposit' || type === 'cash') {
       netCashFlows += t.amount;
       const tDate = new Date(t.date).getTime();
       const weight = Math.max(0, (end - tDate) / (1000 * 60 * 60 * 24)) / totalDays;
       timeWeightedCashFlows += t.amount * weight;
-    } else if (t.type === 'Withdrawal' || t.type === 'Transfer Out') {
+    } else if (type === 'withdrawal' || type === 'transfer out') {
       netCashFlows -= t.amount;
       const tDate = new Date(t.date).getTime();
       const weight = Math.max(0, (end - tDate) / (1000 * 60 * 60 * 24)) / totalDays;
@@ -83,18 +84,19 @@ export function buildXirrFlows(
   const flows: Array<{ date: Date; amount: number }> = [];
 
   for (const t of transactions) {
+    const type = (t.type || '').toLowerCase().trim();
     if (isSecurityLevel) {
-      if (t.type === 'Buy' || t.type === 'Contribution' || t.type === 'Transfer In' || t.type === 'Deposit' || t.type === 'Cash') {
+      if (type === 'buy' || type === 'contribution' || type === 'transfer in' || type === 'deposit' || type === 'cash') {
         flows.push({ date: new Date(t.date), amount: -Math.abs(t.amount) });
-      } else if (t.type === 'Sell' || t.type === 'Withdrawal' || t.type === 'Transfer Out') {
+      } else if (type === 'sell' || type === 'withdrawal' || type === 'transfer out') {
         flows.push({ date: new Date(t.date), amount: Math.abs(t.amount) });
-      } else if (t.type === 'Dividend' || t.type === 'Interest' || t.type === 'Distribution') {
+      } else if (type === 'dividend' || type === 'interest' || type === 'distribution' || type === 'return of capital' || type === 'capital gain distribution') {
         flows.push({ date: new Date(t.date), amount: Math.abs(t.amount) });
       }
     } else {
-      if (t.type === 'Contribution' || t.type === 'Transfer In' || t.type === 'Deposit' || t.type === 'Cash') {
+      if (type === 'contribution' || type === 'transfer in' || type === 'deposit' || type === 'cash') {
         flows.push({ date: new Date(t.date), amount: -Math.abs(t.amount) });
-      } else if (t.type === 'Withdrawal' || t.type === 'Transfer Out') {
+      } else if (type === 'withdrawal' || type === 'transfer out') {
         flows.push({ date: new Date(t.date), amount: Math.abs(t.amount) });
       }
     }
@@ -136,9 +138,10 @@ export function buildXirrFlowsForPeriod(
     const tMs = new Date(t.date).getTime();
     if (tMs < startMs || tMs > now) continue;
 
-    if (t.type === 'Contribution' || t.type === 'Transfer In' || t.type === 'Deposit' || t.type === 'Cash') {
+    const type = (t.type || '').toLowerCase().trim();
+    if (type === 'contribution' || type === 'transfer in' || type === 'deposit' || type === 'cash') {
       flows.push({ date: new Date(t.date), amount: -Math.abs(t.amount) });
-    } else if (t.type === 'Withdrawal' || t.type === 'Transfer Out') {
+    } else if (type === 'withdrawal' || type === 'transfer out') {
       flows.push({ date: new Date(t.date), amount: Math.abs(t.amount) });
     }
     // Buy/Sell/Dividends are internal to the portfolio — they don't represent

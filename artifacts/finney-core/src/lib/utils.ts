@@ -38,7 +38,7 @@ export function hasEditAccessForAccount(
   accountPermissions: any[]
 ): boolean {
   if (user?.role === 'admin') return true;
-  if (!accountPermissions || accountPermissions.length === 0) return true;
+  if (!accountPermissions || accountPermissions.length === 0) return false;
   const perm = accountPermissions.find(p => p.accountId === accountId);
   return perm?.permissionLevel === 'edit';
 }

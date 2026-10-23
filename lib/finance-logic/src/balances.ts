@@ -45,5 +45,9 @@ export function calculateRunningBalances(
     }
   }
 
+  for (const curr of Object.keys(balances)) {
+    balances[curr] = Math.round((balances[curr] + Number.EPSILON) * 100) / 100;
+  }
+
   return balances;
 }

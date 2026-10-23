@@ -1,7 +1,22 @@
 import { Router, type IRouter } from "express";
 import Parser from "rss-parser";
+import { requireAuth } from "../middlewares/auth";
+import { isPrivateOrLocalHost } from "../lib/domains";
 
 const router: IRouter = Router();
+router.use(requireAuth);
+
+function isSafeExternalFeedUrl(urlStr: unknown): urlStr is string {
+  if (!urlStr || typeof urlStr !== "string") return false;
+  try {
+    const u = new URL(urlStr);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return false;
+    if (isPrivateOrLocalHost(u.hostname)) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 // ─── Server-side cache ───────────────────────────────────────────────────────
 interface CacheEntry<T> {
@@ -130,7 +145,10 @@ async function fetchNewsData(customFeeds?: { url: string, publisher: string }[])
     timeout: 5000
   });
   const allNews: any[] = [];
-  const feedsToUse = (customFeeds && customFeeds.length > 0) ? customFeeds : RSS_FEEDS;
+  const rawFeeds = (customFeeds && Array.isArray(customFeeds) && customFeeds.length > 0) ? customFeeds : RSS_FEEDS;
+  const feedsToUse = rawFeeds
+    .filter((f) => f && typeof f === "object" && isSafeExternalFeedUrl(f.url))
+    .slice(0, 25);
 
   const allowedNormalized = new Set(
     feedsToUse.map(feed => normalizePublisher(feed.publisher).toLowerCase())
@@ -264,6 +282,10 @@ router.get("/news/:symbol", async (req, res) => {
       snippet: item.contentSnippet || item.content || ''
     }));
 
+    if (symbolNewsCache.size >= 200) {
+      const oldestKey = symbolNewsCache.keys().next().value;
+      if (oldestKey) symbolNewsCache.delete(oldestKey);
+    }
     symbolNewsCache.set(symbol, { data: items, fetchedAt: now });
     res.json({ news: items, cached: false });
   } catch (error) {

@@ -1,9 +1,16 @@
 node_modules
 dist
 .env
+.env.*
+**/.env
+**/.env.*
 .DS_Store
 artifacts/*/node_modules
 artifacts/*/dist
+data
+*.db
+*.db-wal
+*.db-shm
 .git
 .gemini
 coverage

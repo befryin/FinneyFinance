@@ -47,7 +47,7 @@ const queryClient = new QueryClient({
 });
 
 const LoadingFallback = () => (
-  <div className="flex flex-col items-center justify-center p-12 min-h-[400px] gap-3 text-center bg-[#000B18]">
+  <div className="flex flex-col items-center justify-center p-12 min-h-[400px] gap-3 text-center bg-background text-foreground">
     <div className="h-8 w-8 animate-spin rounded-full border-4 border-blue-500 border-t-transparent" />
     <span className="text-xs font-semibold text-muted-foreground">Loading section...</span>
   </div>
@@ -63,10 +63,10 @@ function AppRoutes() {
 
   if (isLoading) {
     return (
-      <div className="min-h-screen bg-[#000B18] flex items-center justify-center">
+      <div className="min-h-screen bg-background text-foreground flex items-center justify-center">
         <div className="flex flex-col items-center gap-3">
           <div className="h-8 w-8 animate-spin rounded-full border-4 border-blue-500 border-t-transparent" />
-          <span className="text-xs font-semibold text-gray-400">Loading Finney...</span>
+          <span className="text-xs font-semibold text-muted-foreground">Loading Finney...</span>
         </div>
       </div>
     );
@@ -74,7 +74,7 @@ function AppRoutes() {
 
   if (!user) {
     return (
-      <Suspense fallback={<div className="min-h-screen bg-[#000B18]" />}>
+      <Suspense fallback={<div className="min-h-screen bg-background text-foreground" />}>
         <Login />
       </Suspense>
     );

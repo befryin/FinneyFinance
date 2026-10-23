@@ -278,6 +278,9 @@ export const db: any = new Proxy({}, {
     if (prop === 'transaction') {
       return (mode: string, ...args: any[]) => args[args.length - 1]();
     }
+    if (prop === 'contributions') {
+      return new TableProxy('contributionRecords');
+    }
     return new TableProxy(prop);
   }
 });

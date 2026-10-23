@@ -4,6 +4,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useState, useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { db, type Account } from '@/lib/db';
+import { apiFetch } from '@/lib/api';
 import { formatCurrency } from '@/lib/csvUtils';
 import { Plus, Pencil, Trash2, Landmark, Upload } from 'lucide-react';
 import { Link } from 'wouter';
@@ -47,42 +48,27 @@ export default function BankingAccounts() {
 
   const [dataPresence, setDataPresence] = useState<Record<string, boolean>>({});
 
-  const accountHasData = async (accountId: string): Promise<boolean> => {
-    try {
-      const txs = await db.transactions.where('accountId').equals(accountId).toArray();
-      if (txs.length > 0) return true;
-    } catch {}
-    try {
-      const ltxs = await db.ledgerTransactions.where('accountId').equals(accountId).toArray();
-      if (ltxs.length > 0) return true;
-    } catch {}
-    try {
-      const holds = await db.holdings.where('accountId').equals(accountId).toArray();
-      if (holds.length > 0) return true;
-    } catch {}
-    try {
-      const contrs = await db.contributions.where('accountId').equals(accountId).toArray();
-      if (contrs.length > 0) return true;
-    } catch {}
-    try {
-      const splits = await db.ledgerSplits.where('accountId').equals(accountId).toArray();
-      if (splits.length > 0) return true;
-    } catch {}
-    const acc = accounts.find(a => a.id === accountId);
-    if (acc?.balances && Object.values(acc.balances).some(b => b !== 0)) return true;
-    return false;
-  };
-
   useEffect(() => {
     if (!accounts || accounts.length === 0) return;
-    const checkAll = async () => {
-      const presence: Record<string, boolean> = {};
-      for (const acc of accounts) {
-        presence[acc.id] = await accountHasData(acc.id);
-      }
-      setDataPresence(presence);
+    let cancelled = false;
+    apiFetch('/finance/accounts/data-presence')
+      .then((serverPresence: Record<string, boolean>) => {
+        if (cancelled) return;
+        const merged: Record<string, boolean> = {};
+        for (const acc of accounts) {
+          const hasNonZeroBalance = Boolean(
+            acc.balances && Object.values(acc.balances).some((b) => b !== 0)
+          );
+          merged[acc.id] = Boolean(serverPresence?.[acc.id]) || hasNonZeroBalance;
+        }
+        setDataPresence(merged);
+      })
+      .catch(() => {
+        // Ignore transient fetch errors
+      });
+    return () => {
+      cancelled = true;
     };
-    checkAll();
   }, [accounts]);
 
   function openNewAccount() {
@@ -120,10 +106,11 @@ export default function BankingAccounts() {
   }
 
   async function deleteAccount(id: string) {
-    await db.ledgerTransactions.where('accountId').equals(id).delete();
     await db.accounts.delete(id);
-    await queryClient.invalidateQueries({ queryKey: ['accounts'] });
-    await queryClient.invalidateQueries({ queryKey: ['ledgerTransactions'] });
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['accounts'] }),
+      queryClient.invalidateQueries({ queryKey: ['ledgerTransactions'] }),
+    ]);
     toast({ title: 'Account deleted' });
   }
 

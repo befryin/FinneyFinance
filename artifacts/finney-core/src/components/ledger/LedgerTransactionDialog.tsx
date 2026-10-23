@@ -227,69 +227,81 @@ export function LedgerTransactionDialog({
             </div>
           )}
 
-          {form.categoryId === 'split' && (
-            <div className="space-y-4 col-span-2 bg-muted/30 p-4 rounded-md border border-border/50">
-              <div className="flex items-center justify-between">
-                <h4 className="text-sm font-semibold">Splits</h4>
-                <span className="text-xs text-muted-foreground font-mono">
-                  Remaining: {formatCurrency(form.amount - form.splits.reduce((sum, split) => sum + (split.amount || 0), 0))}
-                </span>
-              </div>
-              {form.splits.map((split, i) => (
-                <div key={i} className="space-y-1.5 p-2.5 rounded-md bg-background/60 border border-border/30">
-                  <div className="flex gap-2 items-start">
-                    <div className="flex-1 space-y-1">
-                      <SearchableSelect
-                        options={plainCategoryOptions}
-                        value={split.categoryId}
-                        onValueChange={v => updateSplit(i, 'categoryId', v)}
-                        placeholder="Select category..."
-                        searchPlaceholder="Search or create..."
-                        className="h-8 text-xs py-0"
-                        onCreateNew={handleCreateCategory}
-                      />
-                    </div>
-                    <div className="w-24 space-y-1">
-                      <MathInput 
-                        value={split.amount} 
-                        onValueChange={(v: number) => updateSplit(i, 'amount', v)} 
-                        className="h-8 text-xs"
-                      />
-                    </div>
-                    <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive" onClick={() => setForm(f => ({...f, splits: f.splits.filter((_, idx) => idx !== i)}))}>
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </Button>
-                  </div>
-                  <div className="flex gap-2 items-center mt-1.5">
-                    <span className="text-[10px] text-muted-foreground uppercase tracking-wider font-medium shrink-0 w-12">Account</span>
-                    <Select value={split.accountId || '__parent__'} onValueChange={v => updateSplit(i, 'accountId', v === '__parent__' ? '' : v)}>
-                      <SelectTrigger className="h-7 text-xs flex-1">
-                        <SelectValue placeholder="Parent account" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="__parent__" className="text-xs">Parent account (default)</SelectItem>
-                        {bankingAccounts.filter(a => a.id !== form.accountId).map(a => (
-                          <SelectItem key={a.id} value={a.id} className="text-xs">{a.name} ({a.currency})</SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div className="flex gap-2 items-center mt-1.5">
-                    <span className="text-[10px] text-muted-foreground uppercase tracking-wider font-medium shrink-0 w-12">Memo</span>
-                    <Input 
-                      value={split.memo || ''} 
-                      onChange={e => updateSplit(i, 'memo', e.target.value)}
-                      className="h-7 text-xs flex-1"
-                      placeholder="Split memo..."
-                    />
-                  </div>
+          {form.categoryId === 'split' && (() => {
+            const splitSum = form.splits.reduce((sum, split) => sum + (Number(split.amount) || 0), 0);
+            const remaining = Math.round(((Number(form.amount) || 0) - splitSum + Number.EPSILON) * 100) / 100;
+            const isBalanced = Math.abs(remaining) < 0.005;
+            return (
+              <div className="space-y-4 col-span-2 bg-muted/30 p-4 rounded-md border border-border/50">
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="text-sm font-semibold">Splits</h4>
+                  <span
+                    className={cn(
+                      "inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-mono font-semibold border transition-colors",
+                      isBalanced
+                        ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30"
+                        : "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30"
+                    )}
+                  >
+                    {isBalanced ? "✓ Balanced" : `${formatCurrency(remaining)} remaining`}
+                  </span>
                 </div>
-              ))}
-              <Button type="button" variant="outline" size="sm" onClick={addSplit} className="w-full text-xs h-8">
-                <Plus className="h-3 w-3 mr-1" /> Add Split Line
-              </Button>
-            </div>
-          )}
+                {form.splits.map((split, i) => (
+                  <div key={i} className="space-y-1.5 p-2.5 rounded-md bg-background/60 border border-border/30">
+                    <div className="flex gap-2 items-start">
+                      <div className="flex-1 space-y-1">
+                        <SearchableSelect
+                          options={plainCategoryOptions}
+                          value={split.categoryId}
+                          onValueChange={v => updateSplit(i, 'categoryId', v)}
+                          placeholder="Select category..."
+                          searchPlaceholder="Search or create..."
+                          className="h-8 text-xs py-0"
+                          onCreateNew={handleCreateCategory}
+                        />
+                      </div>
+                      <div className="w-24 space-y-1">
+                        <MathInput 
+                          value={split.amount} 
+                          onValueChange={(v: number) => updateSplit(i, 'amount', v)} 
+                          className="h-8 text-xs"
+                        />
+                      </div>
+                      <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive" onClick={() => setForm(f => ({...f, splits: f.splits.filter((_, idx) => idx !== i)}))}>
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                    <div className="flex gap-2 items-center mt-1.5">
+                      <span className="text-[10px] text-muted-foreground uppercase tracking-wider font-medium shrink-0 w-12">Account</span>
+                      <Select value={split.accountId || '__parent__'} onValueChange={v => updateSplit(i, 'accountId', v === '__parent__' ? '' : v)}>
+                        <SelectTrigger className="h-7 text-xs flex-1">
+                          <SelectValue placeholder="Parent account" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="__parent__" className="text-xs">Parent account (default)</SelectItem>
+                          {bankingAccounts.filter(a => a.id !== form.accountId).map(a => (
+                            <SelectItem key={a.id} value={a.id} className="text-xs">{a.name} ({a.currency})</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="flex gap-2 items-center mt-1.5">
+                      <span className="text-[10px] text-muted-foreground uppercase tracking-wider font-medium shrink-0 w-12">Memo</span>
+                      <Input 
+                        value={split.memo || ''} 
+                        onChange={e => updateSplit(i, 'memo', e.target.value)}
+                        className="h-7 text-xs flex-1"
+                        placeholder="Split memo..."
+                      />
+                    </div>
+                  </div>
+                ))}
+                <Button type="button" variant="outline" size="sm" onClick={addSplit} className="w-full text-xs h-8">
+                  <Plus className="h-3 w-3 mr-1" /> Add Split Line
+                </Button>
+              </div>
+            );
+          })()}
 
           <div className="space-y-2 col-span-2">
             <Label>Memo / Notes</Label>

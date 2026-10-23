@@ -15,6 +15,7 @@ import { BarChart3, TrendingDown, ArrowRightLeft, Target, LineChart, Check, Chev
 import { cn } from '@/lib/utils';
 import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet';
 import Categories from '@/pages/Categories';
+import { usePrivacy } from '@/contexts/PrivacyContext';
 
 const CHART_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#ef4444', '#06b6d4', '#ec4899', '#84cc16'];
 
@@ -725,6 +726,7 @@ export default function ExpenseReports() {
   }, [incomeGroups]);
 
   const netSavings = totalIncome - totalExpense;
+  const { isMasked } = usePrivacy();
 
   return (
     <div className="p-6 space-y-6 ">
@@ -739,19 +741,19 @@ export default function ExpenseReports() {
         <Card className="bg-emerald-50 border-emerald-100 dark:bg-emerald-950/20 dark:border-emerald-900/50">
           <CardContent className="p-5">
             <p className="text-xs text-emerald-600 dark:text-emerald-400 uppercase font-semibold">Total Income</p>
-            <p className="text-3xl font-bold mt-1 text-emerald-700 dark:text-emerald-300">{formatCurrency(totalIncome)}</p>
+            <p className={cn("text-3xl font-bold mt-1 num text-emerald-700 dark:text-emerald-300 transition-all duration-300", isMasked && "filter blur-md select-none pointer-events-none")}>{formatCurrency(totalIncome)}</p>
           </CardContent>
         </Card>
         <Card className="bg-rose-50 border-rose-100 dark:bg-rose-950/20 dark:border-rose-900/50">
           <CardContent className="p-5">
             <p className="text-xs text-rose-600 dark:text-rose-400 uppercase font-semibold">Total Expenses</p>
-            <p className="text-3xl font-bold mt-1 text-rose-700 dark:text-rose-300">{formatCurrency(totalExpense)}</p>
+            <p className={cn("text-3xl font-bold mt-1 num text-rose-700 dark:text-rose-300 transition-all duration-300", isMasked && "filter blur-md select-none pointer-events-none")}>{formatCurrency(totalExpense)}</p>
           </CardContent>
         </Card>
         <Card className={cn(netSavings >= 0 ? 'bg-blue-50 border-blue-100 dark:bg-blue-950/20 dark:border-blue-900/50' : 'bg-orange-50 border-orange-100 dark:bg-orange-950/20 dark:border-orange-900/50')}>
           <CardContent className="p-5">
             <p className={cn("text-xs uppercase font-semibold", netSavings >= 0 ? "text-blue-600 dark:text-blue-400" : "text-orange-600 dark:text-orange-400")}>Net Savings</p>
-            <p className={cn("text-3xl font-bold mt-1", netSavings >= 0 ? "text-blue-700 dark:text-blue-300" : "text-orange-700 dark:text-orange-300")}>{formatCurrency(netSavings)}</p>
+            <p className={cn("text-3xl font-bold mt-1 num transition-all duration-300", netSavings >= 0 ? "text-blue-700 dark:text-blue-300" : "text-orange-700 dark:text-orange-300", isMasked && "filter blur-md select-none pointer-events-none")}>{formatCurrency(netSavings)}</p>
           </CardContent>
         </Card>
         <Card className="bg-muted/50 border-border">
@@ -759,7 +761,7 @@ export default function ExpenseReports() {
             <p className="text-xs text-muted-foreground uppercase font-semibold flex items-center gap-1">
               <ArrowRightLeft className="h-3 w-3" /> Excluded Transfers
             </p>
-            <p className="text-3xl font-bold mt-1 text-muted-foreground">{formatCurrency(transfers)}</p>
+            <p className={cn("text-3xl font-bold mt-1 num text-muted-foreground transition-all duration-300", isMasked && "filter blur-md select-none pointer-events-none")}>{formatCurrency(transfers)}</p>
             <p className="text-xs text-muted-foreground mt-1">Not counted in expenses</p>
           </CardContent>
         </Card>
@@ -943,7 +945,7 @@ export default function ExpenseReports() {
                       {/* Center Donut text overlay */}
                       <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
                         <span className="text-[10px] uppercase font-bold text-muted-foreground tracking-wider leading-none">Active Total</span>
-                        <span className="text-base font-extrabold text-foreground num leading-none mt-1">
+                        <span className={cn("text-base font-extrabold text-foreground num leading-none mt-1 transition-all duration-300", isMasked && "filter blur-sm select-none")}>
                           {formatDonutTotal(activeExpenses.reduce((s, e) => s + e.value, 0))}
                         </span>
                       </div>

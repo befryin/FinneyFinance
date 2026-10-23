@@ -371,45 +371,6 @@ export default function Layout({ children }: { children: React.ReactNode }) {
               <Tooltip delayDuration={0}>
                 <TooltipTrigger asChild>
                   <button
-                    onClick={toggleMasking}
-                    className="flex items-center justify-center px-3 py-2 rounded-lg text-sm font-medium transition-all duration-300 text-sidebar-foreground/60 hover:text-sidebar-foreground hover:bg-sidebar-accent/50 cursor-pointer"
-                  >
-                    {isMasked ? <EyeOff className="h-4 w-4 text-amber-500 shrink-0" /> : <Eye className="h-4 w-4 shrink-0" />}
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent side="right" sideOffset={16} className="font-semibold">
-                  {isMasked ? "Show Balances (⌘⇧P)" : "Privacy Mode (⌘⇧P)"}
-                </TooltipContent>
-              </Tooltip>
-              <Tooltip delayDuration={0}>
-                <TooltipTrigger asChild>
-                  <button
-                    onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-                    className="flex items-center justify-center px-3 py-2 rounded-lg text-sm font-medium transition-all duration-300 text-sidebar-foreground/60 hover:text-sidebar-foreground hover:bg-sidebar-accent/50 cursor-pointer"
-                  >
-                    {theme === 'dark' ? <Sun className="h-4 w-4 text-amber-400 shrink-0" /> : <Moon className="h-4 w-4 text-blue-400 shrink-0" />}
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent side="right" sideOffset={16} className="font-semibold">
-                  Toggle {theme === 'dark' ? 'Light' : 'Dark'} Mode
-                </TooltipContent>
-              </Tooltip>
-              <Tooltip delayDuration={0}>
-                <TooltipTrigger asChild>
-                  <button
-                    onClick={() => setIsAuditOpen(true)}
-                    className="flex items-center justify-center px-3 py-2 rounded-lg text-sm font-medium transition-all duration-300 text-sidebar-foreground/60 hover:text-sidebar-foreground hover:bg-sidebar-accent/50 cursor-pointer"
-                  >
-                    <History className="h-4 w-4 shrink-0" />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent side="right" sideOffset={16} className="font-semibold">
-                  Activity & Audit Trail
-                </TooltipContent>
-              </Tooltip>
-              <Tooltip delayDuration={0}>
-                <TooltipTrigger asChild>
-                  <button
                     onClick={() => logout()}
                     className="flex items-center justify-center px-3 py-2 rounded-lg text-sm font-medium transition-all duration-300 text-sidebar-foreground/60 hover:text-rose-500 hover:bg-rose-500/10 cursor-pointer"
                   >
@@ -423,32 +384,34 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             </>
           ) : (
             <>
-              <button
-                onClick={toggleMasking}
-                className="flex items-center justify-between px-3 py-2 rounded-lg text-sm font-medium transition-all duration-300 text-sidebar-foreground/60 hover:text-sidebar-foreground hover:bg-sidebar-accent/50 cursor-pointer"
-              >
-                <div className="flex items-center gap-3">
-                  {isMasked ? <EyeOff className="h-4 w-4 text-amber-500 shrink-0" /> : <Eye className="h-4 w-4 shrink-0" />}
-                  <span>{isMasked ? "Show Balances" : "Privacy Mode"}</span>
-                </div>
-                <kbd className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-sidebar-border/40 text-sidebar-foreground/60">⌘⇧P</kbd>
-              </button>
-              <button
-                onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-                className="flex items-center justify-between px-3 py-2 rounded-lg text-sm font-medium transition-all duration-300 text-sidebar-foreground/60 hover:text-sidebar-foreground hover:bg-sidebar-accent/50 cursor-pointer"
-              >
-                <div className="flex items-center gap-3">
-                  {theme === 'dark' ? <Sun className="h-4 w-4 text-amber-400 shrink-0" /> : <Moon className="h-4 w-4 text-blue-400 shrink-0" />}
-                  <span>{theme === 'dark' ? 'Light Mode' : 'Dark Mode'}</span>
-                </div>
-              </button>
-              <button
-                onClick={() => setIsAuditOpen(true)}
-                className="flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-300 text-sidebar-foreground/60 hover:text-sidebar-foreground hover:bg-sidebar-accent/50 cursor-pointer"
-              >
-                <History className="h-4 w-4 shrink-0" />
-                <span>Activity & Audit</span>
-              </button>
+              <div className="flex flex-col gap-1.5 md:hidden">
+                <button
+                  onClick={toggleMasking}
+                  className="flex items-center justify-between px-3 py-2 rounded-lg text-sm font-medium transition-all duration-300 text-sidebar-foreground/60 hover:text-sidebar-foreground hover:bg-sidebar-accent/50 cursor-pointer"
+                >
+                  <div className="flex items-center gap-3">
+                    {isMasked ? <EyeOff className="h-4 w-4 text-amber-500 shrink-0" /> : <Eye className="h-4 w-4 shrink-0" />}
+                    <span>{isMasked ? "Show Balances" : "Privacy Mode"}</span>
+                  </div>
+                  <kbd className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-sidebar-border/40 text-sidebar-foreground/60">⌘⇧P</kbd>
+                </button>
+                <button
+                  onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+                  className="flex items-center justify-between px-3 py-2 rounded-lg text-sm font-medium transition-all duration-300 text-sidebar-foreground/60 hover:text-sidebar-foreground hover:bg-sidebar-accent/50 cursor-pointer"
+                >
+                  <div className="flex items-center gap-3">
+                    {theme === 'dark' ? <Sun className="h-4 w-4 text-amber-400 shrink-0" /> : <Moon className="h-4 w-4 text-blue-400 shrink-0" />}
+                    <span>{theme === 'dark' ? 'Light Mode' : 'Dark Mode'}</span>
+                  </div>
+                </button>
+                <button
+                  onClick={() => setIsAuditOpen(true)}
+                  className="flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-300 text-sidebar-foreground/60 hover:text-sidebar-foreground hover:bg-sidebar-accent/50 cursor-pointer"
+                >
+                  <History className="h-4 w-4 shrink-0" />
+                  <span>Activity & Audit</span>
+                </button>
+              </div>
               <button
                 onClick={() => logout()}
                 className="flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-300 text-sidebar-foreground/60 hover:text-rose-500 hover:bg-rose-500/10 cursor-pointer"

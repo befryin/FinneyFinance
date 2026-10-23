@@ -67,6 +67,7 @@
 }
 
 :root {
+  color-scheme: light dark;
   /* Light Theme - Clean, crisp, slightly cool off-white */
   --background: 220 33% 98%; 
   --foreground: 240 10% 10%;
@@ -183,7 +184,8 @@
                       radial-gradient(ellipse 60% 40% at 90% 80%, rgba(16, 185, 129, 0.03), transparent);
     background-attachment: fixed;
   }
-  .num {
+  .num,
+  .font-mono {
     font-variant-numeric: tabular-nums;
     font-family: var(--app-font-mono);
   }

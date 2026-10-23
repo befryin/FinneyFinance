@@ -119,6 +119,12 @@ import {
   type TransactionForm,
 } from "@/components/ledger/LedgerTransactionDialog";
 import { LedgerReconcileDialog } from "@/components/ledger/LedgerReconcileDialog";
+import {
+  LedgerRecurringDialog,
+  LedgerRenamePayeeDialog,
+  LedgerDeduplicateDialog,
+  type RecurringTransactionForm,
+} from "@/components/ledger/LedgerExtraDialogs";
 import { UndoBanner } from "@/components/UndoBanner";
 import { usePrivacy } from "@/contexts/PrivacyContext";
 import { useDensity } from "@/contexts/DensityContext";
@@ -140,20 +146,6 @@ const defaultTxForm: TransactionForm = {
   memo: "",
   status: "cleared",
   splits: [],
-};
-
-type RecurringTransactionForm = {
-  accountId: string;
-  payee: string;
-  amount: number;
-  categoryId: string;
-  transferAccountId: string;
-  memo: string;
-  frequency: "daily" | "weekly" | "biweekly" | "monthly" | "annually";
-  startDate: string;
-  nextDueDate: string;
-  isActive: boolean;
-  splits: SplitForm[];
 };
 
 const defaultRecurringForm: RecurringTransactionForm = {
@@ -467,6 +459,20 @@ export default function Ledger() {
   const catMap = new Map((categories || []).map((c) => [c.id, c]));
   const accMap = new Map((accounts || []).map((a) => [a.id, a]));
 
+  // O(1) index of splits by transactionId to eliminate O(T * S) nested filter loops
+  const splitsByTxId = useMemo(() => {
+    const map = new Map<string, LedgerSplit[]>();
+    for (const s of splits) {
+      const list = map.get(s.transactionId);
+      if (list) {
+        list.push(s);
+      } else {
+        map.set(s.transactionId, [s]);
+      }
+    }
+    return map;
+  }, [splits]);
+
   // Computed running balances for single account view
   const runningBalances = useMemo(() => {
     if (accountFilter === "all") return new Map<string, number>();
@@ -479,7 +485,7 @@ export default function Ledger() {
       )
         return true;
       if (t.isSplit) {
-        const txSplits = splits.filter((s) => s.transactionId === t.id);
+        const txSplits = splitsByTxId.get(t.id) || [];
         return txSplits.some((s) => s.accountId === accountFilter);
       }
       return false;
@@ -507,7 +513,7 @@ export default function Ledger() {
       } else if (t.transferAccountId === accountFilter) {
         change = -t.amount;
       } else if (t.isSplit) {
-        const txSplits = splits.filter((s) => s.transactionId === t.id);
+        const txSplits = splitsByTxId.get(t.id) || [];
         for (const s of txSplits) {
           if (s.accountId === accountFilter) {
             change += s.amount;
@@ -518,7 +524,7 @@ export default function Ledger() {
       balances.set(t.id, currentBalance);
     }
     return balances;
-  }, [transactions, splits, accountFilter]);
+  }, [transactions, splitsByTxId, accountFilter]);
 
   // Reconciliation calculations
   const acctTransactions = useMemo(() => {
@@ -530,12 +536,12 @@ export default function Ledger() {
       )
         return true;
       if (t.isSplit) {
-        const txSplits = splits.filter((s) => s.transactionId === t.id);
+        const txSplits = splitsByTxId.get(t.id) || [];
         return txSplits.some((s) => s.accountId === accountFilter);
       }
       return false;
     });
-  }, [transactions, splits, accountFilter]);
+  }, [transactions, splitsByTxId, accountFilter]);
 
   const reconciledBalance = useMemo(() => {
     let sum = 0;
@@ -547,7 +553,7 @@ export default function Ledger() {
         } else if (t.transferAccountId === accountFilter) {
           change = -t.amount;
         } else if (t.isSplit) {
-          const txSplits = splits.filter((s) => s.transactionId === t.id);
+          const txSplits = splitsByTxId.get(t.id) || [];
           for (const s of txSplits) {
             if (s.accountId === accountFilter) {
               change += s.amount;
@@ -558,7 +564,7 @@ export default function Ledger() {
       }
     }
     return sum;
-  }, [acctTransactions, splits, accountFilter]);
+  }, [acctTransactions, splitsByTxId, accountFilter]);
 
   const unreconciledTx = useMemo(() => {
     return acctTransactions.filter((t) => t.status !== "reconciled");
@@ -574,7 +580,7 @@ export default function Ledger() {
         } else if (t.transferAccountId === accountFilter) {
           change = -t.amount;
         } else if (t.isSplit) {
-          const txSplits = splits.filter((s) => s.transactionId === t.id);
+          const txSplits = splitsByTxId.get(t.id) || [];
           for (const s of txSplits) {
             if (s.accountId === accountFilter) {
               change += s.amount;
@@ -590,7 +596,7 @@ export default function Ledger() {
     unreconciledTx,
     reconcileClearedIds,
     accountFilter,
-    splits,
+    splitsByTxId,
   ]);
 
   const diff = useMemo(() => {
@@ -771,7 +777,7 @@ export default function Ledger() {
         )
           return true;
         if (t.isSplit) {
-          const txSplits = splits.filter((s) => s.transactionId === t.id);
+          const txSplits = splitsByTxId.get(t.id) || [];
           return txSplits.some((s) => s.accountId === accountFilter);
         }
         return false;
@@ -786,7 +792,7 @@ export default function Ledger() {
           if (xferAcct?.ownership === ownershipFilter) return true;
         }
         if (t.isSplit) {
-          const txSplits = splits.filter((s) => s.transactionId === t.id);
+          const txSplits = splitsByTxId.get(t.id) || [];
           return txSplits.some(
             (s) =>
               s.accountId &&
@@ -846,7 +852,7 @@ export default function Ledger() {
             }
           } else if (t.isSplit) {
             categoryNames.push("split");
-            const txSplits = splits.filter((s) => s.transactionId === t.id);
+            const txSplits = splitsByTxId.get(t.id) || [];
             for (const s of txSplits) {
               const cat = catMap.get(s.categoryId);
               if (cat) {
@@ -892,7 +898,7 @@ export default function Ledger() {
             if (targetAcc) categoryNames.push(targetAcc.name);
           } else if (t.isSplit) {
             categoryNames.push("split");
-            const txSplits = splits.filter((s) => s.transactionId === t.id);
+            const txSplits = splitsByTxId.get(t.id) || [];
             for (const s of txSplits) {
               const cat = catMap.get(s.categoryId);
               if (cat) {
@@ -1284,21 +1290,18 @@ export default function Ledger() {
       const txsToDelete = transactions.filter((t) =>
         idsToDelete.includes(t.id),
       );
-      for (const t of txsToDelete) {
-        if (t.isSplit) {
-          const txSplits = splits.filter((s) => s.transactionId === t.id);
-          for (const s of txSplits) {
-            await db.ledgerSplits.delete(s.id);
-          }
-        }
-        await db.ledgerTransactions.delete(t.id);
+      const targetIds = txsToDelete.map((t) => t.id);
+      if (targetIds.length > 0) {
+        await db.ledgerTransactions.where("id").anyOf(targetIds).delete();
       }
       toast({
         title: `Successfully deleted ${txsToDelete.length} duplicate transaction(s)`,
       });
-      await queryClient.invalidateQueries({ queryKey: ["ledgerTransactions"] });
-      await queryClient.invalidateQueries({ queryKey: ["ledgerSplits"] });
-      await queryClient.invalidateQueries({ queryKey: ["accounts"] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["ledgerTransactions"] }),
+        queryClient.invalidateQueries({ queryKey: ["ledgerSplits"] }),
+        queryClient.invalidateQueries({ queryKey: ["accounts"] }),
+      ]);
       setDedupOpen(false);
       setSelectedDupIds(new Set());
     } catch (err: any) {
@@ -1595,7 +1598,7 @@ export default function Ledger() {
     const params = new URLSearchParams(window.location.search);
     let updated = false;
 
-    if (params.get("add") === "true") {
+    if (params.get("add") === "true" || params.get("action") === "new") {
       openNew();
       const defaultAcc = (() => {
         if (!user) return undefined;
@@ -1609,6 +1612,11 @@ export default function Ledger() {
       if (defaultAcc && defaultAcc !== "all") {
         setForm((f) => ({ ...f, accountId: defaultAcc }));
       }
+      updated = true;
+    }
+
+    if (params.get("action") === "reconcile") {
+      startReconciliation();
       updated = true;
     }
 
@@ -1626,7 +1634,7 @@ export default function Ledger() {
   }, [location, setLocation, appSettingsQuery.data, user, openNew, setForm]);
 
   function openEdit(t: LedgerTransaction) {
-    const txSplits = splits.filter((s) => s.transactionId === t.id);
+    const txSplits = splitsByTxId.get(t.id) || [];
     setForm({
       accountId: t.accountId,
       date: t.date,
@@ -1659,7 +1667,7 @@ export default function Ledger() {
   }
 
   function duplicateTx(t: LedgerTransaction) {
-    const txSplits = splits.filter((s) => s.transactionId === t.id);
+    const txSplits = splitsByTxId.get(t.id) || [];
     setForm({
       accountId: t.accountId,
       date: t.date,
@@ -1690,32 +1698,29 @@ export default function Ledger() {
     try {
       if (type === "add") {
         await db.ledgerTransactions.delete(tx.id);
-        await db.ledgerSplits.where("transactionId").equals(tx.id).delete();
         toast({ title: "Undo successful: Transaction removed" });
       } else if (type === "edit" && oldTx) {
         await db.ledgerTransactions.update(oldTx.id, oldTx);
         // Delete current splits
         await db.ledgerSplits.where("transactionId").equals(tx.id).delete();
-        // Restore old splits
-        if (oldSplits) {
-          for (const s of oldSplits) {
-            await db.ledgerSplits.add(s);
-          }
+        // Restore old splits atomically
+        if (oldSplits && oldSplits.length > 0) {
+          await db.ledgerSplits.bulkAdd(oldSplits);
         }
         toast({ title: "Undo successful: Reverted transaction changes" });
       } else if (type === "delete") {
         await db.ledgerTransactions.add(tx);
-        if (mSplits) {
-          for (const s of mSplits) {
-            await db.ledgerSplits.add(s);
-          }
+        if (mSplits && mSplits.length > 0) {
+          await db.ledgerSplits.bulkAdd(mSplits);
         }
         toast({ title: "Undo successful: Restored deleted transaction" });
       }
 
-      await queryClient.invalidateQueries({ queryKey: ["ledgerTransactions"] });
-      await queryClient.invalidateQueries({ queryKey: ["ledgerSplits"] });
-      await queryClient.invalidateQueries({ queryKey: ["accounts"] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["ledgerTransactions"] }),
+        queryClient.invalidateQueries({ queryKey: ["ledgerSplits"] }),
+        queryClient.invalidateQueries({ queryKey: ["accounts"] }),
+      ]);
       setLastMutation(null);
     } catch (err: any) {
       toast({
@@ -1729,12 +1734,7 @@ export default function Ledger() {
   async function remove(t: LedgerTransaction) {
     if (!confirm("Are you sure you want to delete this transaction?")) return;
     try {
-      const txSplits = splits.filter((s) => s.transactionId === t.id);
-      if (t.isSplit) {
-        for (const s of txSplits) {
-          await db.ledgerSplits.delete(s.id);
-        }
-      }
+      const txSplits = splitsByTxId.get(t.id) || [];
       await db.ledgerTransactions.delete(t.id);
 
       setLastMutation({
@@ -1743,9 +1743,11 @@ export default function Ledger() {
         splits: txSplits,
       });
 
-      await queryClient.invalidateQueries({ queryKey: ["ledgerTransactions"] });
-      await queryClient.invalidateQueries({ queryKey: ["ledgerSplits"] });
-      await queryClient.invalidateQueries({ queryKey: ["accounts"] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["ledgerTransactions"] }),
+        queryClient.invalidateQueries({ queryKey: ["ledgerSplits"] }),
+        queryClient.invalidateQueries({ queryKey: ["accounts"] }),
+      ]);
       toast({ title: "Transaction deleted" });
     } catch (e: any) {
       toast({
@@ -1860,14 +1862,21 @@ export default function Ledger() {
       };
 
       const txId = dialog.editing?.id || crypto.randomUUID();
-      const currentSplits = splits.filter((s) => s.transactionId === txId);
+      const newSplitsPayload = isSplit
+        ? form.splits.map((s) => ({
+            id: crypto.randomUUID(),
+            transactionId: txId,
+            categoryId: s.categoryId,
+            amount: Number(s.amount),
+            memo: s.memo || null,
+            accountId: s.accountId || null,
+          }))
+        : [];
 
       if (dialog.editing) {
         await db.ledgerTransactions.update(txId, txData);
-        if (dialog.editingSplits) {
-          for (const s of dialog.editingSplits) {
-            await db.ledgerSplits.delete(s.id);
-          }
+        if (dialog.editingSplits && dialog.editingSplits.length > 0) {
+          await db.ledgerSplits.where("transactionId").equals(txId).delete();
         }
         setLastMutation({
           type: "edit",
@@ -1885,35 +1894,19 @@ export default function Ledger() {
         setLastMutation({
           type: "add",
           tx: newTx,
-          splits: isSplit
-            ? form.splits.map((s) => ({
-                id: "",
-                transactionId: txId,
-                categoryId: s.categoryId,
-                amount: s.amount,
-                memo: s.memo,
-                accountId: s.accountId || null,
-              }))
-            : undefined,
+          splits: isSplit ? newSplitsPayload : undefined,
         });
       }
 
-      if (isSplit) {
-        for (const s of form.splits) {
-          await db.ledgerSplits.add({
-            id: crypto.randomUUID(),
-            transactionId: txId,
-            categoryId: s.categoryId,
-            amount: Number(s.amount),
-            memo: s.memo || null,
-            accountId: s.accountId || null,
-          });
-        }
+      if (isSplit && newSplitsPayload.length > 0) {
+        await db.ledgerSplits.bulkAdd(newSplitsPayload);
       }
 
-      await queryClient.invalidateQueries({ queryKey: ["ledgerTransactions"] });
-      await queryClient.invalidateQueries({ queryKey: ["ledgerSplits"] });
-      await queryClient.invalidateQueries({ queryKey: ["accounts"] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["ledgerTransactions"] }),
+        queryClient.invalidateQueries({ queryKey: ["ledgerSplits"] }),
+        queryClient.invalidateQueries({ queryKey: ["accounts"] }),
+      ]);
 
       if (addAnother) {
         setForm((f) => ({
@@ -2062,15 +2055,17 @@ export default function Ledger() {
           typeof item.splits === "string"
             ? JSON.parse(item.splits)
             : item.splits;
-        for (const s of parsedSplits) {
-          await db.ledgerSplits.add({
-            id: crypto.randomUUID(),
-            transactionId: txId,
-            categoryId: s.categoryId,
-            amount: Number(s.amount),
-            memo: s.memo || null,
-            accountId: s.accountId || null,
-          });
+        if (Array.isArray(parsedSplits) && parsedSplits.length > 0) {
+          await db.ledgerSplits.bulkAdd(
+            parsedSplits.map((s: any) => ({
+              id: crypto.randomUUID(),
+              transactionId: txId,
+              categoryId: s.categoryId,
+              amount: Number(s.amount),
+              memo: s.memo || null,
+              accountId: s.accountId || null,
+            })),
+          );
         }
       }
 
@@ -3592,7 +3587,7 @@ export default function Ledger() {
                               <Button
                                 variant="ghost"
                                 size="icon"
-                                className="h-7 w-7 text-muted-foreground hover:text-foreground opacity-0 group-hover:opacity-100 transition-opacity"
+                                className="h-7 w-7 text-muted-foreground hover:text-foreground opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
                                 onClick={() => handleInspect(t)}
                                 title="Inspect Details"
                               >
@@ -3601,7 +3596,7 @@ export default function Ledger() {
                               <Button
                                 variant="ghost"
                                 size="icon"
-                                className="h-7 w-7 opacity-0 group-hover:opacity-100 transition-opacity"
+                                className="h-7 w-7 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
                                 onClick={() => {
                                   if ((t as any).isSplitItem) {
                                     const parent = transactions.find(
@@ -3621,7 +3616,7 @@ export default function Ledger() {
                               <Button
                                 variant="ghost"
                                 size="icon"
-                                className="h-7 w-7 text-blue-500 hover:text-blue-600 opacity-0 group-hover:opacity-100 transition-opacity"
+                                className="h-7 w-7 text-blue-500 hover:text-blue-600 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
                                 onClick={() => duplicateTx(t)}
                                 title="Duplicate"
                               >
@@ -3768,9 +3763,7 @@ export default function Ledger() {
                               t.accountId !== accountFilter &&
                               !t.transferAccountId
                             ) {
-                              const txSplits = splits.filter(
-                                (s) => s.transactionId === t.id,
-                              );
+                              const txSplits = splitsByTxId.get(t.id) || [];
                               const splitSum = txSplits
                                 .filter((s) => s.accountId === accountFilter)
                                 .reduce((sum, s) => sum + s.amount, 0);
@@ -3827,7 +3820,7 @@ export default function Ledger() {
                             <Button
                               variant="ghost"
                               size="icon"
-                              className="h-7 w-7 text-destructive opacity-0 group-hover:opacity-100 transition-opacity"
+                              className="h-7 w-7 text-destructive opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
                               onClick={() => remove(t)}
                             >
                               <Trash2 className="h-3.5 w-3.5" />
@@ -3897,781 +3890,47 @@ export default function Ledger() {
       />
 
       {/* Recurring Schedule Add / Edit Dialog */}
-      <Dialog
-        open={recurringDialog.open}
-        onOpenChange={(o) => setRecurringDialog({ open: o })}
-      >
-        <DialogContent className="max-w-[500px] max-h-[90vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>
-              {recurringDialog.editing
-                ? "Edit Recurring Schedule"
-                : "New Recurring Schedule"}
-            </DialogTitle>
-          </DialogHeader>
-
-          {/* Account Context */}
-          <div className="bg-purple-500/10 dark:bg-purple-500/20 border-2 border-purple-500/30 p-3.5 rounded-lg space-y-1.5 -mx-1 mt-1">
-            <Label className="text-purple-700 dark:text-purple-400 font-bold text-xs uppercase tracking-wider">
-              Account
-            </Label>
-            {bankingAccounts.length > 5 ? (
-              <SearchableSelect
-                options={dialogAccountOptions}
-                value={recurringForm.accountId}
-                onValueChange={(v) => {
-                  const acct = (accounts || []).find((a) => a.id === v);
-                  const isExpense =
-                    acct &&
-                    (acct.type === "Expenses" || acct.type === "Credit Card");
-                  if (isExpense) setRecurringAmountSign("negative");
-                  let amt = recurringForm.amount;
-                  if (isExpense && amt > 0) amt = -amt;
-                  else if (!isExpense && amt < 0) amt = Math.abs(amt);
-                  setRecurringForm((f) => ({
-                    ...f,
-                    accountId: v,
-                    amount: amt,
-                  }));
-                }}
-                placeholder="Select account"
-                className="font-semibold text-foreground bg-background border-purple-500/30"
-              />
-            ) : (
-              <Select
-                value={recurringForm.accountId}
-                onValueChange={(v) => {
-                  const acct = (accounts || []).find((a) => a.id === v);
-                  const isExpense =
-                    acct &&
-                    (acct.type === "Expenses" || acct.type === "Credit Card");
-                  if (isExpense) setRecurringAmountSign("negative");
-                  let amt = recurringForm.amount;
-                  if (isExpense && amt > 0) amt = -amt;
-                  else if (!isExpense && amt < 0) amt = Math.abs(amt);
-                  setRecurringForm((f) => ({
-                    ...f,
-                    accountId: v,
-                    amount: amt,
-                  }));
-                }}
-              >
-                <SelectTrigger className="font-semibold text-foreground bg-background border-purple-500/30">
-                  <SelectValue placeholder="Select account" />
-                </SelectTrigger>
-                <SelectContent>
-                  {bankingAccounts.map((a) => (
-                    <SelectItem
-                      key={a.id}
-                      value={a.id}
-                      className="font-semibold"
-                    >
-                      {a.name} ({a.currency})
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            )}
-          </div>
-
-          <div className="grid grid-cols-2 gap-4 py-4">
-            <div className="space-y-2 col-span-2">
-              <Label>Payee</Label>
-              <SearchableSelect
-                options={payeeOptions}
-                value={recurringForm.payee}
-                onValueChange={(v) =>
-                  setRecurringForm((f) => ({ ...f, payee: v }))
-                }
-                allowCustom
-                placeholder="Select or type payee..."
-                searchPlaceholder="Search payees..."
-              />
-            </div>
-
-            <div className="space-y-2">
-              <Label>Start Date</Label>
-              <Input
-                type="date"
-                value={recurringForm.startDate}
-                onChange={(e) =>
-                  setRecurringForm((f) => ({ ...f, startDate: e.target.value }))
-                }
-              />
-            </div>
-
-            <div className="space-y-2">
-              <Label>Next Due Date</Label>
-              <Input
-                type="date"
-                value={recurringForm.nextDueDate}
-                onChange={(e) =>
-                  setRecurringForm((f) => ({
-                    ...f,
-                    nextDueDate: e.target.value,
-                  }))
-                }
-              />
-            </div>
-
-            <div className="space-y-2">
-              {(() => {
-                const selectedAcct = (accounts || []).find(
-                  (a) => a.id === recurringForm.accountId,
-                );
-                const isExpenseAcct =
-                  selectedAcct &&
-                  (selectedAcct.type === "Expenses" ||
-                    selectedAcct.type === "Credit Card");
-                if (isExpenseAcct) {
-                  return (
-                    <>
-                      <Label>Amount</Label>
-                      <div className="flex gap-1.5 items-center">
-                        <Button
-                          type="button"
-                          variant={
-                            recurringAmountSign === "negative"
-                              ? "default"
-                              : "outline"
-                          }
-                          size="sm"
-                          className={cn(
-                            "w-10 h-9 text-base font-bold shrink-0",
-                            recurringAmountSign === "negative"
-                              ? "bg-rose-600 hover:bg-rose-700 border-rose-600"
-                              : "text-emerald-600 border-emerald-400 hover:bg-emerald-50",
-                          )}
-                          onClick={() => {
-                            const newSign =
-                              recurringAmountSign === "negative"
-                                ? "positive"
-                                : "negative";
-                            setRecurringAmountSign(newSign);
-                            setRecurringForm((f) => ({
-                              ...f,
-                              amount:
-                                newSign === "negative"
-                                  ? -Math.abs(f.amount)
-                                  : Math.abs(f.amount),
-                            }));
-                          }}
-                          title={
-                            recurringAmountSign === "negative"
-                              ? "Expense (click for refund/credit)"
-                              : "Refund/Credit (click for expense)"
-                          }
-                        >
-                          {recurringAmountSign === "negative" ? "−" : "+"}
-                        </Button>
-                        <MathInput
-                          value={Math.abs(recurringForm.amount)}
-                          onValueChange={(val) => {
-                            const abs = Math.abs(val);
-                            setRecurringForm((f) => ({
-                              ...f,
-                              amount:
-                                recurringAmountSign === "negative" ? -abs : abs,
-                            }));
-                          }}
-                          placeholder="50.00"
-                          className="flex-1"
-                        />
-                      </div>
-                      <p className="text-[10px] text-muted-foreground">
-                        {recurringAmountSign === "negative"
-                          ? "🔴 Expense — click − to mark as refund/credit"
-                          : "🟢 Refund/Credit — click + to mark as expense"}
-                      </p>
-                    </>
-                  );
-                }
-                return (
-                  <>
-                    <Label>Amount</Label>
-                    <MathInput
-                      value={recurringForm.amount}
-                      onValueChange={(val) =>
-                        setRecurringForm((f) => ({ ...f, amount: val }))
-                      }
-                      placeholder="-50.00 or 10+15"
-                    />
-                    <p className="text-[10px] text-muted-foreground">
-                      Tip: You can use math operators like 10+15
-                    </p>
-                  </>
-                );
-              })()}
-            </div>
-
-            <div className="space-y-2">
-              <Label>Frequency</Label>
-              <Select
-                value={recurringForm.frequency}
-                onValueChange={(v) =>
-                  setRecurringForm((f) => ({ ...f, frequency: v as any }))
-                }
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="Select frequency" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="daily">Daily</SelectItem>
-                  <SelectItem value="weekly">Weekly</SelectItem>
-                  <SelectItem value="biweekly">Bi-weekly</SelectItem>
-                  <SelectItem value="monthly">Monthly</SelectItem>
-                  <SelectItem value="annually">Annually</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="space-y-2 col-span-2">
-              <Label>Category</Label>
-              <SearchableSelect
-                options={categoryOptions}
-                value={recurringForm.categoryId}
-                onValueChange={(v) =>
-                  setRecurringForm((f) => ({ ...f, categoryId: v }))
-                }
-                placeholder="Select category..."
-                searchPlaceholder="Search categories..."
-              />
-            </div>
-
-            {recurringForm.categoryId === "transfer" && (
-              <div className="space-y-2 col-span-2 bg-muted/50 p-3 rounded-md border border-border/50">
-                <Label>Transfer Account</Label>
-                <SearchableSelect
-                  options={(accounts || [])
-                    .filter((a) => a.id !== recurringForm.accountId)
-                    .map((a) => ({
-                      value: a.id,
-                      label: `${a.name} (${a.currency})`,
-                    }))}
-                  value={recurringForm.transferAccountId}
-                  onValueChange={(v) =>
-                    setRecurringForm((f) => ({ ...f, transferAccountId: v }))
-                  }
-                  placeholder="Select opposing account..."
-                  searchPlaceholder="Search accounts..."
-                />
-              </div>
-            )}
-
-            {recurringForm.categoryId === "split" && (
-              <div className="space-y-4 col-span-2 bg-muted/30 p-4 rounded-md border border-border/50">
-                <div className="flex items-center justify-between">
-                  <h4 className="text-sm font-semibold">Splits</h4>
-                  <span className="text-xs text-muted-foreground">
-                    Remaining:{" "}
-                    {formatCurrency(
-                      recurringForm.amount -
-                        recurringForm.splits.reduce(
-                          (sum, split) => sum + (split.amount || 0),
-                          0,
-                        ),
-                    )}
-                  </span>
-                </div>
-                {recurringForm.splits.map((split, i) => (
-                  <div
-                    key={i}
-                    className="space-y-1.5 p-2.5 rounded-md bg-background/60 border border-border/30"
-                  >
-                    <div className="flex gap-2 items-start">
-                      <div className="flex-1 space-y-1">
-                        <SearchableSelect
-                          options={plainCategoryOptions}
-                          value={split.categoryId}
-                          onValueChange={(v) =>
-                            updateRecurringSplit(i, "categoryId", v)
-                          }
-                          placeholder="Select category..."
-                          searchPlaceholder="Search categories..."
-                          className="h-8 text-xs py-0"
-                        />
-                      </div>
-                      <div className="w-24 space-y-1">
-                        <MathInput
-                          value={split.amount}
-                          onValueChange={(v) =>
-                            updateRecurringSplit(i, "amount", v)
-                          }
-                          className="h-8 text-xs"
-                        />
-                      </div>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="h-8 w-8 text-destructive"
-                        onClick={() =>
-                          setRecurringForm((f) => ({
-                            ...f,
-                            splits: f.splits.filter((_, idx) => idx !== i),
-                          }))
-                        }
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
-                    </div>
-                    <div className="flex gap-2 items-center mt-1.5">
-                      <span className="text-[10px] text-muted-foreground uppercase tracking-wider font-medium shrink-0 w-12">
-                        Account
-                      </span>
-                      <Select
-                        value={split.accountId || "__parent__"}
-                        onValueChange={(v) =>
-                          updateRecurringSplit(
-                            i,
-                            "accountId",
-                            v === "__parent__" ? "" : v,
-                          )
-                        }
-                      >
-                        <SelectTrigger className="h-7 text-xs flex-1">
-                          <SelectValue placeholder="Parent account" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="__parent__" className="text-xs">
-                            Parent account (default)
-                          </SelectItem>
-                          {bankingAccounts
-                            .filter((a) => a.id !== recurringForm.accountId)
-                            .map((a) => (
-                              <SelectItem
-                                key={a.id}
-                                value={a.id}
-                                className="text-xs"
-                              >
-                                {a.name} ({a.currency})
-                              </SelectItem>
-                            ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    <div className="flex gap-2 items-center mt-1.5">
-                      <span className="text-[10px] text-muted-foreground uppercase tracking-wider font-medium shrink-0 w-12">
-                        Memo
-                      </span>
-                      <Input
-                        value={split.memo || ""}
-                        onChange={(e) =>
-                          updateRecurringSplit(i, "memo", e.target.value)
-                        }
-                        className="h-7 text-xs flex-1"
-                        placeholder="Split memo..."
-                      />
-                    </div>
-                  </div>
-                ))}
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={addRecurringSplit}
-                  className="w-full text-xs h-8"
-                >
-                  <Plus className="h-3 w-3 mr-1" /> Add Split Line
-                </Button>
-              </div>
-            )}
-
-            <div className="space-y-2 col-span-2">
-              <Label>Memo / Notes</Label>
-              <Input
-                value={recurringForm.memo}
-                onChange={(e) =>
-                  setRecurringForm((f) => ({ ...f, memo: e.target.value }))
-                }
-                placeholder="Optional notes"
-              />
-            </div>
-
-            <div className="flex items-center gap-2 col-span-2 py-1">
-              <Checkbox
-                id="recurring-active"
-                checked={recurringForm.isActive}
-                onCheckedChange={(checked) =>
-                  setRecurringForm((f) => ({ ...f, isActive: !!checked }))
-                }
-              />
-              <Label
-                htmlFor="recurring-active"
-                className="text-sm font-medium cursor-pointer"
-              >
-                Active schedule (creates alerts when due)
-              </Label>
-            </div>
-          </div>
-          <DialogFooter className="flex gap-2 justify-end w-full border-t pt-4">
-            <Button
-              variant="outline"
-              onClick={() => setRecurringDialog({ open: false })}
-              className="flex-1 sm:flex-initial"
-            >
-              Cancel
-            </Button>
-            <Button onClick={saveRecurring} className="flex-1 sm:flex-initial">
-              Save Schedule
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <LedgerRecurringDialog
+        recurringDialog={recurringDialog}
+        setRecurringDialog={setRecurringDialog}
+        recurringForm={recurringForm}
+        setRecurringForm={setRecurringForm}
+        recurringAmountSign={recurringAmountSign}
+        setRecurringAmountSign={setRecurringAmountSign}
+        accounts={accounts}
+        bankingAccounts={bankingAccounts}
+        dialogAccountOptions={dialogAccountOptions}
+        payeeOptions={payeeOptions}
+        categoryOptions={categoryOptions}
+        plainCategoryOptions={plainCategoryOptions}
+        updateRecurringSplit={updateRecurringSplit}
+        addRecurringSplit={addRecurringSplit}
+        saveRecurring={saveRecurring}
+      />
 
       {/* Rename Payee Dialog */}
-      <Dialog
-        open={renamePayeeDialog.open}
-        onOpenChange={(o) => setRenamePayeeDialog((d) => ({ ...d, open: o }))}
-      >
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>Rename Payee</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-4 py-2">
-            <div className="space-y-1.5">
-              <Label>Select Existing Payee</Label>
-              <SearchableSelect
-                options={uniquePayees.map((p) => ({ value: p, label: p }))}
-                value={renamePayeeDialog.oldName || ""}
-                onValueChange={(v) =>
-                  setRenamePayeeDialog((d) => ({
-                    ...d,
-                    oldName: v,
-                    newName: d.newName || v,
-                  }))
-                }
-                placeholder="Choose payee to rename..."
-                searchPlaceholder="Search payees..."
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label>New Payee Name</Label>
-              <Input
-                value={renamePayeeDialog.newName || ""}
-                onChange={(e) =>
-                  setRenamePayeeDialog((d) => ({
-                    ...d,
-                    newName: e.target.value,
-                  }))
-                }
-                placeholder="e.g. Walmart"
-              />
-            </div>
-          </div>
-          <DialogFooter className="flex flex-col sm:flex-row gap-2">
-            <Button
-              variant="outline"
-              onClick={() => setRenamePayeeDialog({ open: false })}
-              className="flex-1 sm:flex-initial"
-            >
-              Cancel
-            </Button>
-            <Button
-              onClick={renamePayee}
-              className="flex-1 sm:flex-initial"
-              disabled={
-                !renamePayeeDialog.oldName || !renamePayeeDialog.newName?.trim()
-              }
-            >
-              Rename Payee
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <LedgerRenamePayeeDialog
+        renamePayeeDialog={renamePayeeDialog}
+        setRenamePayeeDialog={setRenamePayeeDialog}
+        uniquePayees={uniquePayees}
+        renamePayee={renamePayee}
+      />
 
       {/* Deduplication Dialog */}
-      <Dialog open={dedupOpen} onOpenChange={setDedupOpen}>
-        <DialogContent className="sm:max-w-3xl max-h-[88vh] flex flex-col p-6">
-          <DialogHeader>
-            <div className="flex items-center gap-2">
-              <ArrowRightLeft className="h-5 w-5 text-amber-500" />
-              <DialogTitle>Find & Resolve Duplicate Transactions</DialogTitle>
-            </div>
-            <p className="text-xs text-muted-foreground mt-1">
-              Identify duplicate transactions using fuzzy logic (payee cleaning,
-              Jaro-Winkler distance, token analysis, date window, and amount
-              matching).
-            </p>
-          </DialogHeader>
-
-          {/* Controls Bar: Scope, Date Window, Confidence */}
-          <div className="bg-muted/40 border border-border/60 rounded-lg p-3 space-y-2.5 my-2">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              {/* Scope control */}
-              <div className="space-y-1">
-                <Label className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
-                  Analysis Scope
-                </Label>
-                <Select
-                  value={dedupScope}
-                  onValueChange={(val: "within_account" | "cross_account") =>
-                    handleRecalculateDuplicates(
-                      val,
-                      dedupDaysTolerance,
-                      dedupMinConfidence,
-                    )
-                  }
-                >
-                  <SelectTrigger className="h-8 text-xs bg-background">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="within_account">
-                      Within accounts only (Default)
-                    </SelectItem>
-                    <SelectItem value="cross_account">
-                      Across multiple banking accounts
-                    </SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-
-              {/* Date window control */}
-              <div className="space-y-1">
-                <Label className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
-                  Date Tolerance
-                </Label>
-                <Select
-                  value={String(dedupDaysTolerance)}
-                  onValueChange={(val) =>
-                    handleRecalculateDuplicates(
-                      dedupScope,
-                      parseInt(val, 10),
-                      dedupMinConfidence,
-                    )
-                  }
-                >
-                  <SelectTrigger className="h-8 text-xs bg-background">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="1">± 1 day</SelectItem>
-                    <SelectItem value="3">± 3 days (Recommended)</SelectItem>
-                    <SelectItem value="7">± 7 days</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-
-              {/* Confidence filter */}
-              <div className="space-y-1">
-                <Label className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
-                  Confidence Level
-                </Label>
-                <Select
-                  value={dedupMinConfidence}
-                  onValueChange={(val: "all" | "high") =>
-                    handleRecalculateDuplicates(
-                      dedupScope,
-                      dedupDaysTolerance,
-                      val,
-                    )
-                  }
-                >
-                  <SelectTrigger className="h-8 text-xs bg-background">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All Candidates (≥70%)</SelectItem>
-                    <SelectItem value="high">High Confidence (≥85%)</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between text-[11px] text-muted-foreground pt-1 border-t border-border/40">
-              <span>
-                Found <strong>{dedupGroups.length}</strong> duplicate group
-                {dedupGroups.length === 1 ? "" : "s"} •{" "}
-                <strong>{selectedDupIds.size}</strong> transaction
-                {selectedDupIds.size === 1 ? "" : "s"} marked for deletion
-              </span>
-              <span className="italic">
-                {dedupScope === "within_account"
-                  ? "Analyzing each account independently"
-                  : "Comparing transactions across all accounts"}
-              </span>
-            </div>
-          </div>
-
-          <div className="flex-1 overflow-y-auto pr-1 my-2 space-y-3">
-            {dedupGroups.length === 0 ? (
-              <div className="text-center py-10 border border-dashed rounded-lg space-y-2 bg-muted/10">
-                <Check className="h-8 w-8 text-emerald-500 mx-auto" />
-                <p className="text-sm font-semibold">
-                  No duplicate transactions found
-                </p>
-                <p className="text-xs text-muted-foreground max-w-sm mx-auto">
-                  Try widening the date tolerance or checking across multiple
-                  banking accounts.
-                </p>
-              </div>
-            ) : (
-              dedupGroups.map((group, gIdx) => (
-                <div
-                  key={group.id || gIdx}
-                  className="border border-border rounded-lg p-3 bg-muted/15 space-y-2.5"
-                >
-                  <div className="flex justify-between items-center text-xs flex-wrap gap-2 pb-1 border-b border-border/40">
-                    <div className="flex items-center gap-2">
-                      <span className="font-bold text-[11px] text-muted-foreground uppercase tracking-wider">
-                        Group #{gIdx + 1}
-                      </span>
-                      <Badge
-                        variant="outline"
-                        className={`text-[10px] py-0 px-1.5 font-semibold ${
-                          group.similarity >= 0.88
-                            ? "border-emerald-300 bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
-                            : "border-amber-300 bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
-                        }`}
-                      >
-                        {Math.round(group.similarity * 100)}% Match
-                      </Badge>
-                      {group.isCrossAccount && (
-                        <Badge
-                          variant="outline"
-                          className="text-[10px] py-0 px-1.5 border-purple-300 bg-purple-50 text-purple-800 dark:bg-purple-950/40 dark:text-purple-300 font-medium"
-                        >
-                          Cross-Account
-                        </Badge>
-                      )}
-                      <div className="hidden sm:flex items-center gap-1">
-                        {group.reasons.slice(0, 2).map((r, ri) => (
-                          <span
-                            key={ri}
-                            className="text-[10px] text-muted-foreground bg-muted px-1.5 py-0.5 rounded"
-                          >
-                            {r}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                    <span className="font-mono text-xs font-semibold text-foreground bg-muted/80 px-2 py-0.5 rounded">
-                      {formatCurrency(
-                        group.transactions[0].amount,
-                        accMap.get(group.transactions[0].accountId)?.currency ||
-                          "CAD",
-                      )}
-                    </span>
-                  </div>
-
-                  <div className="divide-y divide-border/50 text-xs">
-                    {group.transactions.map((t) => {
-                      const acc = accMap.get(t.accountId);
-                      const cat = catMap.get(t.categoryId || "");
-                      const isMarkedDelete = selectedDupIds.has(t.id);
-                      const isRecommendedKeep =
-                        group.recommendedKeepId === t.id;
-
-                      return (
-                        <div
-                          key={t.id}
-                          className="py-2.5 flex items-center justify-between gap-3"
-                        >
-                          <div className="flex items-center gap-3 flex-1 min-w-0">
-                            <Checkbox
-                              checked={isMarkedDelete}
-                              onCheckedChange={(checked) => {
-                                setSelectedDupIds((prev) => {
-                                  const next = new Set(prev);
-                                  if (checked) next.add(t.id);
-                                  else next.delete(t.id);
-                                  return next;
-                                });
-                              }}
-                            />
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <span className="font-semibold truncate">
-                                  {t.payee}
-                                </span>
-                                {t.status === "reconciled" && (
-                                  <Badge
-                                    variant="outline"
-                                    className="text-[9px] font-normal text-emerald-600 bg-emerald-50 border-emerald-200 py-0 px-1"
-                                  >
-                                    Reconciled
-                                  </Badge>
-                                )}
-                                {t.status === "imported" && (
-                                  <Badge
-                                    variant="outline"
-                                    className="text-[9px] font-normal text-cyan-600 bg-cyan-50 border-cyan-200 py-0 px-1"
-                                  >
-                                    Imported
-                                  </Badge>
-                                )}
-                                {isRecommendedKeep && (
-                                  <span className="text-[10px] font-medium text-emerald-700 dark:text-emerald-400 bg-emerald-100/60 dark:bg-emerald-950/40 px-1.5 py-0.2 rounded">
-                                    Recommended to Keep
-                                  </span>
-                                )}
-                              </div>
-                              <div className="text-[11px] text-muted-foreground flex flex-wrap gap-x-2 gap-y-0.5 mt-0.5">
-                                <span className="font-mono">{t.date}</span>
-                                <span>•</span>
-                                <span className="font-medium text-foreground">
-                                  {acc?.name || "Unknown Account"}
-                                </span>
-                                <span>•</span>
-                                <span className="truncate">
-                                  {cat ? cat.name : "Uncategorized"}
-                                </span>
-                                {t.memo && (
-                                  <>
-                                    <span>•</span>
-                                    <span className="italic truncate max-w-[140px]">
-                                      "{t.memo}"
-                                    </span>
-                                  </>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-                          <div className="text-right shrink-0">
-                            {isMarkedDelete ? (
-                              <Badge
-                                variant="destructive"
-                                className="text-[10px] font-semibold py-0.5 px-2"
-                              >
-                                DELETE
-                              </Badge>
-                            ) : (
-                              <Badge
-                                variant="outline"
-                                className="text-[10px] font-semibold py-0.5 px-2 border-emerald-300 text-emerald-700 bg-emerald-50 dark:bg-emerald-950/30"
-                              >
-                                KEEP
-                              </Badge>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-
-          <DialogFooter className="flex flex-col sm:flex-row gap-2 mt-auto pt-3 border-t">
-            <Button
-              variant="outline"
-              onClick={() => setDedupOpen(false)}
-              className="flex-1 sm:flex-initial"
-            >
-              Cancel
-            </Button>
-            <Button
-              onClick={handleResolveDuplicates}
-              variant="destructive"
-              className="flex-1 sm:flex-initial font-semibold"
-              disabled={selectedDupIds.size === 0}
-            >
-              Delete Selected Duplicates ({selectedDupIds.size})
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <LedgerDeduplicateDialog
+        dedupOpen={dedupOpen}
+        setDedupOpen={setDedupOpen}
+        dedupScope={dedupScope}
+        dedupDaysTolerance={dedupDaysTolerance}
+        dedupMinConfidence={dedupMinConfidence}
+        handleRecalculateDuplicates={handleRecalculateDuplicates}
+        dedupGroups={dedupGroups}
+        selectedDupIds={selectedDupIds}
+        setSelectedDupIds={setSelectedDupIds}
+        accMap={accMap}
+        catMap={catMap}
+        handleResolveDuplicates={handleResolveDuplicates}
+      />
 
       {/* Reconciliation Dialog */}
       <LedgerReconcileDialog

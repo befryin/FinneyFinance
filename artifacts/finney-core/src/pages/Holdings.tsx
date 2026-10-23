@@ -1345,10 +1345,25 @@ export default function Holdings() {
     }
   };
 
-  const handlePromptManualPrice = async (symbol: string, currentVal: number, currency: string) => {
-    const response = window.prompt(`Enter manual market price for ${symbol} (${currency || 'USD'}):`, currentVal > 0 ? String(currentVal) : '');
-    if (response === null) return;
-    
+  const [manualPriceDialog, setManualPriceDialog] = useState<{
+    open: boolean;
+    symbol: string;
+    price: string;
+    currency: string;
+  }>({ open: false, symbol: '', price: '', currency: 'USD' });
+
+  const handlePromptManualPrice = (symbol: string, currentVal: number, currency: string) => {
+    setManualPriceDialog({
+      open: true,
+      symbol,
+      price: currentVal > 0 ? String(currentVal) : '',
+      currency: currency || 'USD',
+    });
+  };
+
+  const handleSaveManualPrice = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const { symbol, price: response, currency } = manualPriceDialog;
     const priceNum = parseFloat(response);
     if (isNaN(priceNum) || priceNum < 0) {
       toast({
@@ -1384,6 +1399,7 @@ export default function Holdings() {
       }
 
       toast({ title: `Price for ${symbol} updated to ${formatCurrency(priceNum, (currency || 'USD') as any)}` });
+      setManualPriceDialog(prev => ({ ...prev, open: false }));
       
       const currentPrices = queryClient.getQueryData<any[]>(["prices"]) || [];
       const updatedPrices = [...currentPrices];
@@ -1751,8 +1767,102 @@ export default function Holdings() {
         </div>
       </div>
 
-      {/* Table */}
-      <div className="glass-card rounded-lg overflow-hidden">
+      {/* Mobile Responsive Card View */}
+      <div className="md:hidden space-y-2.5">
+        {sortedRows.length === 0 ? (
+          <div className="glass-card rounded-lg p-8 text-center text-sm text-muted-foreground">
+            No holdings found
+          </div>
+        ) : (
+          sortedRows.map((h) => (
+            <div
+              key={`mobile-${h.id}`}
+              className="glass-card rounded-xl p-3.5 space-y-2.5 border border-border/70"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div
+                  className="min-w-0 cursor-pointer"
+                  onClick={() => {
+                    const sec = securityMap.get(h.securityId);
+                    openSecurityPanel(
+                      h.sec?.symbol || '',
+                      h.sec?.name || '',
+                      sec ? mapExchangeToGoogle(sec.exchange) : undefined
+                    );
+                  }}
+                >
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="font-mono text-xs font-bold bg-muted px-1.5 py-0.5 rounded">
+                      {h.sec?.symbol || '—'}
+                    </span>
+                    {!consolidated && h.acct?.name && (
+                      <Badge variant="outline" className="text-[10px] py-0 px-1.5 font-normal">
+                        {h.acct.name}
+                      </Badge>
+                    )}
+                  </div>
+                  <p className="text-xs font-medium text-foreground truncate mt-1">
+                    {h.sec?.name || 'Unknown'}
+                  </p>
+                </div>
+                <div
+                  className={cn(
+                    "text-right font-mono transition-all duration-300 shrink-0",
+                    isBlurred && "filter blur-md select-none pointer-events-none"
+                  )}
+                >
+                  <p className="text-sm font-bold text-foreground">
+                    {formatCurrency(h.marketValue, (h.price?.currency || h.sec?.currency || homeCurrency) as 'CAD' | 'USD')}
+                  </p>
+                  <p
+                    className={cn(
+                      "text-[11px] font-semibold",
+                      h.gain >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"
+                    )}
+                  >
+                    {h.gain >= 0 ? '+' : ''}
+                    {formatCurrency(h.gain, homeCurrency)} ({formatPercent(h.gainPct)})
+                  </p>
+                </div>
+              </div>
+              <div className="grid grid-cols-3 gap-2 pt-2 border-t border-border/50 text-[11px]">
+                <div>
+                  <span className="text-muted-foreground block">Shares</span>
+                  <span className="font-mono font-medium">{formatNumber(h.shares, 4)}</span>
+                </div>
+                <div>
+                  <span className="text-muted-foreground block">Avg Cost</span>
+                  <span className="font-mono font-medium">
+                    {formatCurrency(h.averageCost, (h.sec?.currency || h.acct?.currency || homeCurrency) as 'CAD' | 'USD')}
+                  </span>
+                </div>
+                <div className="text-right">
+                  <span className="text-muted-foreground block">Mkt Price</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handlePromptManualPrice(
+                        h.sec?.symbol || '',
+                        h.price?.price ?? 0,
+                        h.price?.currency ?? h.sec?.currency ?? 'USD'
+                      )
+                    }
+                    className="font-mono font-medium inline-flex items-center gap-1 hover:text-primary"
+                  >
+                    <span>
+                      {h.price ? formatCurrency(h.price.price, h.price.currency) : 'Set'}
+                    </span>
+                    <Edit className="h-2.5 w-2.5 text-muted-foreground" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+
+      {/* Desktop Table */}
+      <div className="hidden md:block glass-card rounded-lg overflow-hidden">
         <div className="overflow-x-auto max-h-[75vh] lg:max-h-[calc(100vh-220px)] min-h-[450px] custom-scrollbar">
           <table className="w-full text-sm">
             <thead className="sticky top-0 bg-background/95 backdrop-blur-sm z-10 shadow-sm border-b border-border/50">
@@ -1941,7 +2051,7 @@ export default function Holdings() {
                           <Button 
                             variant="ghost" 
                             size="icon" 
-                            className="h-4 w-4 opacity-0 group-hover/price:opacity-100 p-0 text-muted-foreground hover:text-primary transition-opacity cursor-pointer"
+                            className="h-4 w-4 opacity-0 group-hover/price:opacity-100 focus-visible:opacity-100 p-0 text-muted-foreground hover:text-primary transition-opacity cursor-pointer"
                             title="Manually edit price"
                             onClick={() => handlePromptManualPrice(h.sec?.symbol || '', h.price?.price ?? 0, h.price?.currency ?? 'USD')}
                           >
@@ -1954,7 +2064,7 @@ export default function Holdings() {
                           <Button 
                             variant="ghost" 
                             size="icon" 
-                            className="h-4 w-4 opacity-0 group-hover/price:opacity-100 p-0 text-muted-foreground hover:text-primary transition-opacity cursor-pointer"
+                            className="h-4 w-4 opacity-0 group-hover/price:opacity-100 focus-visible:opacity-100 p-0 text-muted-foreground hover:text-primary transition-opacity cursor-pointer"
                             title="Manually enter price"
                             onClick={() => handlePromptManualPrice(h.sec?.symbol || '', 0, h.sec?.currency || 'USD')}
                           >
@@ -2850,6 +2960,51 @@ export default function Holdings() {
           }
         }}
       />
+
+      <Dialog
+        open={manualPriceDialog.open}
+        onOpenChange={(open) => setManualPriceDialog((prev) => ({ ...prev, open }))}
+      >
+        <DialogContent className="max-w-sm">
+          <form onSubmit={handleSaveManualPrice}>
+            <DialogHeader>
+              <DialogTitle>Update Market Price ({manualPriceDialog.symbol})</DialogTitle>
+              <DialogDescription>
+                Enter the manual market price in {manualPriceDialog.currency || 'USD'}.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="py-4 space-y-2">
+              <Label htmlFor="manual-price-input">
+                Price ({manualPriceDialog.currency || 'USD'})
+              </Label>
+              <Input
+                id="manual-price-input"
+                type="number"
+                step="any"
+                min="0"
+                autoFocus
+                placeholder="0.00"
+                value={manualPriceDialog.price}
+                onChange={(e) =>
+                  setManualPriceDialog((prev) => ({ ...prev, price: e.target.value }))
+                }
+                className="font-mono"
+                required
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setManualPriceDialog((prev) => ({ ...prev, open: false }))}
+              >
+                Cancel
+              </Button>
+              <Button type="submit">Save Price</Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={showMissingSymbolsModal} onOpenChange={setShowMissingSymbolsModal}>
         <DialogContent className="max-w-md">

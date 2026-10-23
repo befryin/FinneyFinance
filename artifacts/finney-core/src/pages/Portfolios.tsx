@@ -5,6 +5,7 @@ import { Link, useLocation } from 'wouter';
 import { useAuth } from '../contexts/AuthContext';
 import { fetchQuotes } from '@/lib/marketData';
 import { db, type Portfolio, type Account } from '@/lib/db';
+import { apiFetch } from '@/lib/api';
 import { formatCurrency } from '@/lib/csvUtils';
 import { Plus, Pencil, Trash2, ChevronDown, ChevronRight, Building2, Eye, EyeOff, Hash } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -21,12 +22,12 @@ import { cn, generateId, hasEditAccessForAccount as hasEditAccess } from '@/lib/
 import { usePortfolioBlur } from '../hooks/usePortfolioBlur';
 
 const ACCOUNT_TYPE_COLORS: Record<string, string> = {
-  RRSP: 'bg-blue-100 text-blue-700',
-  TFSA: 'bg-emerald-100 text-emerald-700',
-  RESP: 'bg-violet-100 text-violet-700',
-  'Non-Registered': 'bg-gray-100 text-gray-700',
-  LIRA: 'bg-amber-100 text-amber-700',
-  FHSA: 'bg-pink-100 text-pink-700',
+  RRSP: 'bg-blue-100 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800/50',
+  TFSA: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800/50',
+  RESP: 'bg-violet-100 text-violet-700 dark:bg-violet-950/60 dark:text-violet-300 dark:border-violet-800/50',
+  'Non-Registered': 'bg-gray-100 text-gray-700 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700',
+  LIRA: 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800/50',
+  FHSA: 'bg-pink-100 text-pink-700 dark:bg-pink-950/60 dark:text-pink-300 dark:border-pink-800/50',
 };
 
 type PortfolioForm = { name: string; description: string };
@@ -148,56 +149,61 @@ export default function Portfolios() {
     return perm?.permissionLevel === 'edit';
   };
 
+  const [dataPresence, setDataPresence] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    if (!accounts || accounts.length === 0) return;
+    let cancelled = false;
+    apiFetch('/finance/accounts/data-presence')
+      .then((serverPresence: Record<string, boolean>) => {
+        if (cancelled) return;
+        const presence: Record<string, boolean> = {};
+        for (const acc of accounts) {
+          const hasNonZeroBalance = Boolean(
+            acc.balances && Object.values(acc.balances).some((b) => b !== 0)
+          );
+          presence[`account-${acc.id}`] = Boolean(serverPresence?.[acc.id]) || hasNonZeroBalance;
+        }
+        for (const port of portfolios) {
+          const portAccounts = accounts.filter((a) => a.portfolioId === port.id);
+          presence[`portfolio-${port.id}`] = portAccounts.some((a) => presence[`account-${a.id}`]);
+        }
+        setDataPresence(presence);
+      })
+      .catch(() => {
+        // Ignore transient fetch errors
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [accounts, portfolios, holdings]);
+
   const accountHasData = async (accountId: string): Promise<boolean> => {
+    if (`account-${accountId}` in dataPresence) {
+      return Boolean(dataPresence[`account-${accountId}`]);
+    }
     try {
-      const txs = await db.transactions.where('accountId').equals(accountId).toArray();
-      if (txs.length > 0) return true;
-    } catch {}
-    try {
-      const ltxs = await db.ledgerTransactions.where('accountId').equals(accountId).toArray();
-      if (ltxs.length > 0) return true;
-    } catch {}
-    try {
-      const holds = await db.holdings.where('accountId').equals(accountId).toArray();
-      if (holds.length > 0) return true;
-    } catch {}
-    try {
-      const contrs = await db.contributions.where('accountId').equals(accountId).toArray();
-      if (contrs.length > 0) return true;
-    } catch {}
-    try {
-      const splits = await db.ledgerSplits.where('accountId').equals(accountId).toArray();
-      if (splits.length > 0) return true;
-    } catch {}
-    const acc = accounts.find(a => a.id === accountId);
-    if (acc?.balances && Object.values(acc.balances).some(b => b !== 0)) return true;
-    return false;
+      const serverPresence = await apiFetch('/finance/accounts/data-presence');
+      const acc = accounts.find((a) => a.id === accountId);
+      const hasNonZeroBalance = Boolean(
+        acc?.balances && Object.values(acc.balances).some((b) => b !== 0)
+      );
+      return Boolean(serverPresence?.[accountId]) || hasNonZeroBalance;
+    } catch {
+      return false;
+    }
   };
 
   const portfolioHasData = async (portfolioId: string): Promise<boolean> => {
-    const portAccounts = accounts.filter(a => a.portfolioId === portfolioId);
+    if (`portfolio-${portfolioId}` in dataPresence) {
+      return Boolean(dataPresence[`portfolio-${portfolioId}`]);
+    }
+    const portAccounts = accounts.filter((a) => a.portfolioId === portfolioId);
     for (const a of portAccounts) {
       if (await accountHasData(a.id)) return true;
     }
     return false;
   };
-
-  const [dataPresence, setDataPresence] = useState<Record<string, boolean>>({});
-
-  useEffect(() => {
-    if (!accounts || accounts.length === 0) return;
-    const checkAll = async () => {
-      const presence: Record<string, boolean> = {};
-      for (const acc of accounts) {
-        presence[`account-${acc.id}`] = await accountHasData(acc.id);
-      }
-      for (const port of portfolios) {
-        presence[`portfolio-${port.id}`] = await portfolioHasData(port.id);
-      }
-      setDataPresence(presence);
-    };
-    checkAll();
-  }, [accounts, portfolios, holdings]);
 
   const priceMap = new Map((prices || []).map(p => [p.symbol, p]));
   const secMap = new Map((securities || []).map(s => [s.id, s]));
@@ -290,15 +296,13 @@ export default function Portfolios() {
       setLocation('/settings');
       return;
     }
-    const acctIds = (accounts || []).filter(a => a.portfolioId === id).map(a => a.id);
-    await db.transactions.where('accountId').anyOf(acctIds).delete();
-    await db.holdings.where('accountId').anyOf(acctIds).delete();
-    await db.accounts.where('portfolioId').equals(id).delete();
     await db.portfolios.delete(id);
-    await queryClient.invalidateQueries({ queryKey: ['portfolios'] });
-    await queryClient.invalidateQueries({ queryKey: ['accounts'] });
-    await queryClient.invalidateQueries({ queryKey: ['transactions'] });
-    await queryClient.invalidateQueries({ queryKey: ['holdings'] });
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['portfolios'] }),
+      queryClient.invalidateQueries({ queryKey: ['accounts'] }),
+      queryClient.invalidateQueries({ queryKey: ['transactions'] }),
+      queryClient.invalidateQueries({ queryKey: ['holdings'] }),
+    ]);
     toast({ title: 'Portfolio deleted' });
   }
 
@@ -349,12 +353,12 @@ export default function Portfolios() {
       return;
     }
     if (!confirm('Delete account? All transactions will be lost.')) return;
-    await db.transactions.where('accountId').equals(id).delete();
-    await db.holdings.where('accountId').equals(id).delete();
     await db.accounts.delete(id);
-    await queryClient.invalidateQueries({ queryKey: ['accounts'] });
-    await queryClient.invalidateQueries({ queryKey: ['transactions'] });
-    await queryClient.invalidateQueries({ queryKey: ['holdings'] });
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['accounts'] }),
+      queryClient.invalidateQueries({ queryKey: ['transactions'] }),
+      queryClient.invalidateQueries({ queryKey: ['holdings'] }),
+    ]);
     toast({ title: 'Account deleted' });
   }
 
@@ -394,17 +398,16 @@ export default function Portfolios() {
       return;
     }
     if (!confirm(`Delete ${selectedPortfolios.size} portfolios and ALL their accounts/transactions?`)) return;
-    for (const id of Array.from(selectedPortfolios)) {
-      const acctIds = (accounts || []).filter(a => a.portfolioId === id).map(a => a.id);
-      await db.transactions.where('accountId').anyOf(acctIds).delete();
-      await db.holdings.where('accountId').anyOf(acctIds).delete();
-      await db.accounts.where('portfolioId').equals(id).delete();
-      await db.portfolios.delete(id);
+    const ids = Array.from(selectedPortfolios);
+    if (ids.length > 0) {
+      await db.portfolios.where('id').anyOf(ids).delete();
     }
-    await queryClient.invalidateQueries({ queryKey: ['portfolios'] });
-    await queryClient.invalidateQueries({ queryKey: ['accounts'] });
-    await queryClient.invalidateQueries({ queryKey: ['transactions'] });
-    await queryClient.invalidateQueries({ queryKey: ['holdings'] });
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['portfolios'] }),
+      queryClient.invalidateQueries({ queryKey: ['accounts'] }),
+      queryClient.invalidateQueries({ queryKey: ['transactions'] }),
+      queryClient.invalidateQueries({ queryKey: ['holdings'] }),
+    ]);
     setSelectedPortfolios(new Set());
     toast({ title: 'Portfolios deleted' });
   }
@@ -427,14 +430,15 @@ export default function Portfolios() {
       return;
     }
     if (!confirm(`Delete ${selectedAccounts.size} accounts and ALL their transactions?`)) return;
-    for (const id of Array.from(selectedAccounts)) {
-      await db.transactions.where('accountId').equals(id).delete();
-      await db.holdings.where('accountId').equals(id).delete();
-      await db.accounts.delete(id);
+    const ids = Array.from(selectedAccounts);
+    if (ids.length > 0) {
+      await db.accounts.where('id').anyOf(ids).delete();
     }
-    await queryClient.invalidateQueries({ queryKey: ['accounts'] });
-    await queryClient.invalidateQueries({ queryKey: ['transactions'] });
-    await queryClient.invalidateQueries({ queryKey: ['holdings'] });
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['accounts'] }),
+      queryClient.invalidateQueries({ queryKey: ['transactions'] }),
+      queryClient.invalidateQueries({ queryKey: ['holdings'] }),
+    ]);
     setSelectedAccounts(new Set());
     toast({ title: 'Accounts deleted' });
   }
@@ -450,8 +454,11 @@ export default function Portfolios() {
       return;
     }
 
-    for (const id of Array.from(selectedAccounts)) {
-      await db.accounts.update(id, updates);
+    const updatedRows = accounts
+      .filter((a) => selectedAccounts.has(a.id))
+      .map((a) => ({ ...a, ...updates }));
+    if (updatedRows.length > 0) {
+      await db.accounts.bulkPut(updatedRows);
     }
     await queryClient.invalidateQueries({ queryKey: ['accounts'] });
     setBulkEditAccountsOpen(false);

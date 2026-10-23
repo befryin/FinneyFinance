@@ -32,7 +32,7 @@ export function FloatingSelectionBar({
   const isPositive = (totalAmount || 0) >= 0;
 
   return (
-    <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 max-w-2xl w-[92%] sm:w-auto animate-in fade-in slide-in-from-bottom-5 duration-300">
+    <div className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-40 max-w-2xl w-[92%] sm:w-auto animate-in fade-in slide-in-from-bottom-5 duration-300">
       <div className="flex items-center gap-2 sm:gap-3 px-3.5 sm:px-4 py-2.5 rounded-2xl bg-sidebar/95 backdrop-blur-md border border-sidebar-border shadow-2xl text-sidebar-foreground">
         {/* Count badge */}
         <div className="flex items-center gap-1.5 font-semibold text-xs sm:text-sm pl-1 pr-2">

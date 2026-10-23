@@ -18,6 +18,7 @@ import {
   expenseCategories,
   autoCategoryRules,
   ledgerRecurringTransactions,
+  contributionRecords,
 } from "@workspace/db";
 import { eq, inArray, and, gt, ne, or } from "drizzle-orm";
 import { requireAuth, AuthRequest } from "../middlewares/auth";
@@ -356,6 +357,65 @@ router.get("/accounts", async (req: AuthRequest, res) => {
     res.json(enriched);
   } catch (err: any) {
     logger.error(err, "GET /accounts failed");
+    res.status(500).json({ error: "Internal Server Error" });
+  }
+});
+
+// Single batched endpoint to check whether accounts have any associated financial records
+router.get("/accounts/data-presence", async (req: AuthRequest, res) => {
+  try {
+    let accountIds: string[];
+    if (req.user?.role === "admin") {
+      const allAccts = await db.select({ id: accounts.id }).from(accounts);
+      accountIds = allAccts.map((a) => a.id);
+    } else {
+      accountIds = await getAllowedAccountIds(req.user!.id);
+    }
+
+    if (accountIds.length === 0) {
+      res.json({});
+      return;
+    }
+
+    const [txAccts, ledgerAccts, holdingAccts, contribAccts, splitAccts] =
+      await Promise.all([
+        db
+          .selectDistinct({ accountId: transactions.accountId })
+          .from(transactions)
+          .where(inArray(transactions.accountId, accountIds)),
+        db
+          .selectDistinct({ accountId: ledgerTransactions.accountId })
+          .from(ledgerTransactions)
+          .where(inArray(ledgerTransactions.accountId, accountIds)),
+        db
+          .selectDistinct({ accountId: holdings.accountId })
+          .from(holdings)
+          .where(inArray(holdings.accountId, accountIds)),
+        db
+          .selectDistinct({ accountId: contributionRecords.accountId })
+          .from(contributionRecords)
+          .where(inArray(contributionRecords.accountId, accountIds)),
+        db
+          .selectDistinct({ accountId: ledgerSplits.accountId })
+          .from(ledgerSplits)
+          .where(inArray(ledgerSplits.accountId, accountIds)),
+      ]);
+
+    const populatedSet = new Set<string>();
+    for (const r of txAccts) if (r.accountId) populatedSet.add(r.accountId);
+    for (const r of ledgerAccts) if (r.accountId) populatedSet.add(r.accountId);
+    for (const r of holdingAccts) if (r.accountId) populatedSet.add(r.accountId);
+    for (const r of contribAccts) if (r.accountId) populatedSet.add(r.accountId);
+    for (const r of splitAccts) if (r.accountId) populatedSet.add(r.accountId);
+
+    const presence: Record<string, boolean> = {};
+    for (const id of accountIds) {
+      presence[id] = populatedSet.has(id);
+    }
+
+    res.json(presence);
+  } catch (err: any) {
+    logger.error(err, "GET /accounts/data-presence failed");
     res.status(500).json({ error: "Internal Server Error" });
   }
 });

@@ -363,16 +363,16 @@ export default function Dashboard() {
   }
 
   const typeColors: Record<string, string> = {
-    Buy: 'bg-blue-100 text-blue-700',
-    Sell: 'bg-rose-100 text-rose-700',
-    Dividend: 'bg-emerald-100 text-emerald-700',
-    Interest: 'bg-emerald-100 text-emerald-700',
-    Contribution: 'bg-violet-100 text-violet-700',
-    Withdrawal: 'bg-orange-100 text-orange-700',
-    Distribution: 'bg-amber-100 text-amber-700',
-    'Return of Capital': 'bg-gray-100 text-gray-700',
-    Fee: 'bg-red-100 text-red-700',
-    default: 'bg-gray-100 text-gray-600',
+    Buy: 'bg-blue-100 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300',
+    Sell: 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300',
+    Dividend: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300',
+    Interest: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300',
+    Contribution: 'bg-violet-100 text-violet-700 dark:bg-violet-950/60 dark:text-violet-300',
+    Withdrawal: 'bg-orange-100 text-orange-700 dark:bg-orange-950/60 dark:text-orange-300',
+    Distribution: 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300',
+    'Return of Capital': 'bg-gray-100 text-gray-700 dark:bg-slate-800 dark:text-slate-300',
+    Fee: 'bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300',
+    default: 'bg-gray-100 text-gray-600 dark:bg-slate-800 dark:text-slate-400',
   };
 
   // FX calculation
@@ -879,8 +879,8 @@ export default function Dashboard() {
                   : todayGainers.map(h => (
                     <div key={h.id} className="flex items-center justify-between py-2 border-b border-border last:border-0">
                       <div className="flex items-center gap-2 min-w-0">
-                        <div className="w-7 h-7 rounded-full bg-emerald-100 flex items-center justify-center flex-shrink-0">
-                          <TrendingUp className="h-3.5 w-3.5 text-emerald-600" />
+                        <div className="w-7 h-7 rounded-full bg-emerald-100 dark:bg-emerald-950/60 flex items-center justify-center flex-shrink-0">
+                          <TrendingUp className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
                         </div>
                         <div className="min-w-0">
                           <p className="text-sm font-semibold">{h.sec?.symbol || 'Unknown'}</p>
@@ -888,7 +888,7 @@ export default function Dashboard() {
                         </div>
                       </div>
                       <div className="text-right flex-shrink-0 ml-2">
-                        <p className="text-sm num font-semibold text-emerald-600">
+                        <p className="text-sm num font-semibold text-emerald-600 dark:text-emerald-400">
                           +{formatCurrency(h.dayChange, homeCurrency as "CAD" | "USD")}
                         </p>
                         <p className="text-xs num text-emerald-500">
@@ -900,7 +900,7 @@ export default function Dashboard() {
               </div>
               {/* Losers */}
               <div>
-                <p className="text-xs font-semibold uppercase tracking-wide text-rose-600 mb-2 flex items-center gap-1">
+                <p className="text-xs font-semibold uppercase tracking-wide text-rose-600 dark:text-rose-400 mb-2 flex items-center gap-1">
                   <TrendingDown className="h-3 w-3" /> Losers
                 </p>
                 {todayLosers.length === 0
@@ -908,8 +908,8 @@ export default function Dashboard() {
                   : todayLosers.map(h => (
                     <div key={h.id} className="flex items-center justify-between py-2 border-b border-border last:border-0">
                       <div className="flex items-center gap-2 min-w-0">
-                        <div className="w-7 h-7 rounded-full bg-rose-100 flex items-center justify-center flex-shrink-0">
-                          <TrendingDown className="h-3.5 w-3.5 text-rose-600" />
+                        <div className="w-7 h-7 rounded-full bg-rose-100 dark:bg-rose-950/60 flex items-center justify-center flex-shrink-0">
+                          <TrendingDown className="h-3.5 w-3.5 text-rose-600 dark:text-rose-400" />
                         </div>
                         <div className="min-w-0">
                           <p className="text-sm font-semibold">{h.sec?.symbol || 'Unknown'}</p>
@@ -917,7 +917,7 @@ export default function Dashboard() {
                         </div>
                       </div>
                       <div className="text-right flex-shrink-0 ml-2">
-                        <p className="text-sm num font-semibold text-rose-600">
+                        <p className="text-sm num font-semibold text-rose-600 dark:text-rose-400">
                           {formatCurrency(h.dayChange, homeCurrency as "CAD" | "USD")}
                         </p>
                         <p className="text-xs num text-rose-500">
@@ -999,12 +999,12 @@ export default function Dashboard() {
               {/* Result */}
               <div className={cn(
                 'rounded-lg border px-3 py-2.5 transition-colors',
-                fxConverted !== null ? 'bg-emerald-50 border-emerald-200' : 'bg-muted/30 border-border'
+                fxConverted !== null ? 'bg-emerald-50 border-emerald-200 dark:bg-emerald-950/40 dark:border-emerald-800/50' : 'bg-muted/30 border-border'
               )}>
                 <span className="text-xs text-muted-foreground font-medium block mb-0.5">
                   {fxDirection === 'CAD_TO_USD' ? 'USD' : 'CAD'}
                 </span>
-                <p className={cn('text-lg font-bold num', fxConverted !== null ? 'text-emerald-700' : 'text-muted-foreground')}>
+                <p className={cn('text-lg font-bold num', fxConverted !== null ? 'text-emerald-700 dark:text-emerald-300' : 'text-muted-foreground')}>
                   {fxConverted !== null ? fxConverted.toFixed(2) : '—'}
                 </p>
               </div>

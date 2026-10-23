@@ -29,7 +29,7 @@ import {
   findDuplicateTransactions,
   type TransactionDuplicateGroup,
 } from "@workspace/finance-logic";
-import { Link } from "wouter";
+import { Link, useLocation } from "wouter";
 import { useAuth } from "../contexts/AuthContext";
 import {
   Plus,
@@ -923,6 +923,15 @@ export default function Transactions() {
     });
     setDialogOpen(true);
   }
+
+  const [location, setLocation] = useLocation();
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("action") === "new" || params.get("add") === "true") {
+      openNew();
+      setLocation("/transactions", { replace: true });
+    }
+  }, [location, setLocation]);
 
   function openEdit(t: Transaction) {
     setForm({
@@ -2190,7 +2199,7 @@ export default function Transactions() {
                           <Button
                             variant="ghost"
                             size="icon"
-                            className="h-7 w-7 text-muted-foreground hover:text-foreground opacity-80 hover:opacity-100"
+                            className="h-7 w-7 text-muted-foreground hover:text-foreground opacity-80 hover:opacity-100 focus-visible:opacity-100"
                             onClick={() => handleInspect(t)}
                             title="Inspect Details"
                           >
@@ -2323,7 +2332,8 @@ export default function Transactions() {
                       <Badge
                         className={cn(
                           "text-xs border-0 px-1.5 py-0",
-                          TYPE_COLORS[t.type] || "bg-gray-100 text-gray-700",
+                          TYPE_COLORS[t.type] ||
+                            "bg-gray-100 text-gray-700 dark:bg-slate-800 dark:text-slate-300",
                         )}
                       >
                         {t.type === "currency_conversion" ||

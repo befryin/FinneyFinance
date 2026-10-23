@@ -505,7 +505,31 @@ router.post("/:table", async (req: AuthRequest, res) => {
       return;
     }
     const serializedBody = serializeStringColumns(table, req.body);
-    await db.insert(table).values(serializedBody);
+    db.transaction((tx) => {
+      tx.insert(table).values(serializedBody).run();
+      if (tableParam === 'accounts' && req.user?.id && serializedBody.id) {
+        const existingPerm = tx
+          .select()
+          .from(schema.accountPermissions)
+          .where(
+            and(
+              eq(schema.accountPermissions.userId, req.user.id),
+              eq(schema.accountPermissions.accountId, serializedBody.id)
+            )
+          )
+          .get();
+        if (!existingPerm) {
+          tx.insert(schema.accountPermissions)
+            .values({
+              id: crypto.randomUUID(),
+              userId: req.user.id,
+              accountId: serializedBody.id,
+              permissionLevel: "edit",
+            })
+            .run();
+        }
+      }
+    }, { behavior: "immediate" });
 
     // Audit Log
     const recordId = req.body.id || "N/A";
@@ -634,6 +658,42 @@ router.patch("/:table/:id", async (req: AuthRequest, res) => {
   }
 });
 
+function cascadeDeleteAccountsInTx(tx: any, accountIds: string[]) {
+  if (accountIds.length === 0) return;
+  const accountTxIds = tx
+    .select({ id: schema.ledgerTransactions.id })
+    .from(schema.ledgerTransactions)
+    .where(inArray(schema.ledgerTransactions.accountId, accountIds))
+    .all()
+    .map((t: { id: string }) => t.id);
+  if (accountTxIds.length > 0) {
+    tx.delete(schema.ledgerSplits).where(inArray(schema.ledgerSplits.transactionId, accountTxIds)).run();
+  }
+  tx.delete(schema.ledgerSplits).where(inArray(schema.ledgerSplits.accountId, accountIds)).run();
+  tx.delete(schema.ledgerTransactions).where(inArray(schema.ledgerTransactions.accountId, accountIds)).run();
+  tx.delete(schema.ledgerRecurringTransactions).where(inArray(schema.ledgerRecurringTransactions.accountId, accountIds)).run();
+  tx.delete(schema.transactions).where(inArray(schema.transactions.accountId, accountIds)).run();
+  tx.delete(schema.holdings).where(inArray(schema.holdings.accountId, accountIds)).run();
+  tx.delete(schema.contributionRecords).where(inArray(schema.contributionRecords.accountId, accountIds)).run();
+  tx.delete(schema.accountPermissions).where(inArray(schema.accountPermissions.accountId, accountIds)).run();
+}
+
+function cascadeDeletePortfoliosInTx(tx: any, portfolioIds: string[]) {
+  if (portfolioIds.length === 0) return;
+  const portfolioAccountIds = tx
+    .select({ id: schema.accounts.id })
+    .from(schema.accounts)
+    .where(inArray(schema.accounts.portfolioId, portfolioIds))
+    .all()
+    .map((a: { id: string }) => a.id);
+  if (portfolioAccountIds.length > 0) {
+    cascadeDeleteAccountsInTx(tx, portfolioAccountIds);
+    tx.delete(schema.accounts).where(inArray(schema.accounts.id, portfolioAccountIds)).run();
+  }
+  tx.delete(schema.portfolioPermissions).where(inArray(schema.portfolioPermissions.portfolioId, portfolioIds)).run();
+  tx.delete(schema.distributionImports).where(inArray(schema.distributionImports.portfolioId, portfolioIds)).run();
+}
+
 // DELETE /api/db/:table/:id
 router.delete("/:table/:id", async (req: AuthRequest, res) => {
   try {
@@ -658,25 +718,9 @@ router.delete("/:table/:id", async (req: AuthRequest, res) => {
       if (tableParam === 'ledgerTransactions') {
         tx.delete(schema.ledgerSplits).where(eq(schema.ledgerSplits.transactionId, recordId)).run();
       } else if (tableParam === 'accounts') {
-        const accountTxIds = tx
-          .select({ id: schema.ledgerTransactions.id })
-          .from(schema.ledgerTransactions)
-          .where(eq(schema.ledgerTransactions.accountId, recordId))
-          .all()
-          .map((t) => t.id);
-        if (accountTxIds.length > 0) {
-          tx.delete(schema.ledgerSplits).where(inArray(schema.ledgerSplits.transactionId, accountTxIds)).run();
-        }
-        tx.delete(schema.ledgerSplits).where(eq(schema.ledgerSplits.accountId, recordId)).run();
-        tx.delete(schema.ledgerTransactions).where(eq(schema.ledgerTransactions.accountId, recordId)).run();
-        tx.delete(schema.ledgerRecurringTransactions).where(eq(schema.ledgerRecurringTransactions.accountId, recordId)).run();
-        tx.delete(schema.transactions).where(eq(schema.transactions.accountId, recordId)).run();
-        tx.delete(schema.holdings).where(eq(schema.holdings.accountId, recordId)).run();
-        tx.delete(schema.contributionRecords).where(eq(schema.contributionRecords.accountId, recordId)).run();
-        tx.delete(schema.accountPermissions).where(eq(schema.accountPermissions.accountId, recordId)).run();
+        cascadeDeleteAccountsInTx(tx, [recordId]);
       } else if (tableParam === 'portfolios') {
-        tx.delete(schema.portfolioPermissions).where(eq(schema.portfolioPermissions.portfolioId, recordId)).run();
-        tx.delete(schema.distributionImports).where(eq(schema.distributionImports.portfolioId, recordId)).run();
+        cascadeDeletePortfoliosInTx(tx, [recordId]);
       }
 
       tx.delete(table).where(eq(table.id, recordId)).run();
@@ -704,14 +748,23 @@ router.delete("/:table", async (req: AuthRequest, res) => {
     }
     const table = getTable(tableParam);
 
-    // Security fix: Non-admins cannot perform bulk deletes on global tables
-    if (req.user?.role !== 'admin' && !table.accountId && !table.portfolioId && tableParam !== 'portfolios') {
+    // Security fix: Non-admins cannot perform unfiltered bulk deletes on global tables
+    if (
+      req.user?.role !== 'admin' &&
+      !table.accountId &&
+      !table.portfolioId &&
+      tableParam !== 'portfolios' &&
+      !req.query.id &&
+      !req.query.id_in
+    ) {
       res.status(403).json({ error: "Bulk delete on global tables is not allowed for non-admin users" });
       return;
     }
 
     // Require scoped filter for non-admins
     if (req.user?.role !== 'admin' && 
+        !req.query.id &&
+        !req.query.id_in &&
         !req.query.accountId && 
         !req.query.portfolioId && 
         !req.query.accountId_in && 
@@ -720,6 +773,22 @@ router.delete("/:table", async (req: AuthRequest, res) => {
     ) {
       res.status(403).json({ error: "You do not have permission to modify this table globally" });
       return;
+    }
+
+    // Check access if id or id_in is passed
+    if (req.query.id) {
+      const targetId = req.query.id as string;
+      if (!(await checkEditAccess(req, table, { id: targetId }))) {
+        res.status(403).json({ error: "You do not have edit permission for this account or portfolio" });
+        return;
+      }
+    }
+    if (req.query.id_in) {
+      const ids = (req.query.id_in as string).split(',').filter(Boolean);
+      if (ids.length === 0 || !(await checkEditAccessBulk(req, table, ids.map(id => ({ id }))))) {
+        res.status(403).json({ error: "You do not have edit permission for one or more items in the batch" });
+        return;
+      }
     }
     
     // Check access if transactionId_in is passed for ledgerSplits
@@ -807,6 +876,17 @@ router.delete("/:table", async (req: AuthRequest, res) => {
         query = query.where(filters.length === 1 ? filters[0] : and(...filters));
       }
       oldRecords = query.all();
+
+      const deletedIds = oldRecords.map((r: any) => r.id).filter(Boolean) as string[];
+      if (deletedIds.length > 0) {
+        if (tableParam === 'ledgerTransactions') {
+          tx.delete(schema.ledgerSplits).where(inArray(schema.ledgerSplits.transactionId, deletedIds)).run();
+        } else if (tableParam === 'accounts') {
+          cascadeDeleteAccountsInTx(tx, deletedIds);
+        } else if (tableParam === 'portfolios') {
+          cascadeDeletePortfoliosInTx(tx, deletedIds);
+        }
+      }
 
       if (filters.length > 0) {
         // @ts-ignore

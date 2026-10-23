@@ -348,11 +348,11 @@ export default function Categories() {
     const newName = renameGroupDialog.newName.trim();
     const type = renameGroupDialog.type;
 
-    const itemsToUpdate = categories.filter(
-      (c) => c.type === type && c.group === oldName,
-    );
-    for (const item of itemsToUpdate) {
-      await db.expenseCategories.update(item.id, { group: newName });
+    const itemsToUpdate = categories
+      .filter((c) => c.type === type && c.group === oldName && !c.isSystem)
+      .map((item) => ({ ...item, group: newName }));
+    if (itemsToUpdate.length > 0) {
+      await db.expenseCategories.bulkPut(itemsToUpdate);
     }
     await queryClient.invalidateQueries({ queryKey: ["categories"] });
 
@@ -381,8 +381,9 @@ export default function Categories() {
     )
       return;
 
-    for (const item of nonSystemItems) {
-      await db.expenseCategories.delete(item.id);
+    const idsToDelete = nonSystemItems.map((item) => item.id);
+    if (idsToDelete.length > 0) {
+      await db.expenseCategories.where("id").anyOf(idsToDelete).delete();
     }
     await queryClient.invalidateQueries({ queryKey: ["categories"] });
 
@@ -415,11 +416,11 @@ export default function Categories() {
       )
     )
       return;
-    for (const id of Array.from(selectedIds)) {
-      const c = categories.find((x) => x.id === id);
-      if (c && !c.isSystem) {
-        await db.expenseCategories.delete(id);
-      }
+    const idsToDelete = categories
+      .filter((c) => selectedIds.has(c.id) && !c.isSystem)
+      .map((c) => c.id);
+    if (idsToDelete.length > 0) {
+      await db.expenseCategories.where("id").anyOf(idsToDelete).delete();
     }
     await queryClient.invalidateQueries({ queryKey: ["categories"] });
     setSelectedIds(new Set());
@@ -442,9 +443,9 @@ export default function Categories() {
       return;
     }
 
-    for (const id of Array.from(selectedIds)) {
-      const c = categories.find((x) => x.id === id);
-      if (c && !c.isSystem) {
+    const updatedItems = categories
+      .filter((c) => selectedIds.has(c.id) && !c.isSystem)
+      .map((c) => {
         const nextType = updates.type || c.type;
         const nextExclude =
           nextType === "Expense"
@@ -452,11 +453,14 @@ export default function Categories() {
               ? updates.excludeFromExpenses
               : c.excludeFromExpenses
             : false;
-        await db.expenseCategories.update(id, {
+        return {
+          ...c,
           ...updates,
           excludeFromExpenses: nextExclude,
-        });
-      }
+        };
+      });
+    if (updatedItems.length > 0) {
+      await db.expenseCategories.bulkPut(updatedItems);
     }
     await queryClient.invalidateQueries({ queryKey: ["categories"] });
     setBulkEditOpen(false);

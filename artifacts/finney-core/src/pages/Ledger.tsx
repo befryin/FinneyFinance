@@ -19,7 +19,7 @@ import { useFormDraft } from "../hooks/useFormDraft";
 import { useAuth } from "../contexts/AuthContext";
 import QueryErrorState from "@/components/QueryErrorState";
 import { useQueryClient } from "@tanstack/react-query";
-import { useState, useMemo, useEffect, useCallback } from "react";
+import { useState, useMemo, useEffect, useCallback, useRef } from "react";
 import {
   db,
   type LedgerTransaction,
@@ -1667,6 +1667,42 @@ export default function Ledger() {
     setDialog({ open: true, editing: t, editingSplits: txSplits });
   }
 
+  const payeeClickTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+
+  const handlePayeeClick = (t: LedgerTransaction) => {
+    if (payeeClickTimeoutRef.current) {
+      clearTimeout(payeeClickTimeoutRef.current);
+      payeeClickTimeoutRef.current = null;
+    }
+    payeeClickTimeoutRef.current = setTimeout(() => {
+      handleInspect(t);
+      payeeClickTimeoutRef.current = null;
+    }, 280);
+  };
+
+  const handlePayeeDoubleClick = (
+    e: React.MouseEvent,
+    t: LedgerTransaction,
+  ) => {
+    e.stopPropagation();
+    e.preventDefault();
+    if (payeeClickTimeoutRef.current) {
+      clearTimeout(payeeClickTimeoutRef.current);
+      payeeClickTimeoutRef.current = null;
+    }
+    setInspectingTx(null);
+    if (hasEditAccessForAccount(t.accountId)) {
+      if ((t as any).isSplitItem) {
+        const parent = transactions.find(
+          (x) => x.id === (t as any).originalTransactionId,
+        );
+        if (parent) openEdit(parent);
+      } else {
+        openEdit(t);
+      }
+    }
+  };
+
   function duplicateTx(t: LedgerTransaction) {
     const txSplits = splitsByTxId.get(t.id) || [];
     setForm({
@@ -2576,7 +2612,7 @@ export default function Ledger() {
                 className={cn(
                   "h-8 w-8 p-0 flex items-center justify-center rounded-md transition-all active:scale-95 border",
                   density === "compact"
-                    ? "bg-primary/10 text-primary hover:bg-primary/20 dark:bg-primary/20 dark:text-primary font-semibold border-primary/30"
+                    ? "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30 hover:bg-amber-500/25 font-semibold"
                     : "text-muted-foreground hover:bg-muted hover:text-foreground border-border/60",
                 )}
                 onClick={toggleDensity}
@@ -2587,7 +2623,7 @@ export default function Ledger() {
                 }
                 aria-label="Toggle Table Density"
               >
-                <Rows3 className="h-3.5 w-3.5" />
+                <Rows3 className={cn("h-3.5 w-3.5", density === "compact" && "text-amber-500")} />
               </Button>
             </div>
           )}
@@ -2986,7 +3022,7 @@ export default function Ledger() {
                   className={cn(
                     "h-7.5 rounded-md transition-all active:scale-95 px-2 gap-1 text-xs",
                     density === "compact"
-                      ? "bg-primary/10 text-primary hover:bg-primary/20 dark:bg-primary/20 dark:text-primary font-semibold border border-primary/30"
+                      ? "bg-amber-500/15 text-amber-600 dark:text-amber-400 font-semibold border border-amber-500/30 hover:bg-amber-500/25"
                       : "text-muted-foreground hover:bg-muted hover:text-foreground border border-transparent",
                   )}
                   onClick={toggleDensity}
@@ -2997,7 +3033,7 @@ export default function Ledger() {
                   }
                   aria-label="Toggle Table Density"
                 >
-                  <Rows3 className="h-3.5 w-3.5" />
+                  <Rows3 className={cn("h-3.5 w-3.5", density === "compact" && "text-amber-500")} />
                   <span>Compact</span>
                 </Button>
               </div>
@@ -3715,23 +3751,8 @@ export default function Ledger() {
                             "px-4 font-medium ledger-col-payee cursor-pointer group-hover:text-primary transition-colors select-none",
                             density === "compact" ? "py-1.5 text-xs" : "py-3",
                           )}
-                          onClick={() => handleInspect(t)}
-                          onDoubleClick={(e) => {
-                            e.stopPropagation();
-                            if (hasEditAccessForAccount(t.accountId)) {
-                              setInspectingTx(null);
-                              if ((t as any).isSplitItem) {
-                                const parent = transactions.find(
-                                  (x) =>
-                                    x.id ===
-                                    (t as any).originalTransactionId,
-                                );
-                                if (parent) openEdit(parent);
-                              } else {
-                                openEdit(t);
-                              }
-                            }
-                          }}
+                          onClick={() => handlePayeeClick(t)}
+                          onDoubleClick={(e) => handlePayeeDoubleClick(e, t)}
                           title={
                             hasEditAccessForAccount(t.accountId)
                               ? "Click to inspect, double-click to edit"

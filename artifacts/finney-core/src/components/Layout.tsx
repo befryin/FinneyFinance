@@ -174,7 +174,12 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           </button>
           <button
             onClick={toggleMasking}
-            className="h-8 w-8 flex items-center justify-center rounded-lg text-sidebar-foreground/75 hover:text-sidebar-foreground hover:bg-sidebar-accent/50 active:scale-95 transition-all"
+            className={cn(
+              "h-8 w-8 flex items-center justify-center rounded-lg active:scale-95 transition-all border",
+              isMasked
+                ? "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30 hover:bg-amber-500/25"
+                : "text-sidebar-foreground/75 hover:text-sidebar-foreground hover:bg-sidebar-accent/50 border-transparent"
+            )}
             title={isMasked ? "Show Balances (⌘⇧P)" : "Privacy Mode (⌘⇧P)"}
             aria-label={isMasked ? "Show Balances" : "Privacy Mode"}
           >
@@ -183,28 +188,28 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           <button
             onClick={toggleDensity}
             className={cn(
-              "h-8 w-8 flex items-center justify-center rounded-lg active:scale-95 transition-all",
+              "h-8 w-8 flex items-center justify-center rounded-lg active:scale-95 transition-all border",
               isCompact
-                ? "bg-sidebar-accent text-sidebar-foreground"
-                : "text-sidebar-foreground/75 hover:text-sidebar-foreground hover:bg-sidebar-accent/50"
+                ? "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30 hover:bg-amber-500/25"
+                : "text-sidebar-foreground/75 hover:text-sidebar-foreground hover:bg-sidebar-accent/50 border-transparent"
             )}
             title={`Row Density: ${density === 'compact' ? 'Compact' : 'Standard'} (⌘⇧D)`}
             aria-label={`Row Density: ${density}`}
           >
-            <Rows3 className={cn("h-4 w-4", isCompact ? "text-sidebar-foreground" : "text-sidebar-foreground/75")} />
+            <Rows3 className={cn("h-4 w-4", isCompact ? "text-amber-500" : "text-sidebar-foreground/75")} />
           </button>
           <button
             onClick={toggleHideLabels}
             className={cn(
-              "h-8 w-8 flex items-center justify-center rounded-lg active:scale-95 transition-all",
+              "h-8 w-8 flex items-center justify-center rounded-lg active:scale-95 transition-all border",
               hideLabels
-                ? "bg-sidebar-accent text-sidebar-foreground"
-                : "text-sidebar-foreground/75 hover:text-sidebar-foreground hover:bg-sidebar-accent/50"
+                ? "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30 hover:bg-amber-500/25"
+                : "text-sidebar-foreground/75 hover:text-sidebar-foreground hover:bg-sidebar-accent/50 border-transparent"
             )}
             title={hideLabels ? "Toolbar Icon-Only Mode Active" : "Switch Toolbar to Icon-Only"}
             aria-label="Toggle Toolbar Icon-Only Mode"
           >
-            <Smartphone className={cn("h-4 w-4", hideLabels ? "text-sidebar-foreground" : "text-sidebar-foreground/75")} />
+            <Smartphone className={cn("h-4 w-4", hideLabels ? "text-amber-500" : "text-sidebar-foreground/75")} />
           </button>
           <button
             onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
@@ -468,13 +473,13 @@ export default function Layout({ children }: { children: React.ReactNode }) {
               className={cn(
                 "h-8 w-8 flex items-center justify-center rounded-lg transition-all cursor-pointer border shadow-2xs",
                 isCompact
-                  ? "bg-muted text-foreground border-border hover:bg-muted/80 font-medium"
+                  ? "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30 hover:bg-amber-500/25 font-semibold"
                   : "text-muted-foreground hover:text-foreground border-border/50 hover:bg-muted/50"
               )}
               title={`Table Density: ${density === 'compact' ? 'Compact (28px)' : 'Standard (44px)'} (⌘⇧D)`}
               aria-label="Toggle Table Density"
             >
-              <Rows3 className={cn("h-4 w-4", isCompact && "text-foreground")} />
+              <Rows3 className={cn("h-4 w-4", isCompact ? "text-amber-500" : "text-muted-foreground")} />
             </button>
 
             {/* Toolbar Icon-Only Mode Toggle */}
@@ -483,13 +488,13 @@ export default function Layout({ children }: { children: React.ReactNode }) {
               className={cn(
                 "h-8 w-8 flex items-center justify-center rounded-lg transition-all cursor-pointer border shadow-2xs",
                 hideLabels
-                  ? "bg-muted text-foreground border-border hover:bg-muted/80 font-medium"
+                  ? "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30 hover:bg-amber-500/25 font-semibold"
                   : "text-muted-foreground hover:text-foreground border-border/50 hover:bg-muted/50"
               )}
               title={hideLabels ? "Toolbar Icon-Only Mode (Active)" : "Switch Toolbar to Icon-Only"}
               aria-label="Toggle Toolbar Icon-Only Mode"
             >
-              <Smartphone className={cn("h-4 w-4", hideLabels && "text-foreground")} />
+              <Smartphone className={cn("h-4 w-4", hideLabels ? "text-amber-500" : "text-muted-foreground")} />
             </button>
 
             {/* Dark / Light Mode Toggle */}

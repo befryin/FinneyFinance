@@ -1634,6 +1634,7 @@ export default function Ledger() {
   }, [location, setLocation, appSettingsQuery.data, user, openNew, setForm]);
 
   function openEdit(t: LedgerTransaction) {
+    setInspectingTx(null);
     const txSplits = splitsByTxId.get(t.id) || [];
     setForm({
       accountId: t.accountId,
@@ -3711,11 +3712,31 @@ export default function Ledger() {
                         </td>
                         <td
                           className={cn(
-                            "px-4 font-medium ledger-col-payee cursor-pointer group-hover:text-primary transition-colors",
+                            "px-4 font-medium ledger-col-payee cursor-pointer group-hover:text-primary transition-colors select-none",
                             density === "compact" ? "py-1.5 text-xs" : "py-3",
                           )}
                           onClick={() => handleInspect(t)}
-                          title="Click to inspect transaction details"
+                          onDoubleClick={(e) => {
+                            e.stopPropagation();
+                            if (hasEditAccessForAccount(t.accountId)) {
+                              setInspectingTx(null);
+                              if ((t as any).isSplitItem) {
+                                const parent = transactions.find(
+                                  (x) =>
+                                    x.id ===
+                                    (t as any).originalTransactionId,
+                                );
+                                if (parent) openEdit(parent);
+                              } else {
+                                openEdit(t);
+                              }
+                            }
+                          }}
+                          title={
+                            hasEditAccessForAccount(t.accountId)
+                              ? "Click to inspect, double-click to edit"
+                              : "Click to inspect"
+                          }
                         >
                           <span className="hover:underline">{t.payee}</span>
                           {t.memo && (

@@ -934,6 +934,7 @@ export default function Transactions() {
   }, [location, setLocation]);
 
   function openEdit(t: Transaction) {
+    setInspectingTx(null);
     setForm({
       ...t,
       notes: (t as any).description ?? t.notes,
@@ -2295,11 +2296,17 @@ export default function Transactions() {
                     </td>
                     <td
                       className={cn(
-                        "px-3 text-xs tx-col-symbol cursor-pointer hover:text-primary transition-colors",
+                        "px-3 text-xs tx-col-symbol cursor-pointer hover:text-primary transition-colors select-none",
                         density === "compact" ? "py-1" : "py-2.5",
                       )}
                       onClick={() => handleInspect(t)}
-                      title="Click to inspect transaction details"
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
+                        if (hasEditAccessForAccount(t.accountId)) {
+                          openEdit(t);
+                        }
+                      }}
+                      title={hasEditAccessForAccount(t.accountId) ? "Click to inspect, double-click to edit" : "Click to inspect"}
                     >
                       {sec ? (
                         <span className="font-mono font-semibold bg-muted px-1.5 py-0.5 rounded hover:underline">
@@ -2311,11 +2318,21 @@ export default function Transactions() {
                     </td>
                     <td
                       className={cn(
-                        "px-3 text-xs truncate max-w-[150px] tx-col-name",
+                        "px-3 text-xs truncate max-w-[150px] tx-col-name cursor-pointer hover:underline select-none",
                         density === "compact" ? "py-1" : "py-2.5",
                         mobileViewMode === "cards" && "hidden md:table-cell",
                       )}
-                      title={sec?.name || ""}
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
+                        if (hasEditAccessForAccount(t.accountId)) {
+                          openEdit(t);
+                        }
+                      }}
+                      title={
+                        hasEditAccessForAccount(t.accountId)
+                          ? `${sec?.name || ""} (Double-click to edit)`
+                          : sec?.name || ""
+                      }
                     >
                       {sec ? (
                         sec.name

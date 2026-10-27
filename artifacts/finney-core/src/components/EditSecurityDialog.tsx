@@ -1,23 +1,34 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Slider } from '@/components/ui/slider';
 import { useAssetCategories, useSecurities } from '@/hooks/useFinanceData';
 import { Badge } from '@/components/ui/badge';
-import { Plus, X, AlertTriangle } from 'lucide-react';
+import { Plus, X, AlertTriangle, RefreshCw } from 'lucide-react';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { useToast } from '@/hooks/use-toast';
+import { apiFetch } from '@/lib/api';
+import { cn } from '@/lib/utils';
+
+const SECURITY_TYPES = ['ETF', 'Stock', 'Mutual Fund', 'Bond', 'GIC', 'Cash', 'Other'];
+const CURRENCIES = ['CAD', 'USD', 'EUR', 'GBP', 'AUD'];
 
 export function EditSecurityDialog({ security, open, onOpenChange, onSave }: { security: any, open: boolean, onOpenChange: (open: boolean) => void, onSave: (updatedSecurity: any) => Promise<void> }) {
+  const { toast } = useToast();
   const assetCategories = useAssetCategories().data || [];
   const securities = useSecurities().data || [];
 
   const [symbol, setSymbol] = useState<string>('');
   const [name, setName] = useState<string>('');
+  const [type, setType] = useState<string>('ETF');
+  const [currency, setCurrency] = useState<string>('CAD');
   const [allocations, setAllocations] = useState<{categoryId: string, weight: number}[]>([]);
   const [mer, setMer] = useState<string | number>('');
   const [yld, setYld] = useState<string | number>('');
   const [summary, setSummary] = useState<string>('');
   const [isSaving, setIsSaving] = useState(false);
+  const [isFetchingYahoo, setIsFetchingYahoo] = useState(false);
 
   const [showMergeConfirm, setShowMergeConfirm] = useState(false);
   const [conflictSec, setConflictSec] = useState<any>(null);
@@ -26,6 +37,8 @@ export function EditSecurityDialog({ security, open, onOpenChange, onSave }: { s
     if (open && security) {
       setSymbol(security.symbol || '');
       setName(security.name || '');
+      setType(security.type || 'ETF');
+      setCurrency(security.currency || 'CAD');
       setMer(security.mer !== undefined && security.mer !== null ? security.mer : '');
       setYld(security.yield !== undefined && security.yield !== null ? security.yield : '');
       setSummary(security.summary || '');
@@ -45,6 +58,16 @@ export function EditSecurityDialog({ security, open, onOpenChange, onSave }: { s
     }
   }, [open, security, assetCategories]);
 
+  const typeOptions = useMemo(() => {
+    if (type && !SECURITY_TYPES.includes(type)) return [type, ...SECURITY_TYPES];
+    return SECURITY_TYPES;
+  }, [type]);
+
+  const currencyOptions = useMemo(() => {
+    if (currency && !CURRENCIES.includes(currency)) return [currency, ...CURRENCIES];
+    return CURRENCIES;
+  }, [currency]);
+
   const updateWeight = (index: number, val: number) => {
     const newAlloc = [...allocations];
     newAlloc[index].weight = val / 100.0;
@@ -57,6 +80,46 @@ export function EditSecurityDialog({ security, open, onOpenChange, onSave }: { s
 
   const addAlloc = () => {
     setAllocations([...allocations, {categoryId: assetCategories[0]?.id || 'Other', weight: 0}]);
+  };
+
+  const handleFetchFromYahoo = async () => {
+    const symToFetch = symbol.trim().toUpperCase();
+    if (!symToFetch || !security?.id) return;
+    setIsFetchingYahoo(true);
+    try {
+      const res: any = await apiFetch(`/finance/securities/${security.id}/refresh-yahoo-data`, {
+        method: 'POST',
+        body: JSON.stringify({ symbol: symToFetch })
+      });
+      if (res.security) {
+        if (res.security.symbol) setSymbol(res.security.symbol);
+        if (res.security.name) setName(res.security.name);
+        if (res.security.type) setType(res.security.type);
+        if (res.security.currency) setCurrency(res.security.currency);
+        if (res.security.mer !== undefined && res.security.mer !== null) setMer(res.security.mer);
+        if (res.security.yield !== undefined && res.security.yield !== null) setYld(res.security.yield);
+        if (res.security.summary) setSummary(res.security.summary);
+        if (res.security.assetAllocations) {
+          try {
+            setAllocations(JSON.parse(res.security.assetAllocations));
+          } catch {
+            // keep current allocations
+          }
+        }
+      }
+      toast({
+        title: "Yahoo info updated",
+        description: `Refetched latest info for ${symToFetch}`
+      });
+    } catch (err: any) {
+      toast({
+        title: "Failed to fetch from Yahoo",
+        description: err.message || "Could not retrieve data from Yahoo Finance.",
+        variant: "destructive"
+      });
+    } finally {
+      setIsFetchingYahoo(false);
+    }
   };
 
   const handleSave = async (force: boolean = false) => {
@@ -84,6 +147,8 @@ export function EditSecurityDialog({ security, open, onOpenChange, onSave }: { s
         ...security,
         symbol: cleanSymbol,
         name: cleanName,
+        type: type.trim() || 'Other',
+        currency: currency.trim().toUpperCase() || 'CAD',
         assetAllocations: JSON.stringify(allocations),
         mer: mer !== '' ? parseFloat(mer as string) : null,
         yield: yld !== '' ? parseFloat(yld as string) : null,
@@ -136,12 +201,28 @@ export function EditSecurityDialog({ security, open, onOpenChange, onSave }: { s
           </DialogFooter>
         </DialogContent>
       ) : (
-        <DialogContent className="sm:max-w-[450px]">
+        <DialogContent className="sm:max-w-[480px] max-h-[90vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>Edit Security Info & Allocation</DialogTitle>
-            <DialogDescription>
-              Modify basic metadata, symbol, name, and allocate {security?.symbol} across asset classes.
-            </DialogDescription>
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <DialogTitle>Edit Security Info & Allocation</DialogTitle>
+                <DialogDescription className="text-xs mt-1">
+                  Modify metadata, type, currency, and allocate {security?.symbol} across asset classes.
+                </DialogDescription>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 text-xs shrink-0 gap-1.5"
+                disabled={isFetchingYahoo || isSaving}
+                onClick={handleFetchFromYahoo}
+                title="Re-fetch info from Yahoo Finance"
+              >
+                <RefreshCw className={cn("h-3.5 w-3.5", isFetchingYahoo && "animate-spin")} />
+                {isFetchingYahoo ? "Fetching..." : "Re-fetch Yahoo"}
+              </Button>
+            </div>
           </DialogHeader>
           <div className="py-4 space-y-4">
             <div className="grid grid-cols-2 gap-3">
@@ -166,6 +247,35 @@ export function EditSecurityDialog({ security, open, onOpenChange, onSave }: { s
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                 />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <Label htmlFor="sec-type" className="text-xs">Type</Label>
+                <Select value={type} onValueChange={setType}>
+                  <SelectTrigger id="sec-type" className="h-9 text-xs">
+                    <SelectValue placeholder="Select type" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {typeOptions.map(t => (
+                      <SelectItem key={t} value={t} className="text-xs">{t}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="sec-currency" className="text-xs">Currency</Label>
+                <Select value={currency} onValueChange={setCurrency}>
+                  <SelectTrigger id="sec-currency" className="h-9 text-xs font-mono">
+                    <SelectValue placeholder="Select currency" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {currencyOptions.map(c => (
+                      <SelectItem key={c} value={c} className="text-xs font-mono">{c}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
             </div>
 

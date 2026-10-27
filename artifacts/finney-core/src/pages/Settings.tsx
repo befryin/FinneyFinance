@@ -2418,6 +2418,9 @@ export default function SettingsPage() {
 // -------------------------------------------------------------
 // SECURITIES DIRECTORY & MERGING SECTION
 // -------------------------------------------------------------
+const MANAGE_SECURITY_TYPES = ['ETF', 'Stock', 'Mutual Fund', 'Bond', 'GIC', 'Cash', 'Other'];
+const MANAGE_CURRENCIES = ['CAD', 'USD', 'EUR', 'GBP', 'AUD'];
+
 function ManageSecuritiesTab() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
@@ -2429,6 +2432,7 @@ function ManageSecuritiesTab() {
   const PAGE_SIZE = 15;
   
   const [selectedSec, setSelectedSec] = useState<any>(null);
+  const [refreshingSecId, setRefreshingSecId] = useState<string | null>(null);
   const [mergeDialogOpen, setMergeDialogOpen] = useState(false);
   const [mergeSourceId, setMergeSourceId] = useState('');
   const [mergeDestId, setMergeDestId] = useState('');
@@ -2458,6 +2462,30 @@ function ManageSecuritiesTab() {
 
   const sourceSec = useMemo(() => securities.find(s => s.id === mergeSourceId), [securities, mergeSourceId]);
   const destSec = useMemo(() => securities.find(s => s.id === mergeDestId), [securities, mergeDestId]);
+
+  async function handleRefreshFromYahoo(sec: any) {
+    setRefreshingSecId(sec.id);
+    try {
+      await apiFetch(`/finance/securities/${sec.id}/refresh-yahoo-data`, {
+        method: 'POST'
+      });
+      await queryClient.invalidateQueries({ queryKey: ['securities'] });
+      await queryClient.invalidateQueries({ queryKey: ['holdings'] });
+      await queryClient.invalidateQueries({ queryKey: ['prices'] });
+      toast({
+        title: "Yahoo info updated",
+        description: `Refetched details for ${sec.symbol}`
+      });
+    } catch (err: any) {
+      toast({
+        title: `Failed to re-fetch Yahoo info for ${sec.symbol}`,
+        description: err.message || "Failed to retrieve Yahoo Finance data.",
+        variant: 'destructive'
+      });
+    } finally {
+      setRefreshingSecId(null);
+    }
+  }
 
   async function handleMerge() {
     if (!mergeSourceId || !mergeDestId) return;
@@ -2507,14 +2535,14 @@ function ManageSecuritiesTab() {
         </div>
         
         <div className="rounded-md border overflow-x-auto">
-          <table className="w-full text-xs min-w-[600px]">
+          <table className="w-full text-xs min-w-[650px]">
             <thead className="bg-muted text-muted-foreground">
               <tr>
-                <th className="text-left px-3 py-2.5 font-semibold w-[20%]">Ticker</th>
-                <th className="text-left px-3 py-2.5 font-semibold w-[40%]">Security Name</th>
-                <th className="text-left px-3 py-2.5 font-semibold w-[15%]">Type</th>
-                <th className="text-left px-3 py-2.5 font-semibold w-[10%]">Currency</th>
-                <th className="text-right px-3 py-2.5 font-semibold w-[15%]">Actions</th>
+                <th className="text-left px-3 py-2.5 font-semibold w-[18%]">Ticker</th>
+                <th className="text-left px-3 py-2.5 font-semibold w-[32%]">Security Name</th>
+                <th className="text-left px-3 py-2.5 font-semibold w-[18%]">Type</th>
+                <th className="text-left px-3 py-2.5 font-semibold w-[14%]">Currency</th>
+                <th className="text-right px-3 py-2.5 font-semibold w-[18%]">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y">
@@ -2522,10 +2550,79 @@ function ManageSecuritiesTab() {
                 <tr key={sec.id} className="hover:bg-muted/30">
                   <td className="px-3 py-2 font-mono font-bold">{sec.symbol}</td>
                   <td className="px-3 py-2 font-medium">{sec.name}</td>
-                  <td className="px-3 py-2">{sec.type}</td>
-                  <td className="px-3 py-2 font-mono">{sec.currency}</td>
+                  <td className="px-3 py-2">
+                    <Select
+                      value={sec.type || 'Other'}
+                      onValueChange={async (newType) => {
+                        try {
+                          await apiFetch(`/db/securities/${sec.id}`, {
+                            method: 'PATCH',
+                            body: JSON.stringify({ type: newType })
+                          });
+                          queryClient.invalidateQueries({ queryKey: ['securities'] });
+                          toast({ title: `Updated ${sec.symbol} type to ${newType}` });
+                        } catch (err: any) {
+                          toast({ title: 'Failed to update type', description: err.message, variant: 'destructive' });
+                        }
+                      }}
+                    >
+                      <SelectTrigger className="h-7 text-xs w-[120px] bg-transparent border-muted hover:border-input">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {MANAGE_SECURITY_TYPES.includes(sec.type) ? null : (
+                          sec.type ? <SelectItem value={sec.type} className="text-xs">{sec.type}</SelectItem> : null
+                        )}
+                        {MANAGE_SECURITY_TYPES.map(t => (
+                          <SelectItem key={t} value={t} className="text-xs">{t}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </td>
+                  <td className="px-3 py-2 font-mono">
+                    <Select
+                      value={sec.currency || 'CAD'}
+                      onValueChange={async (newCcy) => {
+                        try {
+                          await apiFetch(`/db/securities/${sec.id}`, {
+                            method: 'PATCH',
+                            body: JSON.stringify({ currency: newCcy })
+                          });
+                          queryClient.invalidateQueries({ queryKey: ['securities'] });
+                          queryClient.invalidateQueries({ queryKey: ['holdings'] });
+                          queryClient.invalidateQueries({ queryKey: ['prices'] });
+                          toast({ title: `Updated ${sec.symbol} currency to ${newCcy}` });
+                        } catch (err: any) {
+                          toast({ title: 'Failed to update currency', description: err.message, variant: 'destructive' });
+                        }
+                      }}
+                    >
+                      <SelectTrigger className="h-7 text-xs font-mono w-[90px] bg-transparent border-muted hover:border-input">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {MANAGE_CURRENCIES.includes(sec.currency) ? null : (
+                          sec.currency ? <SelectItem value={sec.currency} className="text-xs font-mono">{sec.currency}</SelectItem> : null
+                        )}
+                        {MANAGE_CURRENCIES.map(c => (
+                          <SelectItem key={c} value={c} className="text-xs font-mono">{c}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </td>
                   <td className="px-3 py-2 text-right">
-                    <div className="flex justify-end gap-1.5">
+                    <div className="flex justify-end items-center gap-1.5">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 text-[10px] px-2 text-muted-foreground hover:text-foreground gap-1"
+                        title="Re-fetch security info from Yahoo Finance"
+                        disabled={refreshingSecId === sec.id}
+                        onClick={() => handleRefreshFromYahoo(sec)}
+                      >
+                        <RefreshCw className={cn("h-3 w-3", refreshingSecId === sec.id && "animate-spin")} />
+                        <span>Yahoo</span>
+                      </Button>
                       <Button size="sm" variant="secondary" className="h-7 text-[10px] px-2" onClick={() => setSelectedSec(sec)}>
                         Edit
                       </Button>
@@ -2566,6 +2663,8 @@ function ManageSecuritiesTab() {
               body: JSON.stringify(updatedSec)
             });
             queryClient.invalidateQueries({ queryKey: ['securities'] });
+            queryClient.invalidateQueries({ queryKey: ['holdings'] });
+            queryClient.invalidateQueries({ queryKey: ['prices'] });
             setSelectedSec(null);
             toast({ title: `Saved security details for ${updatedSec.symbol}` });
           }}

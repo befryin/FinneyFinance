@@ -1702,6 +1702,8 @@ router.post(
     const {
       symbol,
       name,
+      type,
+      currency,
       mer,
       yield: yld,
       summary,
@@ -1764,6 +1766,8 @@ router.post(
 
             const updateObj: any = {};
             if (newName) updateObj.name = newName;
+            if (type !== undefined) updateObj.type = type;
+            if (currency !== undefined) updateObj.currency = currency;
             if (mer !== undefined) updateObj.mer = mer;
             if (yld !== undefined) updateObj.yield = yld;
             if (summary !== undefined) updateObj.summary = summary;
@@ -1785,6 +1789,8 @@ router.post(
             const updateObj: any = {
               symbol: newSymbol,
               name: newName,
+              ...(type !== undefined ? { type } : {}),
+              ...(currency !== undefined ? { currency } : {}),
               mer: mer !== undefined ? mer : null,
               yield: yld !== undefined ? yld : null,
               summary: summary !== undefined ? summary : null,
@@ -2128,20 +2134,24 @@ router.post(
   "/securities/:id/refresh-yahoo-data",
   async (req: AuthRequest, res) => {
     const id = req.params.id as string;
+    const { symbol } = req.body || {};
     try {
-      await fetchAndSaveYahooData(id);
-      res.json({ success: true });
+      const updatedSec = await fetchAndSaveYahooData(id, symbol);
+      res.json({ success: true, security: updatedSec });
     } catch (err: any) {
       logger.error(
         { err, id },
         "Error in POST /securities/:id/refresh-yahoo-data",
       );
-      res.status(500).json({ error: "Internal Server Error" });
+      res.status(500).json({ error: err.message || "Failed to fetch Yahoo data" });
     }
   },
 );
 
-export async function fetchAndSaveYahooData(id: string): Promise<any> {
+export async function fetchAndSaveYahooData(
+  id: string,
+  overrideSymbol?: string,
+): Promise<any> {
   const sec = await db
     .select()
     .from(securities)
@@ -2151,7 +2161,7 @@ export async function fetchAndSaveYahooData(id: string): Promise<any> {
     throw new Error("Security not found");
   }
 
-  const symbol = sec.symbol;
+  const symbol = overrideSymbol ? overrideSymbol.trim().toUpperCase() : sec.symbol;
   const cleanSymbol = symbol.trim().toUpperCase();
 
   let data: any = null;
@@ -2192,9 +2202,23 @@ export async function fetchAndSaveYahooData(id: string): Promise<any> {
     throw new Error(`Yahoo Finance data not found for ${cleanSymbol}`);
   }
 
+  const quoteType = data.price?.quoteType?.toUpperCase();
   const isEtf =
     data.fundProfile?.legalType === "Exchange Traded Fund" ||
-    sec.type.toUpperCase() === "ETF";
+    quoteType === "ETF" ||
+    (sec.type && sec.type.toUpperCase() === "ETF");
+
+  let inferredType: string | null = null;
+  if (
+    data.fundProfile?.legalType === "Exchange Traded Fund" ||
+    quoteType === "ETF"
+  ) {
+    inferredType = "ETF";
+  } else if (quoteType === "EQUITY") {
+    inferredType = "Stock";
+  } else if (quoteType === "MUTUALFUND") {
+    inferredType = "Mutual Fund";
+  }
 
   let mer: number | null = null;
   const rawMer =
@@ -2422,6 +2446,8 @@ export async function fetchAndSaveYahooData(id: string): Promise<any> {
   const currency = data.price?.currency;
 
   const updateObj: any = {};
+  if (overrideSymbol) updateObj.symbol = cleanSymbol;
+  if (inferredType) updateObj.type = inferredType;
   if (computedAllocations.length > 0)
     updateObj.assetAllocations = JSON.stringify(computedAllocations);
   if (sectorWeightings.length > 0)
@@ -2432,13 +2458,19 @@ export async function fetchAndSaveYahooData(id: string): Promise<any> {
   if (name) updateObj.name = name;
   if (summary) updateObj.summary = summary;
   if (homepageUrl) updateObj.homepageUrl = homepageUrl;
-  if (currency) updateObj.currency = currency;
+  if (currency) updateObj.currency = currency.toUpperCase();
 
   if (Object.keys(updateObj).length > 0) {
     await db.update(securities).set(updateObj).where(eq(securities.id, id));
   }
 
-  return updateObj;
+  const updatedSec = await db
+    .select()
+    .from(securities)
+    .where(eq(securities.id, id))
+    .get();
+
+  return updatedSec;
 }
 
 export async function runStartupProfileCaching() {

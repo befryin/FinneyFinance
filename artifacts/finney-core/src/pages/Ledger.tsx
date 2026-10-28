@@ -162,6 +162,21 @@ const defaultRecurringForm: RecurringTransactionForm = {
   splits: [],
 };
 
+export function compareTransactionsChronologically(
+  a: LedgerTransaction,
+  b: LedgerTransaction,
+): number {
+  if (a.date !== b.date) {
+    return a.date.localeCompare(b.date);
+  }
+  const timeA = a.createdAt || "";
+  const timeB = b.createdAt || "";
+  if (timeA !== timeB) {
+    return timeA.localeCompare(timeB);
+  }
+  return a.id.localeCompare(b.id);
+}
+
 function fuzzyMatch(
   term: string,
   fields: (string | null | undefined)[],
@@ -473,11 +488,10 @@ export default function Ledger() {
     return map;
   }, [splits]);
 
-  // Computed running balances for single account view
-  const runningBalances = useMemo(() => {
-    if (accountFilter === "all") return new Map<string, number>();
+  // Chronologically sorted transactions for selected account (ascending: date ASC -> createdAt ASC -> id ASC)
+  const acctTxChronological = useMemo(() => {
+    if (accountFilter === "all") return [];
 
-    // Get all transactions for the selected account (either as source, destination, or assigned split line)
     const acctTx = transactions.filter((t) => {
       if (
         t.accountId === accountFilter ||
@@ -491,22 +505,19 @@ export default function Ledger() {
       return false;
     });
 
-    // Sort them chronologically (ascending)
-    acctTx.sort((a, b) => {
-      if (a.date !== b.date) {
-        return a.date.localeCompare(b.date);
-      }
-      const timeA = a.createdAt || "";
-      const timeB = b.createdAt || "";
-      if (timeA !== timeB) {
-        return timeA.localeCompare(timeB);
-      }
-      return a.id.localeCompare(b.id);
-    });
+    acctTx.sort(compareTransactionsChronologically);
+    return acctTx;
+  }, [transactions, splitsByTxId, accountFilter]);
+
+  // Computed running balances for single account view
+  const runningBalances = useMemo(() => {
+    if (accountFilter === "all" || acctTxChronological.length === 0) {
+      return new Map<string, number>();
+    }
 
     const balances = new Map<string, number>();
     let currentBalance = 0;
-    for (const t of acctTx) {
+    for (const t of acctTxChronological) {
       let change = 0;
       if (t.accountId === accountFilter) {
         change = t.amount;
@@ -524,24 +535,10 @@ export default function Ledger() {
       balances.set(t.id, currentBalance);
     }
     return balances;
-  }, [transactions, splitsByTxId, accountFilter]);
+  }, [acctTxChronological, accountFilter, splitsByTxId]);
 
   // Reconciliation calculations
-  const acctTransactions = useMemo(() => {
-    if (accountFilter === "all") return [];
-    return transactions.filter((t) => {
-      if (
-        t.accountId === accountFilter ||
-        t.transferAccountId === accountFilter
-      )
-        return true;
-      if (t.isSplit) {
-        const txSplits = splitsByTxId.get(t.id) || [];
-        return txSplits.some((s) => s.accountId === accountFilter);
-      }
-      return false;
-    });
-  }, [transactions, splitsByTxId, accountFilter]);
+  const acctTransactions = acctTxChronological;
 
   const reconciledBalance = useMemo(() => {
     let sum = 0;
@@ -1000,10 +997,15 @@ export default function Ledger() {
       if (valA < valB) return sortDir === "asc" ? -1 : 1;
       if (valA > valB) return sortDir === "asc" ? 1 : -1;
 
-      if (sortCol !== "date") {
-        return new Date(b.date).getTime() - new Date(a.date).getTime();
+      // Deterministic chronological tie-breaker matching runningBalances
+      if (sortCol === "date") {
+        const tie = compareTransactionsChronologically(a, b);
+        return sortDir === "asc" ? tie : -tie;
+      } else {
+        // When sorting by another column (e.g. payee or amount), break ties by newest transaction first
+        const tie = compareTransactionsChronologically(a, b);
+        return -tie;
       }
-      return 0;
     });
 
     return res;
@@ -1161,7 +1163,12 @@ export default function Ledger() {
     const totals: Record<string, number> = {};
     if (selectedAccount) {
       const ccy = selectedAccount.currency || "CAD";
-      if (selectedAccount.balances && Object.keys(selectedAccount.balances).length > 0) {
+      if (acctTxChronological.length > 0) {
+        const latestTx = acctTxChronological[acctTxChronological.length - 1];
+        const latestBal = runningBalances.get(latestTx.id) ?? 0;
+        const isExpense = selectedAccount.type === "Expenses";
+        totals[ccy] = isExpense ? Math.abs(latestBal) : latestBal;
+      } else if (selectedAccount.balances && Object.keys(selectedAccount.balances).length > 0) {
         Object.entries(selectedAccount.balances).forEach(([c, val]) => {
           const isExpense = selectedAccount.type === "Expenses";
           totals[c] = isExpense ? Math.abs(val) : val;
@@ -1192,7 +1199,7 @@ export default function Ledger() {
     }
 
     return totals;
-  }, [selectedAccount, bankingAccounts, ownershipFilter]);
+  }, [selectedAccount, bankingAccounts, ownershipFilter, acctTxChronological, runningBalances]);
 
   const handleSort = useCallback(
     (col: typeof sortCol) => {
@@ -2421,17 +2428,9 @@ export default function Ledger() {
                   )}
                 >
                   {(() => {
-                    const balance =
-                      (selectedAccount.balances?.["CAD"] || 0) +
-                      (selectedAccount.balances?.["USD"] || 0);
-                    const isExpense = selectedAccount.type === "Expenses";
-                    const displayValue = isExpense
-                      ? Math.abs(balance)
-                      : balance;
-                    return formatCurrency(
-                      displayValue,
-                      selectedAccount.currency,
-                    );
+                    const ccy = selectedAccount.currency || "CAD";
+                    const val = currentBalances[ccy] ?? 0;
+                    return formatCurrency(val, ccy);
                   })()}
                 </span>
               </span>

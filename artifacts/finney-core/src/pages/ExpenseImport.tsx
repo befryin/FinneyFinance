@@ -1051,7 +1051,8 @@ export default function ExpenseImport() {
       const validRows = processedRows.filter(
         (r) => r.valid && selectedRowIndices.has(r.originalIndex),
       );
-      const txs: LedgerTransaction[] = validRows.map((r) => ({
+      const baseTime = Date.now();
+      const txs: LedgerTransaction[] = validRows.map((r, index) => ({
         id: crypto.randomUUID(),
         accountId: r.assignedAccountId || selectedAccountId,
         date: r.date,
@@ -1063,7 +1064,7 @@ export default function ExpenseImport() {
         tags: [],
         status: "imported",
         importId: `${r.assignedAccountId || selectedAccountId}-${r.date}-${r.amount}-${r.payee}`,
-        createdAt: new Date().toISOString(),
+        createdAt: new Date(baseTime + index).toISOString(),
       }));
 
       const toImport = txs;

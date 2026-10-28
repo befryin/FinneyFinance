@@ -1157,6 +1157,43 @@ export default function Ledger() {
       : null;
   }, [accounts, accountFilter]);
 
+  const currentBalances = useMemo(() => {
+    const totals: Record<string, number> = {};
+    if (selectedAccount) {
+      const ccy = selectedAccount.currency || "CAD";
+      if (selectedAccount.balances && Object.keys(selectedAccount.balances).length > 0) {
+        Object.entries(selectedAccount.balances).forEach(([c, val]) => {
+          const isExpense = selectedAccount.type === "Expenses";
+          totals[c] = isExpense ? Math.abs(val) : val;
+        });
+      } else {
+        totals[ccy] = 0;
+      }
+      return totals;
+    }
+
+    const targetAccounts = bankingAccounts.filter((a) => {
+      if (ownershipFilter !== "all" && a.ownership !== ownershipFilter) return false;
+      return true;
+    });
+
+    targetAccounts.forEach((a) => {
+      if (a.balances && Object.keys(a.balances).length > 0) {
+        Object.entries(a.balances).forEach(([c, val]) => {
+          const isExpense = a.type === "Expenses";
+          const amt = isExpense ? Math.abs(val) : val;
+          totals[c] = (totals[c] || 0) + amt;
+        });
+      }
+    });
+
+    if (Object.keys(totals).length === 0) {
+      totals["CAD"] = 0;
+    }
+
+    return totals;
+  }, [selectedAccount, bankingAccounts, ownershipFilter]);
+
   const handleSort = useCallback(
     (col: typeof sortCol) => {
       if (sortCol === col) {
@@ -3335,7 +3372,7 @@ export default function Ledger() {
           {/* Summary Stats Cards */}
           <div
             className={cn(
-              "grid grid-cols-1 md:grid-cols-3 gap-4 animate-in fade-in duration-200",
+              "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 animate-in fade-in duration-200",
               !showMobileStats && "hidden md:grid",
             )}
           >
@@ -3348,7 +3385,11 @@ export default function Ledger() {
                   {Object.entries(filteredInflow).map(([ccy, val]) => (
                     <span
                       key={ccy}
-                      className="text-lg font-bold text-emerald-600 dark:text-emerald-400 font-mono"
+                      className={cn(
+                        "text-lg font-bold text-emerald-600 dark:text-emerald-400 font-mono transition-all duration-300",
+                        isMasked &&
+                          "filter blur-sm select-none pointer-events-none",
+                      )}
                     >
                       {formatCurrency(val, ccy as any)}
                     </span>
@@ -3370,7 +3411,11 @@ export default function Ledger() {
                   {Object.entries(filteredOutflow).map(([ccy, val]) => (
                     <span
                       key={ccy}
-                      className="text-lg font-bold text-rose-600 dark:text-rose-400 font-mono"
+                      className={cn(
+                        "text-lg font-bold text-rose-600 dark:text-rose-400 font-mono transition-all duration-300",
+                        isMasked &&
+                          "filter blur-sm select-none pointer-events-none",
+                      )}
                     >
                       {formatCurrency(val, ccy as any)}
                     </span>
@@ -3393,10 +3438,12 @@ export default function Ledger() {
                     <span
                       key={ccy}
                       className={cn(
-                        "text-lg font-bold font-mono",
+                        "text-lg font-bold font-mono transition-all duration-300",
                         val >= 0
                           ? "text-emerald-600 dark:text-emerald-400"
                           : "text-rose-600 dark:text-rose-400",
+                        isMasked &&
+                          "filter blur-sm select-none pointer-events-none",
                       )}
                     >
                       {val >= 0 ? "+" : ""}
@@ -3404,6 +3451,32 @@ export default function Ledger() {
                     </span>
                   ))}
                   {Object.keys(subTotals).length === 0 && (
+                    <span className="text-lg font-bold text-muted-foreground font-mono">
+                      {formatCurrency(0, "CAD")}
+                    </span>
+                  )}
+                </div>
+              </CardContent>
+            </Card>
+            <Card className="shadow-xs bg-primary/10 dark:bg-primary/15 border-primary/30">
+              <CardContent className="p-4 flex flex-col">
+                <span className="text-[10px] font-bold text-primary dark:text-primary-foreground/90 uppercase tracking-widest">
+                  Current Balance
+                </span>
+                <div className="flex gap-4 mt-1">
+                  {Object.entries(currentBalances).map(([ccy, val]) => (
+                    <span
+                      key={ccy}
+                      className={cn(
+                        "text-lg font-bold font-mono text-foreground transition-all duration-300",
+                        isMasked &&
+                          "filter blur-sm select-none pointer-events-none",
+                      )}
+                    >
+                      {formatCurrency(val, ccy as any)}
+                    </span>
+                  ))}
+                  {Object.keys(currentBalances).length === 0 && (
                     <span className="text-lg font-bold text-muted-foreground font-mono">
                       {formatCurrency(0, "CAD")}
                     </span>

@@ -2702,6 +2702,19 @@ export default function Ledger() {
                 <Download className="h-4 w-4 text-muted-foreground" /> Export
                 Expenses CSV
               </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={filteredTx.length === 0}
+                onClick={() => {
+                  const expensesToExport = filteredTx.filter(
+                    (t) => t.amount < 0,
+                  );
+                  exportCSV(expensesToExport, categories, accounts, undefined, { flipSign: true });
+                }}
+                className="flex items-center gap-2 cursor-pointer text-sm"
+              >
+                <Download className="h-4 w-4 text-muted-foreground" /> Export
+                Expenses CSV (+ positive)
+              </DropdownMenuItem>
               {(accountFilter === "all" ||
                 hasEditAccessForAccount(accountFilter)) && (
                 <DropdownMenuItem

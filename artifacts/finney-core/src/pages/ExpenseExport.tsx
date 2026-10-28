@@ -7,6 +7,8 @@ import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Switch } from '@/components/ui/switch';
+import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
 import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports } from '../hooks/useFinanceData';
 import { useAuth } from '../contexts/AuthContext';
@@ -30,9 +32,16 @@ export default function ExpenseExport() {
   const [datePreset, setDatePreset] = useState<DateRangePreset>('all');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
+  const [flipSign, setFlipSign] = useState<boolean>(() => {
+    return localStorage.getItem('finney_expense_export_flip_sign') === 'true';
+  });
   const [columns, setColumns] = useState<{key: string, label: string, selected: boolean}[]>(
     DEFAULT_EXPENSE_COLUMNS.map(c => ({...c, selected: true}))
   );
+
+  useEffect(() => {
+    localStorage.setItem('finney_expense_export_flip_sign', String(flipSign));
+  }, [flipSign]);
 
   const handlePresetChange = (preset: DateRangePreset) => {
     setDatePreset(preset);
@@ -131,17 +140,18 @@ export default function ExpenseExport() {
 
     const txsToExport = filteredTransactions;
     const acct = selectedAccountId !== 'all' ? bankingAccounts.find(a => a.id === selectedAccountId) : undefined;
+    const signNotice = flipSign ? ' (signs flipped)' : '';
 
     if (format === 'CSV') {
       const activeCols = columns.filter(c => c.selected).map(c => c.key);
-      exportCSV(txsToExport, categories, acct || bankingAccounts, activeCols);
-      toast({ title: `Exported ${txsToExport.length} transactions as CSV` });
+      exportCSV(txsToExport, categories, acct || bankingAccounts, activeCols, { flipSign });
+      toast({ title: `Exported ${txsToExport.length} transactions as CSV${signNotice}` });
     } else if (format === 'QIF' && acct) {
-      exportQIF(txsToExport, categories, acct);
-      toast({ title: `Exported ${txsToExport.length} transactions as QIF` });
+      exportQIF(txsToExport, categories, acct, { flipSign });
+      toast({ title: `Exported ${txsToExport.length} transactions as QIF${signNotice}` });
     } else if (format === 'OFX' && acct) {
-      exportOFX(txsToExport, acct);
-      toast({ title: `Exported ${txsToExport.length} transactions as OFX` });
+      exportOFX(txsToExport, acct, { flipSign });
+      toast({ title: `Exported ${txsToExport.length} transactions as OFX${signNotice}` });
     }
   }
 
@@ -213,6 +223,31 @@ export default function ExpenseExport() {
               {filteredTransactions.length} transaction{filteredTransactions.length === 1 ? '' : 's'} matching current filters.
               {selectedAccountId === 'all' && ' (Note: QIF and OFX formats require exporting a single account at a time.)'}
             </p>
+          </div>
+
+          {/* Amount Sign Flip Setting */}
+          <div className="flex items-center justify-between p-3.5 rounded-xl border bg-muted/20">
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-2">
+                <Label htmlFor="flip-sign-toggle" className="text-sm font-medium cursor-pointer">
+                  Flip amount signs (+ / -)
+                </Label>
+                {flipSign && (
+                  <Badge variant="secondary" className="text-[10px] py-0 px-1.5 h-4 bg-primary/10 text-primary border-primary/20">
+                    Flipping signs
+                  </Badge>
+                )}
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Inverts amount signs in the exported file (e.g. expenses become positive numbers, income becomes negative).
+              </p>
+            </div>
+            <Switch
+              id="flip-sign-toggle"
+              data-testid="toggle-flip-sign"
+              checked={flipSign}
+              onCheckedChange={setFlipSign}
+            />
           </div>
 
           {/* Column Configuration Section */}

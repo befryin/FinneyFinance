@@ -1,11 +1,16 @@
 import { LedgerTransaction, ExpenseCategory, Account } from './db';
 import Papa from 'papaparse';
 
+export interface ExportOptions {
+  flipSign?: boolean;
+}
+
 export function exportCSV(
   transactions: LedgerTransaction[],
   categories: ExpenseCategory[],
   accountOrAccounts?: Account | Account[],
-  columns?: string[]
+  columns?: string[],
+  options?: ExportOptions
 ) {
   const catMap = new Map(categories.map(c => [c.id, c]));
   let accountMap: Map<string, Account> | null = null;
@@ -19,6 +24,8 @@ export function exportCSV(
     }
   }
   
+  const flip = !!options?.flipSign;
+
   const columnMapping: Record<string, { header: string; getValue: (t: LedgerTransaction) => any }> = {
     date: { header: 'Date', getValue: t => t.date },
     account: { 
@@ -26,7 +33,7 @@ export function exportCSV(
       getValue: t => singleAccount ? singleAccount.name : (accountMap && t.accountId ? accountMap.get(t.accountId)?.name || 'Unknown' : 'Unknown')
     },
     payee: { header: 'Payee', getValue: t => t.payee },
-    amount: { header: 'Amount', getValue: t => t.amount },
+    amount: { header: 'Amount', getValue: t => flip ? (t.amount === 0 ? 0 : -t.amount) : t.amount },
     category: { 
       header: 'Category', 
       getValue: t => t.categoryId ? catMap.get(t.categoryId)?.name || 'Uncategorized' : (t.isSplit ? 'Split' : (t.transferAccountId ? 'Transfer' : 'Uncategorized'))
@@ -54,16 +61,23 @@ export function exportCSV(
   downloadFile(csv, `export_${nameLabel}_${new Date().toISOString().split('T')[0]}.csv`, 'text/csv');
 }
 
-export function exportQIF(transactions: LedgerTransaction[], categories: ExpenseCategory[], account: Account) {
+export function exportQIF(
+  transactions: LedgerTransaction[],
+  categories: ExpenseCategory[],
+  account: Account,
+  options?: ExportOptions
+) {
   const catMap = new Map(categories.map(c => [c.id, c]));
+  const flip = !!options?.flipSign;
   
   let qif = `!Type:${account.type === 'Credit Card' ? 'CCard' : 'Bank'}\n`;
   
   for (const t of transactions) {
     const [year, month, day] = t.date.split('-');
+    const amount = flip ? (t.amount === 0 ? 0 : -t.amount) : t.amount;
     // QIF Date format usually DD/MM/YYYY or MM/DD/YYYY. Let's use YYYY-MM-DD for simplicity, most parsers handle it, or MM/DD/YYYY
     qif += `D${month}/${day}/${year}\n`;
-    qif += `T${t.amount}\n`;
+    qif += `T${amount}\n`;
     qif += `P${t.payee}\n`;
     if (t.memo) qif += `M${t.memo}\n`;
     const cat = t.categoryId ? catMap.get(t.categoryId)?.name || 'Uncategorized' : (t.isSplit ? 'Split' : 'Transfer');
@@ -77,10 +91,15 @@ export function exportQIF(transactions: LedgerTransaction[], categories: Expense
   downloadFile(qif, `export_${account.name.replace(/\s+/g, '_')}_${new Date().toISOString().split('T')[0]}.qif`, 'application/qif');
 }
 
-export function exportOFX(transactions: LedgerTransaction[], account: Account) {
+export function exportOFX(
+  transactions: LedgerTransaction[],
+  account: Account,
+  options?: ExportOptions
+) {
   // A basic OFX 1.0.2 / SGML format
   const now = new Date();
   const dtserver = `${now.getFullYear()}${String(now.getMonth()+1).padStart(2,'0')}${String(now.getDate()).padStart(2,'0')}120000`;
+  const flip = !!options?.flipSign;
   
   let ofx = `OFXHEADER:100
 DATA:OFXSGML
@@ -124,10 +143,11 @@ NEWFILEUID:NONE
 
   for (const t of transactions) {
     const dtf = t.date.replace(/-/g, '') + '120000';
+    const amount = flip ? (t.amount === 0 ? 0 : -t.amount) : t.amount;
     ofx += `          <STMTTRN>
-            <TRNTYPE>${t.amount >= 0 ? 'CREDIT' : 'DEBIT'}
+            <TRNTYPE>${amount >= 0 ? 'CREDIT' : 'DEBIT'}
             <DTPOSTED>${dtf}
-            <TRNAMT>${t.amount}
+            <TRNAMT>${amount}
             <FITID>${t.id}
             <NAME>${escapeXML(t.payee)}
             ${t.memo ? `<MEMO>${escapeXML(t.memo)}` : ''}

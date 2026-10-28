@@ -306,6 +306,26 @@ export default function ExpenseImport() {
     [allCategories, queryClient, toast],
   );
 
+  const handleBulkSetAccount = (val: string) => {
+    if (!val) return;
+    const count = selectedRowIndices.size;
+    setParsed((prev) =>
+      prev.map((r) => {
+        if (selectedRowIndices.has(r.originalIndex)) {
+          return { ...r, assignedAccountId: val };
+        }
+        return r;
+      }),
+    );
+    const targetAccountName =
+      bankingAccounts.find((a) => a.id === val)?.name || val;
+    toast({
+      title: `Bulk updated ${count} transactions`,
+      description: `Assigned account: ${targetAccountName}`,
+    });
+    setSelectedRowIndices(new Set());
+  };
+
   const handleBulkCategorize = async (val: string) => {
     let resolvedVal = val;
     if (
@@ -550,19 +570,26 @@ export default function ExpenseImport() {
       return parsed.map((r) => ({ ...r, isDuplicate: false }));
     }
 
-    const existingTxs = ledgerTransactions.filter(
-      (t) => t.accountId === selectedAccountId,
-    );
+    const txsByAccount = new Map<string, typeof ledgerTransactions>();
+    for (const t of ledgerTransactions) {
+      if (!t.accountId) continue;
+      const list = txsByAccount.get(t.accountId);
+      if (list) list.push(t);
+      else txsByAccount.set(t.accountId, [t]);
+    }
 
     return parsed.map((r) => {
       if (!r.valid || !r.date) return { ...r, isDuplicate: false };
+
+      const rowAccountId = r.assignedAccountId || selectedAccountId;
+      const existingTxs = txsByAccount.get(rowAccountId) || [];
 
       const match = matchImportTransaction(
         {
           date: r.date,
           amount: r.amount,
           payee: r.payee,
-          accountId: selectedAccountId,
+          accountId: rowAccountId,
         },
         existingTxs,
         {
@@ -1035,7 +1062,7 @@ export default function ExpenseImport() {
         memo: r.memo || null,
         tags: [],
         status: "imported",
-        importId: `${selectedAccountId}-${r.date}-${r.amount}-${r.payee}`,
+        importId: `${r.assignedAccountId || selectedAccountId}-${r.date}-${r.amount}-${r.payee}`,
         createdAt: new Date().toISOString(),
       }));
 
@@ -1431,6 +1458,14 @@ export default function ExpenseImport() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                <SearchableSelect
+                  options={bankingAccountOptions}
+                  value=""
+                  onValueChange={(val) => handleBulkSetAccount(val)}
+                  className="h-8 text-xs w-full sm:w-48 bg-background"
+                  placeholder="Bulk set account..."
+                  searchPlaceholder="Search accounts..."
+                />
                 <SearchableSelect
                   options={[
                     { value: "none", label: "Uncategorized" },

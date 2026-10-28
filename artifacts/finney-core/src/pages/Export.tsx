@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 import { exportToCSV } from '@/lib/csvUtils';
+import { DateRangePreset, DATE_RANGE_PRESETS, getDateRangeFromPreset } from '@/lib/dateUtils';
 import { calculateRunningBalances, sortTransactionsChronologically, getChronologicalOrder } from '@workspace/finance-logic';
 import { Download, GripVertical, Plus, X, Save, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -33,10 +34,20 @@ const DEFAULT_COLUMNS = [
 export default function ExportPage() {
   const { toast } = useToast();
   const [accountFilter, setAccountFilter] = useState('all');
+  const [datePreset, setDatePreset] = useState<DateRangePreset>('all');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [exporting, setExporting] = useState(false);
   const [preview, setPreview] = useState<Record<string, unknown>[]>([]);
+
+  const handlePresetChange = (preset: DateRangePreset) => {
+    setDatePreset(preset);
+    if (preset !== 'custom') {
+      const range = getDateRangeFromPreset(preset);
+      setStartDate(range.startDate);
+      setEndDate(range.endDate);
+    }
+  };
 
   const { user } = useAuth();
   const [columns, setColumns] = useState<{key: string, label: string, selected: boolean}[]>(DEFAULT_COLUMNS.map(c => ({...c, selected: true})));
@@ -251,7 +262,7 @@ export default function ExportPage() {
       <div className="grid grid-cols-1 gap-6">
         <div className="space-y-4">
           <h2 className="font-semibold text-sm">Filters</h2>
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <div className="space-y-1.5">
               <Label>Account</Label>
               <Select value={accountFilter} onValueChange={setAccountFilter}>
@@ -263,12 +274,41 @@ export default function ExportPage() {
               </Select>
             </div>
             <div className="space-y-1.5">
+              <Label>Date Range</Label>
+              <Select value={datePreset} onValueChange={(val: DateRangePreset) => handlePresetChange(val)}>
+                <SelectTrigger data-testid="select-export-date-preset">
+                  <SelectValue placeholder="All Time" />
+                </SelectTrigger>
+                <SelectContent>
+                  {DATE_RANGE_PRESETS.map(p => (
+                    <SelectItem key={p.value} value={p.value}>{p.label}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1.5">
               <Label>Start Date</Label>
-              <Input type="date" data-testid="input-export-start" value={startDate} onChange={e => setStartDate(e.target.value)} />
+              <Input
+                type="date"
+                data-testid="input-export-start"
+                value={startDate}
+                onChange={e => {
+                  setStartDate(e.target.value);
+                  setDatePreset('custom');
+                }}
+              />
             </div>
             <div className="space-y-1.5">
               <Label>End Date</Label>
-              <Input type="date" data-testid="input-export-end" value={endDate} onChange={e => setEndDate(e.target.value)} />
+              <Input
+                type="date"
+                data-testid="input-export-end"
+                value={endDate}
+                onChange={e => {
+                  setEndDate(e.target.value);
+                  setDatePreset('custom');
+                }}
+              />
             </div>
           </div>
         </div>

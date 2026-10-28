@@ -1,9 +1,11 @@
 import { useState, useMemo, useEffect, useRef } from 'react';
 import { db } from '@/lib/db';
 import { exportCSV, exportQIF, exportOFX } from '@/lib/exportUtils';
+import { DateRangePreset, DATE_RANGE_PRESETS, getDateRangeFromPreset } from '@/lib/dateUtils';
 import { Download, FileSpreadsheet, FileCode2, GripVertical, Plus, X, Save } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Card, CardContent } from '@/components/ui/card';
 import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports } from '../hooks/useFinanceData';
@@ -25,9 +27,21 @@ export default function ExpenseExport() {
   const { user } = useAuth();
   const { toast } = useToast();
   const [selectedAccountId, setSelectedAccountId] = useState('all');
+  const [datePreset, setDatePreset] = useState<DateRangePreset>('all');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
   const [columns, setColumns] = useState<{key: string, label: string, selected: boolean}[]>(
     DEFAULT_EXPENSE_COLUMNS.map(c => ({...c, selected: true}))
   );
+
+  const handlePresetChange = (preset: DateRangePreset) => {
+    setDatePreset(preset);
+    if (preset !== 'custom') {
+      const range = getDateRangeFromPreset(preset);
+      setStartDate(range.startDate);
+      setEndDate(range.endDate);
+    }
+  };
 
   useEffect(() => {
     if (!user) return;
@@ -97,24 +111,37 @@ export default function ExpenseExport() {
     return (accounts || []).filter(a => ['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit', 'Expenses'].includes(a.type as string));
   }, [accounts]);
 
-  function doExport(format: 'CSV' | 'QIF' | 'OFX') {
-    if (!transactions || !categories || !accounts) return;
-
-    let txsToExport = transactions;
-    let acct = undefined;
-
+  const filteredTransactions = useMemo(() => {
+    if (!transactions) return [];
+    let list = transactions;
     if (selectedAccountId !== 'all') {
-      txsToExport = transactions.filter(t => t.accountId === selectedAccountId);
-      acct = bankingAccounts.find(a => a.id === selectedAccountId);
+      list = list.filter(t => t.accountId === selectedAccountId);
     }
+    if (startDate) {
+      list = list.filter(t => t.date >= startDate);
+    }
+    if (endDate) {
+      list = list.filter(t => t.date <= endDate);
+    }
+    return list;
+  }, [transactions, selectedAccountId, startDate, endDate]);
+
+  function doExport(format: 'CSV' | 'QIF' | 'OFX') {
+    if (!filteredTransactions || !categories || !accounts) return;
+
+    const txsToExport = filteredTransactions;
+    const acct = selectedAccountId !== 'all' ? bankingAccounts.find(a => a.id === selectedAccountId) : undefined;
 
     if (format === 'CSV') {
       const activeCols = columns.filter(c => c.selected).map(c => c.key);
       exportCSV(txsToExport, categories, acct || bankingAccounts, activeCols);
+      toast({ title: `Exported ${txsToExport.length} transactions as CSV` });
     } else if (format === 'QIF' && acct) {
       exportQIF(txsToExport, categories, acct);
+      toast({ title: `Exported ${txsToExport.length} transactions as QIF` });
     } else if (format === 'OFX' && acct) {
       exportOFX(txsToExport, acct);
+      toast({ title: `Exported ${txsToExport.length} transactions as OFX` });
     }
   }
 
@@ -127,21 +154,64 @@ export default function ExpenseExport() {
 
       <Card>
         <CardContent className="p-6 space-y-6">
-          <div className="space-y-3 ">
-            <Label>Select Account to Export</Label>
-            <Select value={selectedAccountId} onValueChange={setSelectedAccountId}>
-              <SelectTrigger>
-                <SelectValue placeholder="All Accounts" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All Accounts</SelectItem>
-                {bankingAccounts.map(a => (
-                  <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+          <div className="space-y-4">
+            <h2 className="font-semibold text-sm">Filters</h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="space-y-1.5">
+                <Label>Account</Label>
+                <Select value={selectedAccountId} onValueChange={setSelectedAccountId}>
+                  <SelectTrigger data-testid="select-expense-export-account">
+                    <SelectValue placeholder="All Accounts" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All Accounts</SelectItem>
+                    {bankingAccounts.map(a => (
+                      <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label>Date Range</Label>
+                <Select value={datePreset} onValueChange={(val: DateRangePreset) => handlePresetChange(val)}>
+                  <SelectTrigger data-testid="select-expense-export-date-preset">
+                    <SelectValue placeholder="All Time" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {DATE_RANGE_PRESETS.map(p => (
+                      <SelectItem key={p.value} value={p.value}>{p.label}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label>Start Date</Label>
+                <Input
+                  type="date"
+                  data-testid="input-expense-export-start"
+                  value={startDate}
+                  onChange={e => {
+                    setStartDate(e.target.value);
+                    setDatePreset('custom');
+                  }}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>End Date</Label>
+                <Input
+                  type="date"
+                  data-testid="input-expense-export-end"
+                  value={endDate}
+                  onChange={e => {
+                    setEndDate(e.target.value);
+                    setDatePreset('custom');
+                  }}
+                />
+              </div>
+            </div>
             <p className="text-xs text-muted-foreground">
-              Note: QIF and OFX formats require exporting a single account at a time.
+              {filteredTransactions.length} transaction{filteredTransactions.length === 1 ? '' : 's'} matching current filters.
+              {selectedAccountId === 'all' && ' (Note: QIF and OFX formats require exporting a single account at a time.)'}
             </p>
           </div>
 
@@ -254,7 +324,7 @@ export default function ExpenseExport() {
               </div>
               <h3 className="font-semibold text-sm">CSV Format</h3>
               <p className="text-xs text-muted-foreground">Standard comma-separated values. Best for Excel or Google Sheets.</p>
-              <Button onClick={() => doExport('CSV')} className="w-full" disabled={!transactions || transactions.length === 0 || columns.filter(c => c.selected).length === 0}>
+              <Button onClick={() => doExport('CSV')} className="w-full" disabled={filteredTransactions.length === 0 || columns.filter(c => c.selected).length === 0}>
                 <Download className="h-4 w-4 mr-2" /> Export CSV
               </Button>
             </div>
@@ -265,7 +335,7 @@ export default function ExpenseExport() {
               </div>
               <h3 className="font-semibold text-sm">QIF Format</h3>
               <p className="text-xs text-muted-foreground">Quicken Interchange Format. Broadly supported by finance apps.</p>
-              <Button onClick={() => doExport('QIF')} className="w-full" disabled={selectedAccountId === 'all' || !transactions || transactions.length === 0}>
+              <Button onClick={() => doExport('QIF')} className="w-full" disabled={selectedAccountId === 'all' || filteredTransactions.length === 0}>
                 <Download className="h-4 w-4 mr-2" /> Export QIF
               </Button>
             </div>
@@ -276,7 +346,7 @@ export default function ExpenseExport() {
               </div>
               <h3 className="font-semibold text-sm">OFX Format</h3>
               <p className="text-xs text-muted-foreground">Open Financial Exchange. The standard format for bank statements.</p>
-              <Button onClick={() => doExport('OFX')} className="w-full" disabled={selectedAccountId === 'all' || !transactions || transactions.length === 0}>
+              <Button onClick={() => doExport('OFX')} className="w-full" disabled={selectedAccountId === 'all' || filteredTransactions.length === 0}>
                 <Download className="h-4 w-4 mr-2" /> Export OFX
               </Button>
             </div>

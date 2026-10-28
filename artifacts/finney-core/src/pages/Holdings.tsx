@@ -28,7 +28,14 @@ import { Switch } from '@/components/ui/switch';
 import { useShowFullNumbers } from '@/hooks/useShowFullNumbers';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { MultiSelect } from '@/components/MultiSelect';
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuCheckboxItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator
+} from '@/components/ui/dropdown-menu';
 
 type PeriodKey = '1mo' | '3mo' | '6mo' | 'ytd' | '1y' | '3y' | '5y';
 type HistMap = Record<string, number | null>;
@@ -576,17 +583,26 @@ export default function Holdings() {
     return Array.from(set).sort();
   }, [investmentAccounts, portfolioFilter, ownershipFilter]);
 
-  const portfolioOptions = useMemo(() => {
-    return (portfolios || []).map(p => ({ value: p.id, label: p.name }));
-  }, [portfolios]);
+  const getPortfoliosLabel = () => {
+    if (portfolioFilter.length === 0) return 'All Portfolios';
+    if (portfolioFilter.length === (portfolios || []).length) return 'All Portfolios';
+    if (portfolioFilter.length > 2) return `Portfolios (${portfolioFilter.length})`;
+    return portfolioFilter.map(id => portfolioMap.get(id)?.name || '').filter(Boolean).join(', ');
+  };
 
-  const accountOptions = useMemo(() => {
-    return availableAccounts.map(a => ({ value: a.id, label: a.name }));
-  }, [availableAccounts]);
+  const getAccountsLabel = () => {
+    if (accountFilter.length === 0) return 'All Accounts';
+    if (accountFilter.length === availableAccounts.length) return 'All Accounts';
+    if (accountFilter.length > 2) return `Accounts (${accountFilter.length})`;
+    return accountFilter.map(id => accountMap.get(id)?.name || '').filter(Boolean).join(', ');
+  };
 
-  const ownershipOptions = useMemo(() => {
-    return uniqueOwnerships.map(o => ({ value: o, label: o }));
-  }, [uniqueOwnerships]);
+  const getOwnershipLabel = () => {
+    if (ownershipFilter.length === 0) return 'All Ownership';
+    if (ownershipFilter.length === uniqueOwnerships.length) return 'All Ownership';
+    if (ownershipFilter.length > 2) return `Ownership (${ownershipFilter.length})`;
+    return ownershipFilter.join(', ');
+  };
 
   useEffect(() => {
     if (accountFilter.length > 0) {
@@ -1556,38 +1572,140 @@ export default function Holdings() {
 
       {/* Filters */}
       <div className="flex items-center flex-wrap gap-3">
-        <div className="w-48">
-          <MultiSelect
-            options={portfolioOptions}
-            value={portfolioFilter}
-            onValueChange={setPortfolioFilter}
-            placeholder="All Portfolios"
-            searchPlaceholder="Search portfolios..."
-            className="h-9 min-h-9 py-1 text-xs"
-            dataTestId="select-portfolio-filter"
-          />
-        </div>
-        <div className="w-52">
-          <MultiSelect
-            options={accountOptions}
-            value={accountFilter}
-            onValueChange={setAccountFilter}
-            placeholder="All Accounts"
-            searchPlaceholder="Search accounts..."
-            className="h-9 min-h-9 py-1 text-xs"
-            dataTestId="select-account-filter"
-          />
-        </div>
-        <div className="w-44">
-          <MultiSelect
-            options={ownershipOptions}
-            value={ownershipFilter}
-            onValueChange={setOwnershipFilter}
-            placeholder="All Ownership"
-            searchPlaceholder="Search ownership..."
-            className="h-9 min-h-9 py-1 text-xs"
-          />
-        </div>
+        {/* Portfolios Dropdown */}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              variant="outline"
+              data-testid="select-portfolio-filter"
+              className="h-9 justify-between text-left font-normal text-xs bg-background border-border text-foreground w-44"
+            >
+              <span className="truncate">{getPortfoliosLabel()}</span>
+              <ChevronDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent className="w-56" align="start">
+            <DropdownMenuLabel>Select Portfolios</DropdownMenuLabel>
+            <DropdownMenuSeparator />
+            <DropdownMenuCheckboxItem
+              checked={portfolioFilter.length === 0}
+              onCheckedChange={() => setPortfolioFilter([])}
+              onSelect={(e) => e.preventDefault()}
+            >
+              All Portfolios
+            </DropdownMenuCheckboxItem>
+            <DropdownMenuSeparator />
+            {(portfolios || []).map(p => {
+              const isChecked = portfolioFilter.includes(p.id);
+              return (
+                <DropdownMenuCheckboxItem
+                  key={p.id}
+                  checked={isChecked}
+                  onCheckedChange={(checked) => {
+                    if (checked) {
+                      setPortfolioFilter(prev => [...prev, p.id]);
+                    } else {
+                      setPortfolioFilter(prev => prev.filter(id => id !== p.id));
+                    }
+                  }}
+                  onSelect={(e) => e.preventDefault()}
+                >
+                  {p.name}
+                </DropdownMenuCheckboxItem>
+              );
+            })}
+          </DropdownMenuContent>
+        </DropdownMenu>
+
+        {/* Accounts Dropdown */}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              variant="outline"
+              data-testid="select-account-filter"
+              className="h-9 justify-between text-left font-normal text-xs bg-background border-border text-foreground w-48"
+            >
+              <span className="truncate">{getAccountsLabel()}</span>
+              <ChevronDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent className="w-56 max-h-72 overflow-y-auto" align="start">
+            <DropdownMenuLabel>Select Accounts</DropdownMenuLabel>
+            <DropdownMenuSeparator />
+            <DropdownMenuCheckboxItem
+              checked={accountFilter.length === 0}
+              onCheckedChange={() => setAccountFilter([])}
+              onSelect={(e) => e.preventDefault()}
+            >
+              All Accounts
+            </DropdownMenuCheckboxItem>
+            <DropdownMenuSeparator />
+            {availableAccounts.map(a => {
+              const isChecked = accountFilter.includes(a.id);
+              return (
+                <DropdownMenuCheckboxItem
+                  key={a.id}
+                  checked={isChecked}
+                  onCheckedChange={(checked) => {
+                    if (checked) {
+                      setAccountFilter(prev => [...prev, a.id]);
+                    } else {
+                      setAccountFilter(prev => prev.filter(id => id !== a.id));
+                    }
+                  }}
+                  onSelect={(e) => e.preventDefault()}
+                >
+                  {a.name}
+                </DropdownMenuCheckboxItem>
+              );
+            })}
+          </DropdownMenuContent>
+        </DropdownMenu>
+
+        {/* Ownership Dropdown */}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              variant="outline"
+              data-testid="select-ownership-filter"
+              className="h-9 justify-between text-left font-normal text-xs bg-background border-border text-foreground w-44"
+            >
+              <span className="truncate">{getOwnershipLabel()}</span>
+              <ChevronDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent className="w-56" align="start">
+            <DropdownMenuLabel>Select Ownership</DropdownMenuLabel>
+            <DropdownMenuSeparator />
+            <DropdownMenuCheckboxItem
+              checked={ownershipFilter.length === 0}
+              onCheckedChange={() => setOwnershipFilter([])}
+              onSelect={(e) => e.preventDefault()}
+            >
+              All Ownership
+            </DropdownMenuCheckboxItem>
+            <DropdownMenuSeparator />
+            {uniqueOwnerships.map(o => {
+              const isChecked = ownershipFilter.includes(o);
+              return (
+                <DropdownMenuCheckboxItem
+                  key={o}
+                  checked={isChecked}
+                  onCheckedChange={(checked) => {
+                    if (checked) {
+                      setOwnershipFilter(prev => [...prev, o]);
+                    } else {
+                      setOwnershipFilter(prev => prev.filter(x => x !== o));
+                    }
+                  }}
+                  onSelect={(e) => e.preventDefault()}
+                >
+                  {o}
+                </DropdownMenuCheckboxItem>
+              );
+            })}
+          </DropdownMenuContent>
+        </DropdownMenu>
         <Select value={institutionFilter} onValueChange={setInstitutionFilter}>
           <SelectTrigger className="w-40 h-9 text-xs">
             <SelectValue placeholder="All Institutions" />

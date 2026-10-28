@@ -18,6 +18,7 @@ interface MultiSelectProps {
   placeholder?: string;
   searchPlaceholder?: string;
   className?: string;
+  dataTestId?: string;
 }
 
 export function MultiSelect({
@@ -27,6 +28,7 @@ export function MultiSelect({
   placeholder = "Select...",
   searchPlaceholder = "Search...",
   className,
+  dataTestId,
 }: MultiSelectProps) {
   const [open, setOpen] = React.useState(false);
   const [searchQuery, setSearchQuery] = React.useState("");
@@ -60,6 +62,7 @@ export function MultiSelect({
           variant="outline"
           role="combobox"
           aria-expanded={open}
+          data-testid={dataTestId}
           className={cn("w-full justify-between text-left font-normal min-h-10 h-auto py-1.5", className)}
         >
           <div className="flex flex-wrap gap-1 items-center max-w-[90%]">
@@ -119,7 +122,7 @@ export function MultiSelect({
                     onClick={() => handleToggle(opt.value)}
                     className="flex items-center space-x-2 rounded-sm px-2 py-1.5 text-sm cursor-pointer hover:bg-accent hover:text-accent-foreground select-none"
                   >
-                    <Checkbox checked={isChecked} onCheckedChange={() => {}} />
+                    <Checkbox checked={isChecked} onCheckedChange={() => {}} className="pointer-events-none" />
                     <span className="text-xs truncate flex-1">{opt.label}</span>
                   </div>
                 );

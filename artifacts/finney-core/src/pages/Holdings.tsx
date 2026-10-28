@@ -28,6 +28,7 @@ import { Switch } from '@/components/ui/switch';
 import { useShowFullNumbers } from '@/hooks/useShowFullNumbers';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { MultiSelect } from '@/components/MultiSelect';
 
 type PeriodKey = '1mo' | '3mo' | '6mo' | 'ytd' | '1y' | '3y' | '5y';
 type HistMap = Record<string, number | null>;
@@ -251,9 +252,9 @@ export default function Holdings() {
   const [showFullNumbers, setShowFullNumbers] = useShowFullNumbers();
   const [refreshing, setRefreshing] = useState(false);
   const { toast } = useToast();
-  const [portfolioFilter, setPortfolioFilter] = useState<string>('all');
-  const [accountFilter, setAccountFilter] = useState<string>('all');
-  const [ownershipFilter, setOwnershipFilter] = useState<string>('all');
+  const [portfolioFilter, setPortfolioFilter] = useState<string[]>([]);
+  const [accountFilter, setAccountFilter] = useState<string[]>([]);
+  const [ownershipFilter, setOwnershipFilter] = useState<string[]>([]);
   const [institutionFilter, setInstitutionFilter] = useState<string>('all');
   const [consolidated, setConsolidated] = useState(false);
   const [collapsedAccounts, setCollapsedAccounts] = useState<Record<string, boolean>>({});
@@ -325,29 +326,37 @@ export default function Holdings() {
   const accountMap = useMemo(() => new Map((accounts || []).map(a => [a.id, a])), [accounts]);
   const portfolioMap = useMemo(() => new Map((portfolios || []).map(p => [p.id, p])), [portfolios]);
 
-  const filteredAccounts = (accounts || []).filter(a => {
-    if (portfolioFilter !== 'all' && a.portfolioId !== portfolioFilter) return false;
-    if (ownershipFilter !== 'all' && a.ownership !== ownershipFilter) return false;
-    if (institutionFilter !== 'all' && a.institution !== institutionFilter) return false;
-    const isBanking = ["Checking", "Savings", "Credit Card", "Cash", "Line of Credit", "Expenses"].includes(a.type);
-    return !isBanking;
-  });
-  const filteredAccountIds = new Set(filteredAccounts.map(a => a.id));
-  const activeAccountIds = new Set(
-    accountFilter === 'all' 
-      ? filteredAccounts.map(a => a.id) 
-      : [accountFilter]
-  );
+  const investmentAccounts = useMemo(() => {
+    return (accounts || []).filter(a => {
+      const isBanking = ["Checking", "Savings", "Credit Card", "Cash", "Line of Credit", "Expenses"].includes(a.type);
+      return !isBanking;
+    });
+  }, [accounts]);
 
-  const baseHoldings = (holdings || []).filter(h => {
-    if (!filteredAccountIds.has(h.accountId)) return false;
-    if (accountFilter !== 'all' && h.accountId !== accountFilter) return false;
-    const acct = accountMap.get(h.accountId);
-    if (!acct) return false;
-    if (ownershipFilter !== 'all' && acct.ownership !== ownershipFilter) return false;
-    if (institutionFilter !== 'all' && acct.institution !== institutionFilter) return false;
-    return true;
-  });
+  // Accounts matching portfolio, ownership, and institution filters (used for account dropdown options)
+  const availableAccounts = useMemo(() => {
+    return investmentAccounts.filter(a => {
+      if (portfolioFilter.length > 0 && !portfolioFilter.includes(a.portfolioId)) return false;
+      if (ownershipFilter.length > 0 && (!a.ownership || !ownershipFilter.includes(a.ownership.trim()))) return false;
+      if (institutionFilter !== 'all' && a.institution !== institutionFilter) return false;
+      return true;
+    });
+  }, [investmentAccounts, portfolioFilter, ownershipFilter, institutionFilter]);
+
+  // Active accounts matching ALL filters, including accountFilter
+  const activeAccounts = useMemo(() => {
+    return availableAccounts.filter(a => {
+      if (accountFilter.length > 0 && !accountFilter.includes(a.id)) return false;
+      return true;
+    });
+  }, [availableAccounts, accountFilter]);
+
+  const filteredAccounts = activeAccounts;
+  const activeAccountIds = useMemo(() => new Set(activeAccounts.map(a => a.id)), [activeAccounts]);
+
+  const baseHoldings = useMemo(() => {
+    return (holdings || []).filter(h => activeAccountIds.has(h.accountId));
+  }, [holdings, activeAccountIds]);
 
   const usdCadRate = priceMap.get('USDCAD=X')?.price || 1;
 
@@ -549,28 +558,62 @@ export default function Holdings() {
 
   const uniqueOwnerships = useMemo(() => {
     const set = new Set<string>();
-    for (const a of filteredAccounts) {
-      if (a.ownership) set.add(a.ownership);
+    for (const a of investmentAccounts) {
+      if (portfolioFilter.length > 0 && !portfolioFilter.includes(a.portfolioId)) continue;
+      if (institutionFilter !== 'all' && a.institution !== institutionFilter) continue;
+      if (a.ownership && a.ownership.trim()) set.add(a.ownership.trim());
     }
-    return Array.from(set);
-  }, [filteredAccounts]);
+    return Array.from(set).sort();
+  }, [investmentAccounts, portfolioFilter, institutionFilter]);
 
   const uniqueInstitutions = useMemo(() => {
     const set = new Set<string>();
-    for (const a of filteredAccounts) {
-      if (a.institution) set.add(a.institution);
+    for (const a of investmentAccounts) {
+      if (portfolioFilter.length > 0 && !portfolioFilter.includes(a.portfolioId)) continue;
+      if (ownershipFilter.length > 0 && (!a.ownership || !ownershipFilter.includes(a.ownership.trim()))) continue;
+      if (a.institution && a.institution.trim()) set.add(a.institution.trim());
     }
-    return Array.from(set);
-  }, [filteredAccounts]);
+    return Array.from(set).sort();
+  }, [investmentAccounts, portfolioFilter, ownershipFilter]);
+
+  const portfolioOptions = useMemo(() => {
+    return (portfolios || []).map(p => ({ value: p.id, label: p.name }));
+  }, [portfolios]);
+
+  const accountOptions = useMemo(() => {
+    return availableAccounts.map(a => ({ value: a.id, label: a.name }));
+  }, [availableAccounts]);
+
+  const ownershipOptions = useMemo(() => {
+    return uniqueOwnerships.map(o => ({ value: o, label: o }));
+  }, [uniqueOwnerships]);
+
+  useEffect(() => {
+    if (accountFilter.length > 0) {
+      const availableIds = new Set(availableAccounts.map(a => a.id));
+      const next = accountFilter.filter(id => availableIds.has(id));
+      if (next.length !== accountFilter.length) {
+        setAccountFilter(next);
+      }
+    }
+  }, [availableAccounts, accountFilter]);
+
+  useEffect(() => {
+    if (ownershipFilter.length > 0) {
+      const validSet = new Set(uniqueOwnerships);
+      const next = ownershipFilter.filter(o => validSet.has(o));
+      if (next.length !== ownershipFilter.length) {
+        setOwnershipFilter(next);
+      }
+    }
+  }, [uniqueOwnerships, ownershipFilter]);
 
   const holdingsCash = useMemo(() => {
     let totalCAD = 0;
     let totalUSD = 0;
     
     // Sum only accounts that match the active filters
-    const targetAccounts = filteredAccounts.filter(a => activeAccountIds.has(a.id));
-    
-    targetAccounts.forEach(a => {
+    activeAccounts.forEach(a => {
       if (a.balances) {
         totalCAD += (a.balances['CAD'] || 0);
         totalUSD += (a.balances['USD'] || 0);
@@ -590,7 +633,7 @@ export default function Holdings() {
       totalCAD,
       totalUSD
     };
-  }, [filteredAccounts, activeAccountIds, homeCurrency, usdCadRate]);
+  }, [activeAccounts, homeCurrency, usdCadRate]);
 
   const grouped = useMemo(() => {
     if (consolidated) return null;
@@ -1513,47 +1556,46 @@ export default function Holdings() {
 
       {/* Filters */}
       <div className="flex items-center flex-wrap gap-3">
-        <Select value={portfolioFilter} onValueChange={setPortfolioFilter}>
-          <SelectTrigger className="w-44" data-testid="select-portfolio-filter">
-            <SelectValue placeholder="All Portfolios" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All Portfolios</SelectItem>
-            {(portfolios || []).map(p => (
-              <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Select value={accountFilter} onValueChange={setAccountFilter}>
-          <SelectTrigger className="w-44" data-testid="select-account-filter">
-            <SelectValue placeholder="All Accounts" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All Accounts</SelectItem>
-            {filteredAccounts.map(a => (
-              <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Select value={ownershipFilter} onValueChange={setOwnershipFilter}>
-          <SelectTrigger className="w-40">
-            <SelectValue placeholder="All Ownership" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All Ownership</SelectItem>
-            {uniqueOwnerships.map(o => (
-              <SelectItem key={o} value={o}>{o}</SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <div className="w-48">
+          <MultiSelect
+            options={portfolioOptions}
+            value={portfolioFilter}
+            onValueChange={setPortfolioFilter}
+            placeholder="All Portfolios"
+            searchPlaceholder="Search portfolios..."
+            className="h-9 min-h-9 py-1 text-xs"
+            dataTestId="select-portfolio-filter"
+          />
+        </div>
+        <div className="w-52">
+          <MultiSelect
+            options={accountOptions}
+            value={accountFilter}
+            onValueChange={setAccountFilter}
+            placeholder="All Accounts"
+            searchPlaceholder="Search accounts..."
+            className="h-9 min-h-9 py-1 text-xs"
+            dataTestId="select-account-filter"
+          />
+        </div>
+        <div className="w-44">
+          <MultiSelect
+            options={ownershipOptions}
+            value={ownershipFilter}
+            onValueChange={setOwnershipFilter}
+            placeholder="All Ownership"
+            searchPlaceholder="Search ownership..."
+            className="h-9 min-h-9 py-1 text-xs"
+          />
+        </div>
         <Select value={institutionFilter} onValueChange={setInstitutionFilter}>
-          <SelectTrigger className="w-40">
+          <SelectTrigger className="w-40 h-9 text-xs">
             <SelectValue placeholder="All Institutions" />
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">All Institutions</SelectItem>
             {uniqueInstitutions.map(i => (
-              <SelectItem key={i} value={i}>{i}</SelectItem>
+              <SelectItem key={i} value={i} className="text-xs">{i}</SelectItem>
             ))}
           </SelectContent>
         </Select>
@@ -1567,20 +1609,20 @@ export default function Holdings() {
         >
           {consolidated ? 'Consolidated' : 'By Account'}
         </button>
-        {accountFilter !== 'all' && (
-          <Link href={`/transactions?account=${accountFilter}`} className="text-xs text-blue-500 hover:text-blue-600 font-semibold flex items-center gap-1 hover:underline ml-1">
+        {accountFilter.length === 1 && (
+          <Link href={`/transactions?account=${accountFilter[0]}`} className="text-xs text-blue-500 hover:text-blue-600 font-semibold flex items-center gap-1 hover:underline ml-1">
             Go to Transactions
             <ChevronRight className="h-3.5 w-3.5" />
           </Link>
         )}
-        {(portfolioFilter !== 'all' || accountFilter !== 'all' || ownershipFilter !== 'all' || institutionFilter !== 'all') && (
+        {(portfolioFilter.length > 0 || accountFilter.length > 0 || ownershipFilter.length > 0 || institutionFilter !== 'all') && (
           <Button
             variant="ghost"
             size="sm"
             onClick={() => {
-              setPortfolioFilter('all');
-              setAccountFilter('all');
-              setOwnershipFilter('all');
+              setPortfolioFilter([]);
+              setAccountFilter([]);
+              setOwnershipFilter([]);
               setInstitutionFilter('all');
             }}
             className="h-9 px-2 text-xs text-muted-foreground hover:text-foreground"
@@ -2105,7 +2147,7 @@ export default function Holdings() {
                     <td className="px-3 py-2 text-center">
                       <div className="flex items-center justify-center gap-1">
                         <Button variant="ghost" size="icon" className="h-7 w-7" asChild title="View Transactions">
-                          <Link href={`/transactions?security=${h.securityId}${accountFilter !== 'all' ? `&account=${accountFilter}` : ''}`}>
+                          <Link href={`/transactions?security=${h.securityId}${accountFilter.length === 1 ? `&account=${accountFilter[0]}` : ''}`}>
                             <History className="h-3.5 w-3.5" />
                           </Link>
                         </Button>

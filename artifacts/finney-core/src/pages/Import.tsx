@@ -80,6 +80,7 @@ const APP_FIELDS = [
     label: "Amount (or Source Currency Amount for Currency Conversions)",
     required: true,
   },
+  { key: "account", label: "Account", required: false },
   { key: "symbol", label: "Ticker / Symbol", required: false },
   { key: "securityName", label: "Security Name / Desc.", required: false },
   { key: "shares", label: "Shares / Units", required: false },
@@ -111,6 +112,7 @@ type ParsedRow = {
   date: string | null;
   type: string;
   amount: number;
+  assignedAccountId?: string;
   symbol?: string;
   shares?: number;
   price?: number;
@@ -369,9 +371,14 @@ export default function ImportPage() {
           return;
         }
         setSelectedAccountId(acctId);
+        return;
       }
     }
-  }, [accountsData, setLocation]);
+
+    if (!selectedAccountId && eligibleAccounts.length > 0) {
+      setSelectedAccountId(eligibleAccounts[0].id);
+    }
+  }, [accountsData, eligibleAccounts, selectedAccountId, setLocation]);
 
   const [newlyCreatedAccount, setNewlyCreatedAccount] = useState<{
     id: string;
@@ -393,8 +400,31 @@ export default function ImportPage() {
   const dynamicTxTypes = txTypes.map((t) => t.name).sort();
   const typeMap = new Map(txTypes.map((t) => [t.name.toLowerCase(), t]));
 
-  // Selected account transactions and duplicate states
-  const accountTransactions = useTransactions(selectedAccountId).data || [];
+  const txTypeOptions = useMemo(
+    () => dynamicTxTypes.map((t) => ({ value: t, label: t })),
+    [dynamicTxTypes],
+  );
+
+  const securitySelectOptions = useMemo(() => {
+    const seen = new Set<string>();
+    const opts: { value: string; label: string }[] = [
+      { value: "none", label: "— No Security —" },
+    ];
+    for (const s of securities) {
+      const sym = (s.symbol || "").toUpperCase();
+      if (sym && !seen.has(sym)) {
+        seen.add(sym);
+        opts.push({
+          value: sym,
+          label: `${s.symbol} — ${s.name}`,
+        });
+      }
+    }
+    return opts;
+  }, [securities]);
+
+  // All transactions for per-row duplicate detection across assigned accounts
+  const allTransactions = useTransactions("all").data || [];
   const [selectedRowIndices, setSelectedRowIndices] = useState<Set<number>>(
     new Set(),
   );
@@ -402,25 +432,215 @@ export default function ImportPage() {
 
   const getDaysDiff = useCallback(getDaysDiffUtils, []);
 
+  const applySecurityToRow = useCallback(
+    (row: ParsedRow, val: string): ParsedRow => {
+      if (!val || val === "none" || !val.trim()) {
+        return {
+          ...row,
+          symbol: undefined,
+          securityName: undefined,
+          isNewSecurity: false,
+        };
+      }
+      const sym = val.trim().toUpperCase();
+      const existing = securities.find(
+        (s) => (s.symbol || "").toUpperCase() === sym,
+      );
+      const inferredCcy =
+        (existing?.currency as "CAD" | "USD") ||
+        row.currency ||
+        (sym.endsWith(".TO") || sym.endsWith(".V") ? "CAD" : "USD");
+      return {
+        ...row,
+        symbol: sym,
+        securityName: existing
+          ? existing.name
+          : row.symbol === sym && row.securityName
+            ? row.securityName
+            : sym,
+        isNewSecurity: !existing,
+        currency: row.currency || inferredCcy,
+      };
+    },
+    [securities],
+  );
+
+  const updatePreviewRow = useCallback(
+    (originalIndex: number, updater: (r: ParsedRow) => ParsedRow) => {
+      if (importSource === "csv") {
+        setParsed((prev) =>
+          prev.map((r) =>
+            r.originalIndex === originalIndex ? updater(r) : r,
+          ),
+        );
+      } else {
+        setTddiParsedTransactions((prev) => {
+          const list = prev[activeAccountTabId] || [];
+          return {
+            ...prev,
+            [activeAccountTabId]: list.map((r) =>
+              r.originalIndex === originalIndex ? updater(r) : r,
+            ),
+          };
+        });
+      }
+    },
+    [importSource, activeAccountTabId],
+  );
+
+  const handleBulkSetAccount = useCallback(
+    (val: string) => {
+      if (!val) return;
+      const count = selectedRowIndices.size;
+      if (importSource === "csv") {
+        setParsed((prev) =>
+          prev.map((r) =>
+            selectedRowIndices.has(r.originalIndex)
+              ? { ...r, assignedAccountId: val }
+              : r,
+          ),
+        );
+      } else {
+        setTddiParsedTransactions((prev) => ({
+          ...prev,
+          [activeAccountTabId]: (prev[activeAccountTabId] || []).map((r) =>
+            selectedRowIndices.has(r.originalIndex)
+              ? { ...r, assignedAccountId: val }
+              : r,
+          ),
+        }));
+      }
+      const targetAccountName =
+        eligibleAccounts.find((a) => a.id === val)?.name || val;
+      toast({
+        title: `Bulk updated ${count} transactions`,
+        description: `Assigned account: ${targetAccountName}`,
+      });
+    },
+    [
+      selectedRowIndices,
+      importSource,
+      activeAccountTabId,
+      eligibleAccounts,
+      toast,
+    ],
+  );
+
+  const handleBulkSetType = useCallback(
+    (val: string) => {
+      if (!val) return;
+      const count = selectedRowIndices.size;
+      if (importSource === "csv") {
+        setParsed((prev) =>
+          prev.map((r) =>
+            selectedRowIndices.has(r.originalIndex) ? { ...r, type: val } : r,
+          ),
+        );
+      } else {
+        setTddiParsedTransactions((prev) => ({
+          ...prev,
+          [activeAccountTabId]: (prev[activeAccountTabId] || []).map((r) =>
+            selectedRowIndices.has(r.originalIndex) ? { ...r, type: val } : r,
+          ),
+        }));
+      }
+      toast({
+        title: `Bulk updated ${count} transactions`,
+        description: `Set transaction type: ${val}`,
+      });
+    },
+    [selectedRowIndices, importSource, activeAccountTabId, toast],
+  );
+
+  const handleBulkSetSecurity = useCallback(
+    (val: string) => {
+      if (!val) return;
+      const count = selectedRowIndices.size;
+      if (importSource === "csv") {
+        setParsed((prev) =>
+          prev.map((r) =>
+            selectedRowIndices.has(r.originalIndex)
+              ? applySecurityToRow(r, val)
+              : r,
+          ),
+        );
+      } else {
+        setTddiParsedTransactions((prev) => ({
+          ...prev,
+          [activeAccountTabId]: (prev[activeAccountTabId] || []).map((r) =>
+            selectedRowIndices.has(r.originalIndex)
+              ? applySecurityToRow(r, val)
+              : r,
+          ),
+        }));
+      }
+      toast({
+        title: `Bulk updated ${count} transactions`,
+        description: `Set security: ${val === "none" ? "None" : val.toUpperCase()}`,
+      });
+    },
+    [
+      selectedRowIndices,
+      importSource,
+      activeAccountTabId,
+      applySecurityToRow,
+      toast,
+    ],
+  );
+
+  const handleBulkSetCurrency = useCallback(
+    (val: "CAD" | "USD") => {
+      if (!val) return;
+      const count = selectedRowIndices.size;
+      if (importSource === "csv") {
+        setParsed((prev) =>
+          prev.map((r) =>
+            selectedRowIndices.has(r.originalIndex)
+              ? { ...r, currency: val }
+              : r,
+          ),
+        );
+      } else {
+        setTddiParsedTransactions((prev) => ({
+          ...prev,
+          [activeAccountTabId]: (prev[activeAccountTabId] || []).map((r) =>
+            selectedRowIndices.has(r.originalIndex)
+              ? { ...r, currency: val }
+              : r,
+          ),
+        }));
+      }
+      toast({
+        title: `Bulk updated ${count} transactions`,
+        description: `Set currency: ${val}`,
+      });
+    },
+    [selectedRowIndices, importSource, activeAccountTabId, toast],
+  );
+
   const processedRowsWithDuplicateStatus = useMemo(() => {
-    if (!selectedAccountId || !accountTransactions.length) {
+    if (!allTransactions.length) {
       return parsed.map((r: ParsedRow) => ({ ...r, isDuplicate: false }));
     }
 
-    // Build index by absolute amount to optimize search performance from O(N*M) to O(N + M)
-    const amountMap = new Map<number, Transaction[]>();
-    for (const t of accountTransactions) {
-      const key = Math.abs(t.amount);
-      let list = amountMap.get(key);
+    const txsByAccount = new Map<string, Transaction[]>();
+    for (const t of allTransactions) {
+      let list = txsByAccount.get(t.accountId);
       if (!list) {
         list = [];
-        amountMap.set(key, list);
+        txsByAccount.set(t.accountId, list);
       }
       list.push(t);
     }
 
     return parsed.map((r: ParsedRow) => {
-      if (!r.valid) return { ...r, isDuplicate: false };
+      const targetAccountId = r.assignedAccountId || selectedAccountId;
+      const accountTxs = targetAccountId
+        ? txsByAccount.get(targetAccountId) || []
+        : [];
+      if (!r.valid || !accountTxs.length) {
+        return { ...r, isDuplicate: false, duplicateOf: undefined };
+      }
 
       const resolvedSym = r.symbol
         ? (symbolResolutions[r.symbol] || r.symbol).toUpperCase()
@@ -432,7 +652,7 @@ export default function ImportPage() {
 
       const mappedType = r.type ? actionMapping[r.type] || r.type : "Buy";
 
-      const dup = accountTransactions.find((t) => {
+      const dup = accountTxs.find((t) => {
         // Date within 5 days
         const days = getDaysDiff(t.date, r.date || "");
         if (days > 5.05) return false;
@@ -480,7 +700,7 @@ export default function ImportPage() {
   }, [
     parsed,
     selectedAccountId,
-    accountTransactions,
+    allTransactions,
     symbolResolutions,
     securities,
     actionMapping,
@@ -561,6 +781,7 @@ export default function ImportPage() {
           date: ["date", "trade date", "settlement date", "transaction date"],
           type: ["type", "transaction type", "activity", "action"],
           amount: ["amount", "total", "net amount", "value"],
+          account: ["account", "account name", "portfolio"],
           symbol: ["ticker", "symbol"],
           securityName: ["security", "name", "description", "fund"],
           shares: ["shares", "units", "quantity", "qty"],
@@ -829,6 +1050,7 @@ export default function ImportPage() {
             date,
             type: typeStr,
             amount,
+            assignedAccountId: accId,
             symbol: isSecurityTx ? symbol : undefined,
             securityName: isSecurityTx ? securityName : undefined,
             shares,
@@ -1034,9 +1256,10 @@ export default function ImportPage() {
 
       const txs: any[] = allRowsToImport.map(({ accountId, row: r }) => {
         const sec = r.symbol ? secBySymbol.get(r.symbol) : undefined;
+        const resolvedAccountId = r.assignedAccountId || accountId;
         return {
           id: generateId(),
-          accountId,
+          accountId: resolvedAccountId,
           securityId: sec?.id || null,
           date: r.date!,
           type: r.type,
@@ -1062,7 +1285,11 @@ export default function ImportPage() {
         await new Promise((r) => setTimeout(r, 10));
       }
 
-      for (const accId of accountsToImport) {
+      const affectedAccounts = Array.from(
+        new Set(txs.map((t) => t.accountId).filter(Boolean)),
+      );
+
+      for (const accId of affectedAccounts) {
         try {
           await apiFetch(`/finance/accounts/${accId}/recalculate-holdings`, {
             method: "POST",
@@ -1078,20 +1305,21 @@ export default function ImportPage() {
       queryClient
         .invalidateQueries({ queryKey: ["securities"] })
         .catch(console.error);
-      for (const accId of accountsToImport) {
-        queryClient
-          .invalidateQueries({ queryKey: ["transactions", accId] })
-          .catch(console.error);
-      }
+      queryClient
+        .invalidateQueries({ queryKey: ["transactions"] })
+        .catch(console.error);
       queryClient
         .invalidateQueries({ queryKey: ["holdings"] })
+        .catch(console.error);
+      queryClient
+        .invalidateQueries({ queryKey: ["accounts"] })
         .catch(console.error);
 
       setImporting(false);
       setImportProgress(null);
       setStep("done");
       toast({
-        title: `Imported ${txs.length} transactions across ${accountsToImport.length} accounts`,
+        title: `Imported ${txs.length} transactions across ${affectedAccounts.length} accounts`,
       });
     } catch (err: any) {
       console.error("Import failed", err);
@@ -1336,9 +1564,29 @@ export default function ImportPage() {
       const commission = mapping.commission
         ? parseFloat(r[mapping.commission]?.replace(/[$,]/g, "")) || undefined
         : undefined;
-      const currency = mapping.currency ? r[mapping.currency] : undefined;
+      const accountRaw = mapping.account ? r[mapping.account]?.trim() : "";
+      const matchedAccount = accountRaw
+        ? eligibleAccounts.find(
+            (a) =>
+              a.id === accountRaw ||
+              a.name.toLowerCase() === accountRaw.toLowerCase(),
+          )
+        : undefined;
+      const assignedAccountId =
+        matchedAccount?.id || selectedAccountId || undefined;
+      const existingSec = symbol ? secBySymbol.get(symbol) : undefined;
+      const rawCurrency = mapping.currency
+        ? r[mapping.currency]?.trim().toUpperCase()
+        : undefined;
+      const currency =
+        rawCurrency === "CAD" || rawCurrency === "USD"
+          ? rawCurrency
+          : (existingSec?.currency as "CAD" | "USD") ||
+            (eligibleAccounts.find((a) => a.id === assignedAccountId)
+              ?.currency as "CAD" | "USD") ||
+            "CAD";
       const targetCurrency = mapping.targetCurrency
-        ? r[mapping.targetCurrency]
+        ? r[mapping.targetCurrency]?.trim().toUpperCase()
         : undefined;
       const targetAmountStr = mapping.targetAmount
         ? r[mapping.targetAmount]?.replace(/[$,]/g, "")
@@ -1391,8 +1639,9 @@ export default function ImportPage() {
         date,
         type: typeStr,
         amount: finalAmount,
+        assignedAccountId,
         symbol,
-        securityName: secName,
+        securityName: secName || existingSec?.name,
         shares,
         price,
         commission,
@@ -1457,8 +1706,16 @@ export default function ImportPage() {
   }
 
   async function doImport() {
-    if (!selectedAccountId) {
-      toast({ title: "Please select an account", variant: "destructive" });
+    const validRows = processedRowsWithDuplicateStatus.filter(
+      (r: ParsedRow) => r.valid && selectedRowIndices.has(r.originalIndex),
+    );
+    if (
+      validRows.some((r: ParsedRow) => !(r.assignedAccountId || selectedAccountId))
+    ) {
+      toast({
+        title: "Please assign an account to all selected transactions",
+        variant: "destructive",
+      });
       return;
     }
     try {
@@ -1471,9 +1728,6 @@ export default function ImportPage() {
           ((s as any).symbol || (s as any).symbol).toUpperCase(),
           s,
         ]),
-      );
-      const validRows = processedRowsWithDuplicateStatus.filter(
-        (r: ParsedRow) => r.valid && selectedRowIndices.has(r.originalIndex),
       );
 
       const missingSymbols = new Map<
@@ -1548,9 +1802,10 @@ export default function ImportPage() {
       const txs: Transaction[] = validRows.map((r: ParsedRow) => {
         const sec = r.symbol ? secBySymbol.get(r.symbol) : undefined;
         const type = r.type ? actionMapping[r.type] || r.type : "Buy";
+        const targetAccountId = (r.assignedAccountId || selectedAccountId)!;
         return {
           id: generateId(),
-          accountId: selectedAccountId,
+          accountId: targetAccountId,
           securityId: sec?.id || null,
           date: r.date!,
           type,
@@ -1580,21 +1835,30 @@ export default function ImportPage() {
         await new Promise((r) => setTimeout(r, 10));
       }
 
+      const affectedAccountIds = Array.from(
+        new Set(txs.map((t) => t.accountId).filter(Boolean)),
+      );
+
       // Recalculate holdings and invalidate queries in the background to avoid blocking the UI transition to 'done'
-      apiFetch(`/finance/accounts/${selectedAccountId}/recalculate-holdings`, {
-        method: "POST",
-      })
+      Promise.all(
+        affectedAccountIds.map((accId) =>
+          apiFetch(`/finance/accounts/${accId}/recalculate-holdings`, {
+            method: "POST",
+          }),
+        ),
+      )
         .then(() => {
           queryClient
             .invalidateQueries({ queryKey: ["securities"] })
             .catch(console.error);
           queryClient
-            .invalidateQueries({
-              queryKey: ["transactions", selectedAccountId],
-            })
+            .invalidateQueries({ queryKey: ["transactions"] })
             .catch(console.error);
           queryClient
             .invalidateQueries({ queryKey: ["holdings"] })
+            .catch(console.error);
+          queryClient
+            .invalidateQueries({ queryKey: ["accounts"] })
             .catch(console.error);
         })
         .catch((err) => {
@@ -2558,8 +2822,8 @@ export default function ImportPage() {
       {/* Step 3: Preview */}
       {step === "preview" && importSource === "csv" && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-4">
               <Tabs
                 value={filterTab}
                 onValueChange={(v) => setFilterTab(v as any)}
@@ -2592,6 +2856,40 @@ export default function ImportPage() {
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="h-8 w-64 text-xs bg-background"
               />
+              <div className="flex items-center gap-2">
+                <Label className="text-xs text-muted-foreground whitespace-nowrap">
+                  Default Account:
+                </Label>
+                <Select
+                  value={selectedAccountId}
+                  onValueChange={(val) => {
+                    const prevDefault = selectedAccountId;
+                    setSelectedAccountId(val);
+                    setParsed((prev) =>
+                      prev.map((r) =>
+                        !r.assignedAccountId ||
+                        r.assignedAccountId === prevDefault
+                          ? { ...r, assignedAccountId: val }
+                          : r,
+                      ),
+                    );
+                  }}
+                >
+                  <SelectTrigger
+                    className="h-8 w-48 text-xs"
+                    data-testid="select-preview-default-account"
+                  >
+                    <SelectValue placeholder="Select account" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {eligibleAccounts.map((a) => (
+                      <SelectItem key={a.id} value={a.id}>
+                        {a.name} ({a.type})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
             </div>
             <div className="flex items-center gap-2">
               {selectedRowIndices.size > 0 && (
@@ -2693,6 +2991,82 @@ export default function ImportPage() {
             </div>
           </div>
 
+          {selectedRowIndices.size > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-3 bg-muted/40 border border-border rounded-lg px-4 py-2">
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="text-xs font-medium">
+                  {selectedRowIndices.size} selected
+                </span>
+                <div className="h-4 w-px bg-border" />
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs text-muted-foreground whitespace-nowrap">
+                    Account:
+                  </span>
+                  <div className="w-44">
+                    <SearchableSelect
+                      value=""
+                      onValueChange={handleBulkSetAccount}
+                      options={eligibleAccountOptions}
+                      placeholder="Assign account..."
+                      searchPlaceholder="Search accounts..."
+                      className="h-7 text-xs bg-background"
+                    />
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs text-muted-foreground whitespace-nowrap">
+                    Type:
+                  </span>
+                  <div className="w-40">
+                    <SearchableSelect
+                      value=""
+                      onValueChange={handleBulkSetType}
+                      options={txTypeOptions}
+                      placeholder="Set type..."
+                      searchPlaceholder="Search types..."
+                      className="h-7 text-xs bg-background"
+                    />
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs text-muted-foreground whitespace-nowrap">
+                    Security:
+                  </span>
+                  <div className="w-48">
+                    <SearchableSelect
+                      value=""
+                      onValueChange={handleBulkSetSecurity}
+                      options={securitySelectOptions}
+                      allowCustom={true}
+                      placeholder="Set security..."
+                      searchPlaceholder="Search or type ticker..."
+                      className="h-7 text-xs bg-background"
+                    />
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs text-muted-foreground whitespace-nowrap">
+                    Currency:
+                  </span>
+                  <Select
+                    value=""
+                    onValueChange={(val) =>
+                      handleBulkSetCurrency(val as "CAD" | "USD")
+                    }
+                  >
+                    <SelectTrigger className="h-7 w-24 text-xs bg-background">
+                      <SelectValue placeholder="Currency" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="CAD">CAD</SelectItem>
+                      <SelectItem value="USD">USD</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+            </div>
+          )}
+
           {Object.keys(nameConflicts).length > 0 && (
             <div className="bg-amber-50 border border-amber-200 rounded-md p-4 space-y-3">
               <div className="flex items-start gap-2">
@@ -2751,9 +3125,9 @@ export default function ImportPage() {
           )}
 
           <div className="rounded-lg border border-border overflow-hidden">
-            <div className="overflow-x-auto max-h-[400px]">
+            <div className="overflow-x-auto max-h-[450px]">
               <table className="w-full text-xs">
-                <thead className="sticky top-0 bg-muted/80">
+                <thead className="sticky top-0 bg-muted/80 z-10">
                   <tr className="border-b border-border">
                     <th className="w-10 px-3 py-2 text-center">
                       <Checkbox
@@ -2792,19 +3166,25 @@ export default function ImportPage() {
                       Date <SortIcon column="date" />
                     </th>
                     <th
-                      className="text-left px-3 py-2 font-medium text-muted-foreground cursor-pointer hover:bg-muted"
+                      className="text-left px-3 py-2 font-medium text-muted-foreground cursor-pointer hover:bg-muted w-40"
+                      onClick={() => handleSort("assignedAccountId")}
+                    >
+                      Account <SortIcon column="assignedAccountId" />
+                    </th>
+                    <th
+                      className="text-left px-3 py-2 font-medium text-muted-foreground cursor-pointer hover:bg-muted w-40"
                       onClick={() => handleSort("type")}
                     >
                       Type <SortIcon column="type" />
                     </th>
                     <th
-                      className="text-left px-3 py-2 font-medium text-muted-foreground cursor-pointer hover:bg-muted"
+                      className="text-left px-3 py-2 font-medium text-muted-foreground cursor-pointer hover:bg-muted w-44"
                       onClick={() => handleSort("symbol")}
                     >
                       Ticker <SortIcon column="symbol" />
                     </th>
                     <th
-                      className="text-left px-3 py-2 font-medium text-muted-foreground cursor-pointer hover:bg-muted"
+                      className="text-left px-3 py-2 font-medium text-muted-foreground cursor-pointer hover:bg-muted w-40"
                       onClick={() => handleSort("securityName")}
                     >
                       Security <SortIcon column="securityName" />
@@ -2828,7 +3208,7 @@ export default function ImportPage() {
                       Commission <SortIcon column="commission" />
                     </th>
                     <th
-                      className="text-center px-3 py-2 font-medium text-muted-foreground cursor-pointer hover:bg-muted"
+                      className="text-center px-3 py-2 font-medium text-muted-foreground cursor-pointer hover:bg-muted w-24"
                       onClick={() => handleSort("currency")}
                     >
                       Currency <SortIcon column="currency" />
@@ -2837,143 +3217,240 @@ export default function ImportPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {paginatedPreviewRows.map((r, i) => (
-                    <tr
-                      key={r.originalIndex}
-                      data-testid={`row-preview-${r.originalIndex}`}
-                      className={cn(
-                        "border-b border-border last:border-0 hover:bg-muted/30",
-                        !r.valid && "bg-rose-50",
-                      )}
-                    >
-                      <td className="w-10 px-3 py-1.5 text-center">
-                        <Checkbox
-                          disabled={!r.valid && filterTab !== "errors"}
-                          checked={selectedRowIndices.has(r.originalIndex)}
-                          onCheckedChange={(checked) => {
-                            const next = new Set(selectedRowIndices);
-                            if (checked) {
-                              next.add(r.originalIndex);
-                            } else {
-                              next.delete(r.originalIndex);
-                            }
-                            setSelectedRowIndices(next);
-                          }}
-                        />
-                      </td>
-                      <td className="px-3 py-1.5 font-mono text-muted-foreground">
-                        {r.originalIndex}
-                      </td>
-                      <td className="px-3 py-1.5">
-                        {!r.valid ? (
-                          <div className="flex items-center gap-1 text-rose-500 font-medium">
-                            <AlertCircle
-                              className="h-3.5 w-3.5"
-                              aria-label={r.error}
-                            />
-                            <span>Error</span>
-                          </div>
-                        ) : r.isDuplicate ? (
-                          <div className="space-y-0.5">
-                            <Badge
-                              variant="outline"
-                              className="border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-50 text-[10px] py-0 px-1"
-                            >
-                              Potential Duplicate
-                            </Badge>
-                            {r.duplicateOf && (
-                              <div
-                                className="text-[9px] text-amber-600 font-mono truncate max-w-[120px]"
-                                title={r.duplicateOf}
+                  {paginatedPreviewRows.map((r) => {
+                    const rowTypeOptions =
+                      r.type && !dynamicTxTypes.includes(r.type)
+                        ? [r.type, ...dynamicTxTypes]
+                        : dynamicTxTypes;
+                    const rowSecOptions =
+                      r.symbol &&
+                      !securitySelectOptions.some(
+                        (o) => o.value === r.symbol?.toUpperCase(),
+                      )
+                        ? [
+                            ...securitySelectOptions,
+                            {
+                              value: r.symbol.toUpperCase(),
+                              label: `${r.symbol.toUpperCase()} — ${r.securityName || "New Security"}`,
+                            },
+                          ]
+                        : securitySelectOptions;
+                    return (
+                      <tr
+                        key={r.originalIndex}
+                        data-testid={`row-preview-${r.originalIndex}`}
+                        className={cn(
+                          "border-b border-border last:border-0 hover:bg-muted/30",
+                          !r.valid && "bg-rose-50",
+                        )}
+                      >
+                        <td className="w-10 px-3 py-1.5 text-center">
+                          <Checkbox
+                            disabled={!r.valid && filterTab !== "errors"}
+                            checked={selectedRowIndices.has(r.originalIndex)}
+                            onCheckedChange={(checked) => {
+                              const next = new Set(selectedRowIndices);
+                              if (checked) {
+                                next.add(r.originalIndex);
+                              } else {
+                                next.delete(r.originalIndex);
+                              }
+                              setSelectedRowIndices(next);
+                            }}
+                          />
+                        </td>
+                        <td className="px-3 py-1.5 font-mono text-muted-foreground">
+                          {r.originalIndex}
+                        </td>
+                        <td className="px-3 py-1.5">
+                          {!r.valid ? (
+                            <div className="flex items-center gap-1 text-rose-500 font-medium">
+                              <AlertCircle
+                                className="h-3.5 w-3.5"
+                                aria-label={r.error}
+                              />
+                              <span>Error</span>
+                            </div>
+                          ) : r.isDuplicate ? (
+                            <div className="space-y-0.5">
+                              <Badge
+                                variant="outline"
+                                className="border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-50 text-[10px] py-0 px-1"
                               >
-                                Matches: {r.duplicateOf}
-                              </div>
-                            )}
-                          </div>
-                        ) : (
-                          <Badge
-                            variant="outline"
-                            className="border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-50 text-[10px] py-0 px-1"
-                          >
-                            New
-                          </Badge>
-                        )}
-                      </td>
-                      <td className="px-3 py-1.5 font-mono">
-                        {r.date || (
-                          <span className="text-rose-500">invalid</span>
-                        )}
-                      </td>
-                      <td className="px-3 py-1.5">{r.type}</td>
-                      <td className="px-3 py-1.5 font-mono">
-                        <div className="flex items-center gap-1">
-                          {r.symbol || (
-                            <span className="text-muted-foreground">—</span>
-                          )}
-                          {r.isNewSecurity && (
+                                Potential Duplicate
+                              </Badge>
+                              {r.duplicateOf && (
+                                <div
+                                  className="text-[9px] text-amber-600 font-mono truncate max-w-[120px]"
+                                  title={r.duplicateOf}
+                                >
+                                  Matches: {r.duplicateOf}
+                                </div>
+                              )}
+                            </div>
+                          ) : (
                             <Badge
                               variant="outline"
-                              className="text-[9px] px-1 py-0 h-4 uppercase"
+                              className="border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-50 text-[10px] py-0 px-1"
                             >
                               New
                             </Badge>
                           )}
-                        </div>
-                      </td>
-                      <td
-                        className="px-3 py-1.5 truncate max-w-[120px]"
-                        title={r.securityName}
-                      >
-                        {r.securityName || (
-                          <span className="text-muted-foreground">—</span>
-                        )}
-                      </td>
-                      <td className="px-3 py-1.5 text-right font-mono">
-                        {r.shares ?? "—"}
-                      </td>
-                      <td className="px-3 py-1.5 text-right font-mono">
-                        {r.amount}
-                      </td>
-                      <td className="px-3 py-1.5 text-right font-mono">
-                        {r.commission ?? "—"}
-                      </td>
-                      <td className="px-3 py-1.5 text-center font-mono">
-                        {r.currency}
-                      </td>
-                      <td className="px-3 py-1.5 text-right flex justify-end gap-1">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="h-6 px-2 text-xs"
-                          onClick={() => {
-                            setResolveRowIdx(r.originalIndex);
-                            setResolveData(r);
-                          }}
-                        >
-                          Resolve
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="h-6 px-2 text-xs text-rose-500 hover:text-rose-600 hover:bg-rose-50"
-                          onClick={() => {
-                            setSelectedRowIndices((prev) => {
-                              const next = new Set(prev);
-                              next.delete(r.originalIndex);
-                              return next;
-                            });
-                            setParsed((p) =>
-                              p.filter(
-                                (x) => x.originalIndex !== r.originalIndex,
-                              ),
-                            );
-                          }}
-                        >
-                          Delete
-                        </Button>
-                      </td>
-                    </tr>
-                  ))}
+                        </td>
+                        <td className="px-3 py-1.5 font-mono">
+                          {r.date || (
+                            <span className="text-rose-500">invalid</span>
+                          )}
+                        </td>
+                        <td className="px-2 py-1">
+                          <Select
+                            value={r.assignedAccountId || selectedAccountId}
+                            onValueChange={(val) =>
+                              updatePreviewRow(r.originalIndex, (row) => ({
+                                ...row,
+                                assignedAccountId: val,
+                              }))
+                            }
+                          >
+                            <SelectTrigger className="h-7 w-36 text-xs">
+                              <SelectValue placeholder="Select account" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {eligibleAccounts.map((a) => (
+                                <SelectItem key={a.id} value={a.id}>
+                                  {a.name}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </td>
+                        <td className="px-2 py-1">
+                          <Select
+                            value={r.type || "Buy"}
+                            onValueChange={(val) =>
+                              updatePreviewRow(r.originalIndex, (row) => ({
+                                ...row,
+                                type: val,
+                              }))
+                            }
+                          >
+                            <SelectTrigger className="h-7 w-36 text-xs">
+                              <SelectValue placeholder="Type" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {rowTypeOptions.map((t) => (
+                                <SelectItem key={t} value={t}>
+                                  {t}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </td>
+                        <td className="px-2 py-1 font-mono">
+                          <div className="flex items-center gap-1">
+                            <div className="w-36">
+                              <SearchableSelect
+                                value={
+                                  r.symbol ? r.symbol.toUpperCase() : "none"
+                                }
+                                onValueChange={(val) =>
+                                  updatePreviewRow(r.originalIndex, (row) =>
+                                    applySecurityToRow(row, val),
+                                  )
+                                }
+                                options={rowSecOptions}
+                                allowCustom={true}
+                                placeholder="— No Security —"
+                                searchPlaceholder="Ticker or name..."
+                                className="h-7 text-xs font-mono"
+                              />
+                            </div>
+                            {r.isNewSecurity && (
+                              <Badge
+                                variant="outline"
+                                className="text-[9px] px-1 py-0 h-4 uppercase shrink-0"
+                              >
+                                New
+                              </Badge>
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-2 py-1">
+                          <Input
+                            value={r.securityName || ""}
+                            placeholder="Security name..."
+                            onChange={(e) =>
+                              updatePreviewRow(r.originalIndex, (row) => ({
+                                ...row,
+                                securityName: e.target.value || undefined,
+                              }))
+                            }
+                            className="h-7 w-36 text-xs"
+                          />
+                        </td>
+                        <td className="px-3 py-1.5 text-right font-mono">
+                          {r.shares ?? "—"}
+                        </td>
+                        <td className="px-3 py-1.5 text-right font-mono">
+                          {r.amount}
+                        </td>
+                        <td className="px-3 py-1.5 text-right font-mono">
+                          {r.commission ?? "—"}
+                        </td>
+                        <td className="px-2 py-1 text-center font-mono">
+                          <Select
+                            value={r.currency || "CAD"}
+                            onValueChange={(val) =>
+                              updatePreviewRow(r.originalIndex, (row) => ({
+                                ...row,
+                                currency: val as "CAD" | "USD",
+                              }))
+                            }
+                          >
+                            <SelectTrigger className="h-7 w-20 text-xs font-mono mx-auto">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="CAD">CAD</SelectItem>
+                              <SelectItem value="USD">USD</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </td>
+                        <td className="px-3 py-1.5 text-right flex justify-end gap-1">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-6 px-2 text-xs"
+                            onClick={() => {
+                              setResolveRowIdx(r.originalIndex);
+                              setResolveData(r);
+                            }}
+                          >
+                            Resolve
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-6 px-2 text-xs text-rose-500 hover:text-rose-600 hover:bg-rose-50"
+                            onClick={() => {
+                              setSelectedRowIndices((prev) => {
+                                const next = new Set(prev);
+                                next.delete(r.originalIndex);
+                                return next;
+                              });
+                              setParsed((p) =>
+                                p.filter(
+                                  (x) => x.originalIndex !== r.originalIndex,
+                                ),
+                              );
+                            }}
+                          >
+                            Delete
+                          </Button>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -3191,10 +3668,86 @@ export default function ImportPage() {
             </div>
           </div>
 
+          {selectedRowIndices.size > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-3 bg-muted/40 border border-border rounded-lg px-4 py-2">
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="text-xs font-medium">
+                  {selectedRowIndices.size} selected
+                </span>
+                <div className="h-4 w-px bg-border" />
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs text-muted-foreground whitespace-nowrap">
+                    Account:
+                  </span>
+                  <div className="w-44">
+                    <SearchableSelect
+                      value=""
+                      onValueChange={handleBulkSetAccount}
+                      options={eligibleAccountOptions}
+                      placeholder="Assign account..."
+                      searchPlaceholder="Search accounts..."
+                      className="h-7 text-xs bg-background"
+                    />
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs text-muted-foreground whitespace-nowrap">
+                    Type:
+                  </span>
+                  <div className="w-40">
+                    <SearchableSelect
+                      value=""
+                      onValueChange={handleBulkSetType}
+                      options={txTypeOptions}
+                      placeholder="Set type..."
+                      searchPlaceholder="Search types..."
+                      className="h-7 text-xs bg-background"
+                    />
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs text-muted-foreground whitespace-nowrap">
+                    Security:
+                  </span>
+                  <div className="w-48">
+                    <SearchableSelect
+                      value=""
+                      onValueChange={handleBulkSetSecurity}
+                      options={securitySelectOptions}
+                      allowCustom={true}
+                      placeholder="Set security..."
+                      searchPlaceholder="Search or type ticker..."
+                      className="h-7 text-xs bg-background"
+                    />
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs text-muted-foreground whitespace-nowrap">
+                    Currency:
+                  </span>
+                  <Select
+                    value=""
+                    onValueChange={(val) =>
+                      handleBulkSetCurrency(val as "CAD" | "USD")
+                    }
+                  >
+                    <SelectTrigger className="h-7 w-24 text-xs bg-background">
+                      <SelectValue placeholder="Currency" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="CAD">CAD</SelectItem>
+                      <SelectItem value="USD">USD</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+            </div>
+          )}
+
           <div className="rounded-lg border border-border overflow-hidden">
-            <div className="overflow-x-auto max-h-[400px]">
+            <div className="overflow-x-auto max-h-[450px]">
               <table className="w-full text-xs">
-                <thead className="sticky top-0 bg-muted/80">
+                <thead className="sticky top-0 bg-muted/80 z-10">
                   <tr className="border-b border-border">
                     <th className="w-10 px-3 py-2 text-center">
                       <Checkbox
@@ -3223,13 +3776,16 @@ export default function ImportPage() {
                     <th className="text-left px-3 py-2 font-medium text-muted-foreground">
                       Date
                     </th>
-                    <th className="text-left px-3 py-2 font-medium text-muted-foreground">
+                    <th className="text-left px-3 py-2 font-medium text-muted-foreground w-40">
+                      Account
+                    </th>
+                    <th className="text-left px-3 py-2 font-medium text-muted-foreground w-40">
                       Type
                     </th>
-                    <th className="text-left px-3 py-2 font-medium text-muted-foreground">
+                    <th className="text-left px-3 py-2 font-medium text-muted-foreground w-44">
                       Ticker
                     </th>
-                    <th className="text-left px-3 py-2 font-medium text-muted-foreground">
+                    <th className="text-left px-3 py-2 font-medium text-muted-foreground w-40">
                       Security
                     </th>
                     <th className="text-right px-3 py-2 font-medium text-muted-foreground">
@@ -3241,7 +3797,7 @@ export default function ImportPage() {
                     <th className="text-right px-3 py-2 font-medium text-muted-foreground">
                       Commission
                     </th>
-                    <th className="text-center px-3 py-2 font-medium text-muted-foreground">
+                    <th className="text-center px-3 py-2 font-medium text-muted-foreground w-24">
                       Currency
                     </th>
                     <th className="px-3 py-2"></th>
@@ -3253,135 +3809,242 @@ export default function ImportPage() {
                       previewPage * PREVIEW_PAGE_SIZE,
                       (previewPage + 1) * PREVIEW_PAGE_SIZE,
                     )
-                    .map((r, rowIndex) => (
-                      <tr
-                        key={r.originalIndex}
-                        className={cn(
-                          "border-b border-border last:border-0 hover:bg-muted/30",
-                          !r.valid && "bg-rose-50",
-                        )}
-                      >
-                        <td className="w-10 px-3 py-1.5 text-center">
-                          <Checkbox
-                            disabled={!r.valid && filterTab !== "errors"}
-                            checked={selectedRowIndices.has(r.originalIndex)}
-                            onCheckedChange={(checked) => {
-                              const next = new Set(selectedRowIndices);
-                              if (checked) {
-                                next.add(r.originalIndex);
-                              } else {
-                                next.delete(r.originalIndex);
-                              }
-                              setSelectedRowIndices(next);
-                            }}
-                          />
-                        </td>
-                        <td className="px-3 py-1.5 font-mono text-muted-foreground">
-                          {r.originalIndex}
-                        </td>
-                        <td className="px-3 py-1.5">
-                          {!r.valid ? (
-                            <div className="flex items-center gap-1 text-rose-500 font-medium">
-                              <AlertCircle
-                                className="h-3.5 w-3.5"
-                                aria-label={r.error}
-                              />
-                              <span>Error</span>
-                            </div>
-                          ) : r.isDuplicate ? (
-                            <div className="space-y-0.5">
+                    .map((r) => {
+                      const rowTypeOptions =
+                        r.type && !dynamicTxTypes.includes(r.type)
+                          ? [r.type, ...dynamicTxTypes]
+                          : dynamicTxTypes;
+                      const rowSecOptions =
+                        r.symbol &&
+                        !securitySelectOptions.some(
+                          (o) => o.value === r.symbol?.toUpperCase(),
+                        )
+                          ? [
+                              ...securitySelectOptions,
+                              {
+                                value: r.symbol.toUpperCase(),
+                                label: `${r.symbol.toUpperCase()} — ${r.securityName || "New Security"}`,
+                              },
+                            ]
+                          : securitySelectOptions;
+                      return (
+                        <tr
+                          key={r.originalIndex}
+                          className={cn(
+                            "border-b border-border last:border-0 hover:bg-muted/30",
+                            !r.valid && "bg-rose-50",
+                          )}
+                        >
+                          <td className="w-10 px-3 py-1.5 text-center">
+                            <Checkbox
+                              disabled={!r.valid && filterTab !== "errors"}
+                              checked={selectedRowIndices.has(r.originalIndex)}
+                              onCheckedChange={(checked) => {
+                                const next = new Set(selectedRowIndices);
+                                if (checked) {
+                                  next.add(r.originalIndex);
+                                } else {
+                                  next.delete(r.originalIndex);
+                                }
+                                setSelectedRowIndices(next);
+                              }}
+                            />
+                          </td>
+                          <td className="px-3 py-1.5 font-mono text-muted-foreground">
+                            {r.originalIndex}
+                          </td>
+                          <td className="px-3 py-1.5">
+                            {!r.valid ? (
+                              <div className="flex items-center gap-1 text-rose-500 font-medium">
+                                <AlertCircle
+                                  className="h-3.5 w-3.5"
+                                  aria-label={r.error}
+                                />
+                                <span>Error</span>
+                              </div>
+                            ) : r.isDuplicate ? (
+                              <div className="space-y-0.5">
+                                <Badge
+                                  variant="outline"
+                                  className="border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-50 text-[10px] py-0 px-1"
+                                >
+                                  Potential Duplicate
+                                </Badge>
+                                {r.duplicateOf && (
+                                  <div
+                                    className="text-[9px] text-amber-600 font-mono truncate max-w-[120px]"
+                                    title={r.duplicateOf}
+                                  >
+                                    Matches: {r.duplicateOf}
+                                  </div>
+                                )}
+                              </div>
+                            ) : (
                               <Badge
                                 variant="outline"
-                                className="border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-50 text-[10px] py-0 px-1"
+                                className="border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-50 text-[10px] py-0 px-1"
                               >
-                                Potential Duplicate
+                                New
                               </Badge>
-                              {r.duplicateOf && (
-                                <div
-                                  className="text-[9px] text-amber-600 font-mono truncate max-w-[120px]"
-                                  title={r.duplicateOf}
+                            )}
+                          </td>
+                          <td className="px-3 py-1.5 font-mono">
+                            {r.date || (
+                              <span className="text-rose-500">invalid</span>
+                            )}
+                          </td>
+                          <td className="px-2 py-1">
+                            <Select
+                              value={r.assignedAccountId || activeAccountTabId}
+                              onValueChange={(val) =>
+                                updatePreviewRow(r.originalIndex, (row) => ({
+                                  ...row,
+                                  assignedAccountId: val,
+                                }))
+                              }
+                            >
+                              <SelectTrigger className="h-7 w-36 text-xs">
+                                <SelectValue placeholder="Select account" />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {eligibleAccounts.map((a) => (
+                                  <SelectItem key={a.id} value={a.id}>
+                                    {a.name}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          </td>
+                          <td className="px-2 py-1">
+                            <Select
+                              value={r.type || "Buy"}
+                              onValueChange={(val) =>
+                                updatePreviewRow(r.originalIndex, (row) => ({
+                                  ...row,
+                                  type: val,
+                                }))
+                              }
+                            >
+                              <SelectTrigger className="h-7 w-36 text-xs">
+                                <SelectValue placeholder="Type" />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {rowTypeOptions.map((t) => (
+                                  <SelectItem key={t} value={t}>
+                                    {t}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          </td>
+                          <td className="px-2 py-1 font-mono">
+                            <div className="flex items-center gap-1">
+                              <div className="w-36">
+                                <SearchableSelect
+                                  value={
+                                    r.symbol ? r.symbol.toUpperCase() : "none"
+                                  }
+                                  onValueChange={(val) =>
+                                    updatePreviewRow(r.originalIndex, (row) =>
+                                      applySecurityToRow(row, val),
+                                    )
+                                  }
+                                  options={rowSecOptions}
+                                  allowCustom={true}
+                                  placeholder="— No Security —"
+                                  searchPlaceholder="Ticker or name..."
+                                  className="h-7 text-xs font-mono"
+                                />
+                              </div>
+                              {r.isNewSecurity && (
+                                <Badge
+                                  variant="outline"
+                                  className="text-[9px] px-1 py-0 h-4 uppercase shrink-0"
                                 >
-                                  Matches: {r.duplicateOf}
-                                </div>
+                                  New
+                                </Badge>
                               )}
                             </div>
-                          ) : (
-                            <Badge
-                              variant="outline"
-                              className="border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-50 text-[10px] py-0 px-1"
+                          </td>
+                          <td className="px-2 py-1">
+                            <Input
+                              value={r.securityName || ""}
+                              placeholder="Security name..."
+                              onChange={(e) =>
+                                updatePreviewRow(r.originalIndex, (row) => ({
+                                  ...row,
+                                  securityName: e.target.value || undefined,
+                                }))
+                              }
+                              className="h-7 w-36 text-xs"
+                            />
+                          </td>
+                          <td className="px-3 py-1.5 text-right font-mono">
+                            {r.shares ?? "—"}
+                          </td>
+                          <td className="px-3 py-1.5 text-right font-mono">
+                            {r.amount}
+                          </td>
+                          <td className="px-3 py-1.5 text-right font-mono">
+                            {r.commission ?? "—"}
+                          </td>
+                          <td className="px-2 py-1 text-center font-mono">
+                            <Select
+                              value={r.currency || "CAD"}
+                              onValueChange={(val) =>
+                                updatePreviewRow(r.originalIndex, (row) => ({
+                                  ...row,
+                                  currency: val as "CAD" | "USD",
+                                }))
+                              }
                             >
-                              New
-                            </Badge>
-                          )}
-                        </td>
-                        <td className="px-3 py-1.5 font-mono">
-                          {r.date || (
-                            <span className="text-rose-500">invalid</span>
-                          )}
-                        </td>
-                        <td className="px-3 py-1.5">{r.type}</td>
-                        <td className="px-3 py-1.5 font-mono">
-                          {r.symbol || (
-                            <span className="text-muted-foreground">—</span>
-                          )}
-                        </td>
-                        <td
-                          className="px-3 py-1.5 truncate max-w-[120px]"
-                          title={r.securityName}
-                        >
-                          {r.securityName || (
-                            <span className="text-muted-foreground">—</span>
-                          )}
-                        </td>
-                        <td className="px-3 py-1.5 text-right font-mono">
-                          {r.shares ?? "—"}
-                        </td>
-                        <td className="px-3 py-1.5 text-right font-mono">
-                          {r.amount}
-                        </td>
-                        <td className="px-3 py-1.5 text-right font-mono">
-                          {r.commission ?? "—"}
-                        </td>
-                        <td className="px-3 py-1.5 text-center font-mono">
-                          {r.currency}
-                        </td>
-                        <td className="px-3 py-1.5 text-right flex justify-end gap-1">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            className="h-6 px-2 text-xs"
-                            onClick={() => {
-                              setResolveRowIdx(r.originalIndex);
-                              setResolveData(r);
-                            }}
-                          >
-                            Resolve
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            className="h-6 px-2 text-xs text-rose-500 hover:text-rose-600 hover:bg-rose-50"
-                            onClick={() => {
-                              setSelectedRowIndices((prev) => {
-                                const next = new Set(prev);
-                                next.delete(r.originalIndex);
-                                return next;
-                              });
-                              setTddiParsedTransactions((prev) => ({
-                                ...prev,
-                                [activeAccountTabId]: (
-                                  prev[activeAccountTabId] || []
-                                ).filter(
-                                  (x) => x.originalIndex !== r.originalIndex,
-                                ),
-                              }));
-                            }}
-                          >
-                            Delete
-                          </Button>
-                        </td>
-                      </tr>
-                    ))}
+                              <SelectTrigger className="h-7 w-20 text-xs font-mono mx-auto">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="CAD">CAD</SelectItem>
+                                <SelectItem value="USD">USD</SelectItem>
+                              </SelectContent>
+                            </Select>
+                          </td>
+                          <td className="px-3 py-1.5 text-right flex justify-end gap-1">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="h-6 px-2 text-xs"
+                              onClick={() => {
+                                setResolveRowIdx(r.originalIndex);
+                                setResolveData(r);
+                              }}
+                            >
+                              Resolve
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="h-6 px-2 text-xs text-rose-500 hover:text-rose-600 hover:bg-rose-50"
+                              onClick={() => {
+                                setSelectedRowIndices((prev) => {
+                                  const next = new Set(prev);
+                                  next.delete(r.originalIndex);
+                                  return next;
+                                });
+                                setTddiParsedTransactions((prev) => ({
+                                  ...prev,
+                                  [activeAccountTabId]: (
+                                    prev[activeAccountTabId] || []
+                                  ).filter(
+                                    (x) => x.originalIndex !== r.originalIndex,
+                                  ),
+                                }));
+                              }}
+                            >
+                              Delete
+                            </Button>
+                          </td>
+                        </tr>
+                      );
+                    })}
                 </tbody>
               </table>
             </div>
@@ -3596,6 +4259,31 @@ export default function ImportPage() {
           </DialogHeader>
           <div className="grid grid-cols-2 gap-4 py-4">
             <div className="space-y-2">
+              <Label>Account</Label>
+              <Select
+                value={
+                  resolveData.assignedAccountId ||
+                  (importSource === "csv"
+                    ? selectedAccountId
+                    : activeAccountTabId)
+                }
+                onValueChange={(v) =>
+                  setResolveData((d) => ({ ...d, assignedAccountId: v }))
+                }
+              >
+                <SelectTrigger>
+                  <SelectValue placeholder="Select account" />
+                </SelectTrigger>
+                <SelectContent>
+                  {eligibleAccounts.map((a) => (
+                    <SelectItem key={a.id} value={a.id}>
+                      {a.name} ({a.type})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
               <Label>Date</Label>
               <Input
                 value={resolveData.date || ""}
@@ -3619,7 +4307,11 @@ export default function ImportPage() {
                   position="popper"
                   className="max-h-[300px] overflow-y-auto"
                 >
-                  {dynamicTxTypes.map((t) => (
+                  {(resolveData.type &&
+                  !dynamicTxTypes.includes(resolveData.type)
+                    ? [resolveData.type, ...dynamicTxTypes]
+                    : dynamicTxTypes
+                  ).map((t) => (
                     <SelectItem key={t} value={t}>
                       {t}
                     </SelectItem>
@@ -3628,13 +4320,63 @@ export default function ImportPage() {
               </Select>
             </div>
             <div className="space-y-2">
+              <Label>Security</Label>
+              <SearchableSelect
+                value={
+                  resolveData.symbol
+                    ? resolveData.symbol.toUpperCase()
+                    : "none"
+                }
+                onValueChange={(val) =>
+                  setResolveData((d) =>
+                    applySecurityToRow(d as ParsedRow, val),
+                  )
+                }
+                options={
+                  resolveData.symbol &&
+                  !securitySelectOptions.some(
+                    (o) => o.value === resolveData.symbol?.toUpperCase(),
+                  )
+                    ? [
+                        ...securitySelectOptions,
+                        {
+                          value: resolveData.symbol.toUpperCase(),
+                          label: `${resolveData.symbol.toUpperCase()} — ${resolveData.securityName || "New Security"}`,
+                        },
+                      ]
+                    : securitySelectOptions
+                }
+                allowCustom={true}
+                placeholder="Select or type ticker..."
+                searchPlaceholder="Search securities..."
+              />
+            </div>
+            <div className="space-y-2">
               <Label>Ticker</Label>
               <Input
                 value={resolveData.symbol || ""}
+                onChange={(e) => {
+                  const sym = e.target.value.toUpperCase();
+                  const existing = securities.find(
+                    (s) => (s.symbol || "").toUpperCase() === sym,
+                  );
+                  setResolveData((d) => ({
+                    ...d,
+                    symbol: sym || undefined,
+                    securityName: existing ? existing.name : d.securityName,
+                    isNewSecurity: sym ? !existing : false,
+                  }));
+                }}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label>Security Name</Label>
+              <Input
+                value={resolveData.securityName || ""}
                 onChange={(e) =>
                   setResolveData((d) => ({
                     ...d,
-                    symbol: e.target.value.toUpperCase(),
+                    securityName: e.target.value || undefined,
                   }))
                 }
               />
@@ -3655,15 +4397,23 @@ export default function ImportPage() {
             </div>
             <div className="space-y-2">
               <Label>Currency</Label>
-              <Input
-                value={resolveData.currency || ""}
-                onChange={(e) =>
+              <Select
+                value={resolveData.currency || "CAD"}
+                onValueChange={(v) =>
                   setResolveData((d) => ({
                     ...d,
-                    currency: e.target.value as any,
+                    currency: v as "CAD" | "USD",
                   }))
                 }
-              />
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="CAD">CAD</SelectItem>
+                  <SelectItem value="USD">USD</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
             <div className="space-y-2">
               <Label>Commission</Label>
@@ -3712,15 +4462,23 @@ export default function ImportPage() {
               <>
                 <div className="space-y-2">
                   <Label>Target Currency</Label>
-                  <Input
-                    value={resolveData.targetCurrency || ""}
-                    onChange={(e) =>
+                  <Select
+                    value={resolveData.targetCurrency || "USD"}
+                    onValueChange={(v) =>
                       setResolveData((d) => ({
                         ...d,
-                        targetCurrency: e.target.value as any,
+                        targetCurrency: v as "CAD" | "USD",
                       }))
                     }
-                  />
+                  >
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="CAD">CAD</SelectItem>
+                      <SelectItem value="USD">USD</SelectItem>
+                    </SelectContent>
+                  </Select>
                 </div>
                 <div className="space-y-2">
                   <Label>Target Amount</Label>

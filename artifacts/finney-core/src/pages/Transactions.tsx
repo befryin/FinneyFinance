@@ -417,8 +417,9 @@ export default function Transactions() {
     typeMap,
   ]);
 
-  const txBalances = useMemo(() => {
+  const { txBalances, latestAccountBalances } = useMemo(() => {
     const map = new Map<string, Record<string, number>>();
+    let currentBalances: Record<string, number> = {};
     if (isFilteredBySingleAccount && selectedAccount && allTx.length) {
       const txsForAccount = allTx.filter(
         (t) => t.accountId === accountFilter[0],
@@ -428,7 +429,6 @@ export default function Transactions() {
         typeMap as any,
       );
 
-      let currentBalances: Record<string, number> = {};
       for (const t of chronologicalTxs) {
         currentBalances = calculateRunningBalances(
           [t as any],
@@ -438,7 +438,7 @@ export default function Transactions() {
         map.set(t.id, { ...currentBalances });
       }
     }
-    return map;
+    return { txBalances: map, latestAccountBalances: currentBalances };
   }, [
     allTx,
     accountFilter,
@@ -446,6 +446,34 @@ export default function Transactions() {
     selectedAccount,
     typeMap,
   ]);
+
+  const accountHeaderBalances = useMemo(() => {
+    if (!selectedAccount) return [];
+    const source =
+      Object.keys(latestAccountBalances).length > 0
+        ? latestAccountBalances
+        : selectedAccount.balances || {};
+    const orderedKeys: string[] = [];
+    if (selectedAccount.currency && selectedAccount.currency in source) {
+      orderedKeys.push(selectedAccount.currency);
+    } else if (selectedAccount.isMultiCurrency && selectedAccount.currency) {
+      orderedKeys.push(selectedAccount.currency);
+    }
+    if (
+      selectedAccount.secondaryCurrency &&
+      (selectedAccount.secondaryCurrency in source ||
+        selectedAccount.isMultiCurrency) &&
+      !orderedKeys.includes(selectedAccount.secondaryCurrency)
+    ) {
+      orderedKeys.push(selectedAccount.secondaryCurrency);
+    }
+    for (const k of Object.keys(source)) {
+      if (!orderedKeys.includes(k)) {
+        orderedKeys.push(k);
+      }
+    }
+    return orderedKeys.map((ccy) => [ccy, source[ccy] ?? 0] as const);
+  }, [selectedAccount, latestAccountBalances]);
 
   const filtered = useMemo(() => {
     return (allTx || [])
@@ -1388,14 +1416,12 @@ export default function Transactions() {
                   isMasked && "filter blur-sm select-none pointer-events-none",
                 )}
               >
-                {Object.entries(selectedAccount.balances || {}).map(
-                  ([ccy, val]) => (
-                    <span key={ccy} className="font-mono font-medium">
-                      {formatCurrency(val, ccy as "CAD" | "USD")}
-                    </span>
-                  ),
-                )}
-                {Object.keys(selectedAccount.balances || {}).length === 0 && (
+                {accountHeaderBalances.map(([ccy, val]) => (
+                  <span key={ccy} className="font-mono font-medium">
+                    {formatCurrency(val, ccy as "CAD" | "USD")}
+                  </span>
+                ))}
+                {accountHeaderBalances.length === 0 && (
                   <span className="font-mono font-medium">
                     {formatCurrency(0, selectedAccount.currency)}
                   </span>

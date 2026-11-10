@@ -43,6 +43,10 @@ export function calculateRunningBalances(
         balances[t.currency] += (amt - c);
       }
     }
+
+    for (const curr of Object.keys(balances)) {
+      balances[curr] = Math.round((balances[curr] + Number.EPSILON) * 100) / 100;
+    }
   }
 
   for (const curr of Object.keys(balances)) {

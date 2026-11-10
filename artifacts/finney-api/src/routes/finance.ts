@@ -22,7 +22,11 @@ import {
 } from "@workspace/db";
 import { eq, inArray, and, gt, ne, or } from "drizzle-orm";
 import { requireAuth, AuthRequest } from "../middlewares/auth";
-import { calculateHoldings } from "@workspace/finance-logic";
+import {
+  calculateHoldings,
+  calculateRunningBalances,
+  sortTransactionsChronologically,
+} from "@workspace/finance-logic";
 import fs from "fs";
 import path from "path";
 import { logger } from "../lib/logger";
@@ -290,41 +294,27 @@ router.get("/accounts", async (req: AuthRequest, res) => {
       accountCurrencyMap.set(acct.id, acct.currency);
     }
 
+    const txsByAccount = new Map<string, (typeof allTxs)>();
     for (const tx of allTxs) {
-      const bals = balancesByAccount.get(tx.accountId)!;
-      if (bals[tx.currency] === undefined) bals[tx.currency] = 0;
-
-      const typeLower = tx.type.toLowerCase();
-      const hasSharesAndPrice = tx.shares && tx.pricePerShare != null;
-      const amt =
-        hasSharesAndPrice && (typeLower === "buy" || typeLower === "sell")
-          ? Math.abs(tx.shares! * tx.pricePerShare!)
-          : Math.abs(tx.amount || 0);
-      const c = Math.abs(tx.commission || 0);
-
-      if (
-        typeLower === "currency_conversion" ||
-        typeLower === "currency conversion"
-      ) {
-        bals[tx.currency] -= amt + c; // subtract from source currency
-        if (tx.targetCurrency) {
-          if (bals[tx.targetCurrency] === undefined)
-            bals[tx.targetCurrency] = 0;
-          bals[tx.targetCurrency] += Math.abs(tx.targetAmount || 0);
-        }
-        continue;
+      let list = txsByAccount.get(tx.accountId);
+      if (!list) {
+        list = [];
+        txsByAccount.set(tx.accountId, list);
       }
+      list.push(tx);
+    }
 
-      const typeDef = txTypeMap.get(typeLower);
-      if (typeDef) {
-        if (typeDef.cashImpact === "increase") {
-          bals[tx.currency] += amt - c;
-        } else if (typeDef.cashImpact === "decrease") {
-          bals[tx.currency] -= amt + c;
-        } else {
-          bals[tx.currency] -= c;
-        }
-      }
+    for (const [accId, acctTxs] of txsByAccount.entries()) {
+      const chronologicalTxs = sortTransactionsChronologically(
+        acctTxs as any,
+        txTypeMap as any,
+      );
+      const calculatedBalances = calculateRunningBalances(
+        chronologicalTxs as any,
+        txTypeMap as any,
+        {},
+      );
+      balancesByAccount.set(accId, calculatedBalances);
     }
 
     for (const tx of allLedgerTxs) {

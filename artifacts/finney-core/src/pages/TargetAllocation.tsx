@@ -1,7 +1,8 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import QueryErrorState from '@/components/QueryErrorState';
-import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useAssetCategories, useAppSettings } from '../hooks/useFinanceData';
+import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useAssetCategories, useAppSettings, useFxRate } from '../hooks/useFinanceData';
+import { valueHolding } from '@workspace/finance-logic';
 import { db, type Security } from '@/lib/db';
 import { formatCurrency } from '@/lib/csvUtils';
 import { apiFetch } from '../lib/api';
@@ -82,13 +83,7 @@ export default function TargetAllocation() {
   const accountMap = useMemo(() => new Map(accounts.map(a => [a.id, a])), [accounts]);
 
   // USD/CAD Exchange Rate
-  const [usdCadRate, setUsdCadRate] = useState<number | null>(null);
-  useEffect(() => {
-    fetchQuotes(['USDCAD=X']).then(qs => {
-      const q = qs.find(x => x.symbol === 'USDCAD=X');
-      if (q) setUsdCadRate(q.price);
-    }).catch(() => {});
-  }, []);
+  const { usdCadRate } = useFxRate();
 
   // Filter accounts (only investment accounts by default)
   const investmentAccounts = useMemo(() => {
@@ -228,15 +223,8 @@ export default function TargetAllocation() {
       const shares = Number(h.shares) || 0;
       if (shares <= 0) return;
 
-      const price = (priceEntry?.price ?? Number(h.averageCost)) || 0;
-      let holdingVal = shares * price;
-
-      const secCcy = sec?.currency || acct?.currency || 'CAD';
-      if (secCcy !== homeCurrency) {
-        holdingVal = homeCurrency === 'CAD'
-          ? holdingVal * (usdCadRate || 1)
-          : holdingVal / (usdCadRate || 1);
-      }
+      const val = valueHolding(h, sec, acct, priceEntry, homeCurrency, usdCadRate || 1);
+      const holdingVal = val.homeMarketValue;
 
       totalHoldingsVal += holdingVal;
 

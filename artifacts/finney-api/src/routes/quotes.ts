@@ -1,6 +1,6 @@
 import { Router, type IRouter } from "express";
 import { db, appSettings, priceCache } from "@workspace/db";
-import { inArray } from "drizzle-orm";
+import { desc, inArray } from "drizzle-orm";
 
 const router: IRouter = Router();
 
@@ -105,6 +105,30 @@ async function fetchStooq(symbols: string[], baseUrl: string) {
   return results;
 }
 
+// GET /api/prices/latest — returns only the most recent cached price row per symbol
+router.get("/prices/latest", async (_req, res) => {
+  try {
+    const rows = await db
+      .select()
+      .from(priceCache)
+      .orderBy(desc(priceCache.date), desc(priceCache.fetchedAt));
+
+    const seen = new Set<string>();
+    const latest: typeof rows = [];
+    for (const row of rows) {
+      if (!seen.has(row.symbol)) {
+        seen.add(row.symbol);
+        latest.push(row);
+      }
+    }
+
+    res.json(latest);
+  } catch (err) {
+    console.error("Failed to fetch latest prices:", err);
+    res.status(500).json({ error: (err as Error).message });
+  }
+});
+
 router.get("/quotes", async (req, res) => {
   const raw = (req.query["symbols"] as string | undefined) ?? "";
   const symbols = raw
@@ -125,9 +149,21 @@ router.get("/quotes", async (req, res) => {
     const now = new Date();
     const cacheValidTime = new Date(now.getTime() - 60 * 60 * 1000).toISOString(); // 1 hour
 
-    // 1. Check cache
-    const cachedPrices = await db.select().from(priceCache).where(inArray(priceCache.symbol, symbols));
-    const freshCache = forceRefresh ? [] : cachedPrices.filter(c => c.fetchedAt >= cacheValidTime);
+    // 1. Check cache (deduplicated to latest row per symbol)
+    const cachedPrices = await db
+      .select()
+      .from(priceCache)
+      .where(inArray(priceCache.symbol, symbols))
+      .orderBy(desc(priceCache.date), desc(priceCache.fetchedAt));
+    const latestBySymbol = new Map<string, (typeof cachedPrices)[number]>();
+    for (const c of cachedPrices) {
+      if (!latestBySymbol.has(c.symbol)) {
+        latestBySymbol.set(c.symbol, c);
+      }
+    }
+    const freshCache = forceRefresh
+      ? []
+      : Array.from(latestBySymbol.values()).filter(c => c.fetchedAt >= cacheValidTime);
     const freshSymbols = freshCache.map(c => c.symbol);
 
     const symbolsToFetch = symbols.filter(s => !freshSymbols.includes(s));

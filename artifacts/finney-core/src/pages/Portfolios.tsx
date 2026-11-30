@@ -1,4 +1,5 @@
-import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useAppSettings, useAccountPermissions, usePortfolioPermissions } from '../hooks/useFinanceData';
+import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useAppSettings, useAccountPermissions, usePortfolioPermissions, useFxRate } from '../hooks/useFinanceData';
+import { valueHolding, calculateAccountCash } from '@workspace/finance-logic';
 import { useState, useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, useLocation } from 'wouter';
@@ -52,7 +53,7 @@ export default function Portfolios() {
   const queryClient = useQueryClient();
   const [expandedPortfolios, setExpandedPortfolios] = useState<Set<string>>(new Set());
   const [portfolioDialog, setPortfolioDialog] = useState<{ open: boolean; editing?: Portfolio }>({ open: false });
-  const [usdCadRate, setUsdCadRate] = useState<number | null>(null);
+  const { usdCadRate } = useFxRate();
   const appSettingsQuery = useAppSettings();
 
   const [ownershipTypes, setOwnershipTypes] = useState<string[]>([]);
@@ -119,13 +120,6 @@ export default function Portfolios() {
   const [selectedPortfolios, setSelectedPortfolios] = useState<Set<string>>(new Set());
 
   const homeCurrency = appSettingsQuery.data?.homeCurrency || 'CAD';
-
-  useEffect(() => {
-    fetchQuotes(['USDCAD=X']).then(qs => {
-      const q = qs.find(x => x.symbol === 'USDCAD=X');
-      if (q) setUsdCadRate(q.price);
-    }).catch(() => {});
-  }, []);
   const [selectedAccounts, setSelectedAccounts] = useState<Set<string>>(new Set());
   const [bulkEditAccountsOpen, setBulkEditAccountsOpen] = useState(false);
   const [bulkAccountForm, setBulkAccountForm] = useState<{ type?: Account['type'] | ''; currency?: 'CAD' | 'USD' | ''; portfolioId?: string }>({});
@@ -217,28 +211,18 @@ export default function Portfolios() {
     const rate = usdCadRate || 1;
 
     accHoldings.forEach(h => {
-      const sec = securities.find(s => s.id === h.securityId);
-      const price = sec ? prices.find(p => p.symbol === sec.symbol) : null;
-      const shares = Number(h.shares) || 0;
-      const avgCost = Number(h.averageCost) || 0;
-      const bookVal = (h.bookValue != null && !isNaN(Number(h.bookValue))) ? Number(h.bookValue) : shares * avgCost;
-      let mv = bookVal;
-      let mvCurrency = acc?.currency || 'CAD';
+      const sec = secMap.get(h.securityId);
+      const price = sec ? priceMap.get(sec.symbol) : null;
+      const val = valueHolding(h, sec, acc, price, homeCurrency, rate);
+      const mv = isNaN(val.marketValue) ? 0 : val.marketValue;
 
-      if (price && sec && acc) {
-        mvCurrency = price.currency || sec.currency || acc.currency;
-        mv = shares * price.price;
-      }
-
-      if (isNaN(mv)) mv = 0;
-
-      if (mvCurrency === 'CAD') cadMv += mv;
-      else if (mvCurrency === 'USD') usdMv += mv;
+      if (val.priceCurrency === 'CAD') cadMv += mv;
+      else if (val.priceCurrency === 'USD') usdMv += mv;
     });
 
-    const balances = acc?.balances || {};
-    const cadCash = balances['CAD'] || 0;
-    const usdCash = balances['USD'] || 0;
+    const cash = calculateAccountCash(acc?.balances, homeCurrency, rate);
+    const cadCash = cash.totalCAD;
+    const usdCash = cash.totalUSD;
 
     let totalHomeCurrency = 0;
     if (homeCurrency === 'CAD') {

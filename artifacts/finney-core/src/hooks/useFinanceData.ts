@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiFetch } from "../lib/api";
+import { fetchQuotes } from "../lib/marketData";
 import { useAuth } from "../contexts/AuthContext";
 
 import type { Portfolio, Account, Transaction, Holding, Security, PriceCache, ContributionRecord, ExpenseCategory, LedgerTransaction, LedgerSplit, AutoCategoryRule, DistributionImport, CdsTaxBreakdown, LedgerRecurringTransaction } from "../lib/db";
@@ -106,10 +107,68 @@ export function usePrices() {
   const { user } = useAuth();
   return useQuery({
     queryKey: ["prices"],
-    queryFn: () => apiFetch("/db/priceCache") as Promise<PriceCache[]>,
+    queryFn: () => apiFetch("/prices/latest") as Promise<PriceCache[]>,
     enabled: !!user,
     staleTime: STALE.prices,
   });
+}
+
+/**
+ * Unified USD/CAD FX rate hook shared across all pages.
+ * Immediately returns the cached USDCAD=X rate from priceCache (so there is never
+ * a 1.0 fallback flash or mismatch with Holdings), and refreshes in the background
+ * via /api/quotes while keeping the cached value if the live fetch fails.
+ */
+export function useFxRate() {
+  const { user } = useAuth();
+  const queryClient = useQueryClient();
+  const pricesQuery = usePrices();
+
+  const cachedRate = pricesQuery.data?.find(p => p.symbol === "USDCAD=X")?.price;
+
+  const liveQuery = useQuery({
+    queryKey: ["fxRate", "USDCAD=X"],
+    queryFn: async () => {
+      const qs = await fetchQuotes(["USDCAD=X"]);
+      const q = qs.find(x => x.symbol === "USDCAD=X");
+      if (q && isFinite(q.price) && q.price > 0) {
+        // Sync updated FX rate into ["prices"] cache so all pages stay identical
+        queryClient.setQueryData<PriceCache[]>(["prices"], (prev) => {
+          if (!prev) return prev;
+          const idx = prev.findIndex(p => p.symbol === "USDCAD=X");
+          const updatedEntry: PriceCache = {
+            symbol: "USDCAD=X",
+            price: q.price,
+            currency: "CAD",
+            change: q.change || 0,
+            changePct: q.changePct || 0,
+            fetchedAt: new Date().toISOString(),
+          };
+          if (idx >= 0) {
+            const next = [...prev];
+            next[idx] = { ...next[idx], ...updatedEntry };
+            return next;
+          }
+          return [...prev, updatedEntry];
+        });
+        return q.price;
+      }
+      return null;
+    },
+    enabled: !!user,
+    staleTime: 10 * 60 * 1000, // 10 min
+    retry: 1,
+  });
+
+  const validLive = liveQuery.data && liveQuery.data > 0 ? liveQuery.data : null;
+  const validCached = cachedRate && cachedRate > 0 ? cachedRate : null;
+  const rate = validLive ?? validCached ?? 1;
+
+  return {
+    usdCadRate: rate,
+    hasRate: validLive !== null || validCached !== null,
+    isLoading: pricesQuery.isLoading && liveQuery.isLoading,
+  };
 }
 
 export function useContributions() {

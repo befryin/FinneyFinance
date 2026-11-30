@@ -1,9 +1,9 @@
-import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useTransactionTypes, useAssetCategories, useAppSettings } from '../hooks/useFinanceData';
+import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useTransactionTypes, useAssetCategories, useAppSettings, useFxRate } from '../hooks/useFinanceData';
 import { useState, useMemo, useEffect, Fragment, useRef } from 'react';
 import { db } from '@/lib/db';
 import { formatCurrency, formatPercent } from '@/lib/csvUtils';
 import { fetchQuotes } from '@/lib/marketData';
-import { calculateModifiedDietz, calculateDollarGainLoss, calculateRealizedGainsPerSell, buildXirrFlows, xirr, computeAllLots, formatHoldingPeriod } from '@workspace/finance-logic';
+import { calculateModifiedDietz, calculateDollarGainLoss, calculateRealizedGainsPerSell, buildXirrFlows, xirr, computeAllLots, formatHoldingPeriod, valueHolding, calculateAccountCash, convertCurrency } from '@workspace/finance-logic';
 import {
   PieChart, Pie, Cell, Tooltip, Legend, ResponsiveContainer,
   BarChart, Bar, XAxis, YAxis, CartesianGrid, LineChart, Line,
@@ -60,15 +60,7 @@ export default function Reports() {
   const assetCategories = useAssetCategories().data || [];
   const homeCurrency = useAppSettings().data?.homeCurrency || 'CAD';
 
-  const [usdCadRate, setUsdCadRate] = useState<number | null>(null);
-
-  // Fetch USD/CAD rate once on mount
-  useEffect(() => {
-    fetchQuotes(['USDCAD=X']).then(qs => {
-      const q = qs.find(x => x.symbol === 'USDCAD=X');
-      if (q) setUsdCadRate(q.price);
-    }).catch(() => {});
-  }, []);
+  const { usdCadRate } = useFxRate();
 
   const normalizedTransactions = useMemo(() => {
     const acctMap = new Map((accounts || []).map(a => [a.id, a]));
@@ -158,32 +150,16 @@ export default function Reports() {
       const sec = securityMap.get(h.securityId);
       const acct = accountMap.get(h.accountId);
       const price = sec ? priceMap.get(sec.symbol) : null;
-      const rate = usdCadRate || 1;
-      
-      const shares = Number(h.shares) || 0;
-      const avgCost = Number(h.averageCost) || 0;
-      const rawBookVal = (h.bookValue !== null && h.bookValue !== undefined && !isNaN(Number(h.bookValue))) ? Number(h.bookValue) : (shares * avgCost);
-      const bookCcy = sec?.currency || acct?.currency || 'CAD';
-
-      // Convert book value to homeCurrency
-      let baseBook = rawBookVal;
-      if (homeCurrency === 'CAD' && bookCcy === 'USD') baseBook *= rate;
-      else if (homeCurrency === 'USD' && bookCcy === 'CAD') baseBook /= rate;
-
-      // Market value
-      const priceCcy = price?.currency || sec?.currency || acct?.currency || 'CAD';
-      let rawMarketValue = shares * (price?.price || 0);
-      let baseMarket = rawMarketValue;
-      if (homeCurrency === 'CAD' && priceCcy === 'USD') baseMarket *= rate;
-      else if (homeCurrency === 'USD' && priceCcy === 'CAD') baseMarket /= rate;
-
-      if (!price || price.price <= 0) {
-        baseMarket = baseBook;
-      }
-      
-      let marketValue = rawMarketValue > 0 ? rawMarketValue : rawBookVal;
-      
-      return { ...h, sec, price, bookVal: rawBookVal, marketValue, baseBook, baseMarket };
+      const val = valueHolding(h, sec, acct, price, homeCurrency, usdCadRate || 1);
+      return {
+        ...h,
+        sec,
+        price,
+        bookVal: val.bookValue,
+        marketValue: val.marketValue,
+        baseBook: val.homeBookValue,
+        baseMarket: val.homeMarketValue,
+      };
     });
 
   const lastSecurityFilterRef = useRef(securityFilter);
@@ -276,11 +252,15 @@ export default function Reports() {
   const txByMonth = new Map<string, number>();
   for (const t of filteredTx) {
     const month = t.date.substring(0, 7);
-    if (t.type === 'Buy') runningValue += t.baseAmount;
-    else if (t.type === 'Sell') runningValue -= t.baseAmount;
-    else if (t.type === 'Contribution') runningValue += t.baseAmount;
-    else if (t.type === 'Withdrawal') runningValue -= t.baseAmount;
-    else if (t.type === 'Reinvested Dividend') runningValue += t.baseAmount;
+    if (securityFilter === 'all') {
+      // Portfolio-level net invested capital: track external cash flows only (avoid double-counting Buy + Contribution)
+      if (t.type === 'Contribution' || t.type === 'Transfer In') runningValue += Math.abs(t.baseAmount);
+      else if (t.type === 'Withdrawal' || t.type === 'Transfer Out') runningValue -= Math.abs(t.baseAmount);
+    } else {
+      // Security-level net invested capital
+      if (t.type === 'Buy' || t.type === 'Reinvested Dividend') runningValue += Math.abs(t.baseAmount);
+      else if (t.type === 'Sell') runningValue -= Math.abs(t.baseAmount);
+    }
     txByMonth.set(month, runningValue);
   }
 
@@ -396,7 +376,7 @@ export default function Reports() {
         const cur = startShares.get(t.securityId) || 0;
         if (t.type === 'Buy' || t.type === 'Reinvested Dividend') startShares.set(t.securityId, cur + (t.shares || 0));
         else if (t.type === 'Sell') startShares.set(t.securityId, cur - Math.abs(t.shares || 0));
-        else if (t.type === 'Stock Split' && t.splitRatio) startShares.set(t.securityId, cur / t.splitRatio);
+        else if (t.type === 'Stock Split' && t.splitRatio) startShares.set(t.securityId, cur * t.splitRatio);
       }
       
       const ccy = (t.currency || acctMap.get(t.accountId)?.currency || 'USD').toUpperCase();
@@ -462,7 +442,7 @@ export default function Reports() {
   }, [filteredTx, startDate, securityFilter, securityMap, priceMap, usdCadRate, homeCurrency, typeMap, acctMap]);
 
   const endValue = useMemo(() => {
-    if (securityFilter === 'all') return totalMkt;
+    if (securityFilter === 'all') return totalPortfolioValue;
     
     // Find current price in homeCurrency
     const h = holdingDetails.find(x => x.securityId === securityFilter);
@@ -505,7 +485,7 @@ export default function Reports() {
     shares = Math.max(0, shares);
     
     return shares * currentPrice;
-  }, [securityFilter, endDate, filteredTx, holdingDetails, securityMap, priceMap, homeCurrency, usdCadRate, accountMap, totalMkt]);
+  }, [securityFilter, endDate, filteredTx, holdingDetails, securityMap, priceMap, homeCurrency, usdCadRate, accountMap, totalPortfolioValue]);
 
   const mdietzTx = useMemo(() => {
     const txs = securityFilter === 'all' ? portTx : portTx.map(t => {
@@ -586,18 +566,19 @@ export default function Reports() {
       return totalMkt - totalBook;
     }
     
-    // For a specific security, calculate total return (capital gain + realized gain + dividend income)
+    // For a specific security, calculate total return (capital gain + realized gain + cash dividend income)
+    // Exclude Reinvested Dividend from both buys and cash income so DRIPs don't inflate out-of-pocket capital
     let buys = 0;
     let sells = 0;
     let income = 0;
     for (const t of filteredTx) {
-      if (t.type === 'Buy' || t.type === 'Reinvested Dividend') {
+      if (t.type === 'Buy') {
         buys += t.baseAmount;
       }
       if (t.type === 'Sell') {
         sells += t.baseAmount;
       }
-      if (INCOME_TYPES.includes(t.type) || t.type === 'Dividend' || t.type === 'Interest' || t.type === 'Reinvested Dividend') {
+      if (INCOME_TYPES.includes(t.type) || t.type === 'Dividend' || t.type === 'Interest') {
         income += t.baseAmount;
       }
     }
@@ -610,7 +591,7 @@ export default function Reports() {
     }
     let buys = 0;
     for (const t of filteredTx) {
-      if (t.type === 'Buy' || t.type === 'Reinvested Dividend') {
+      if (t.type === 'Buy') {
         buys += t.baseAmount;
       }
     }

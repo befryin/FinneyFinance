@@ -8,7 +8,7 @@
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node --import tsx test/balances.test.ts"
+    "test": "node test/valuation.test.mjs && node test/returns.test.mjs && node test/deduplication.test.mjs && node --import tsx test/balances.test.ts"
   },
   "dependencies": {},
   "devDependencies": {

@@ -7,6 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { TrendingUp, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+import { convertCurrency } from '@workspace/finance-logic';
 
 type SeriesPoint = { date: string; close: number };
 type ChartApiResponse = { series: Record<string, SeriesPoint[]> };
@@ -14,6 +15,7 @@ type ChartApiResponse = { series: Record<string, SeriesPoint[]> };
 export interface Position {
   symbol: string;
   shares: number;
+  currency?: string;
 }
 
 export interface AllocationItem {
@@ -25,6 +27,8 @@ interface Props {
   positions: Position[];
   cashTotal: number;
   allocationData?: AllocationItem[];
+  homeCurrency?: string;
+  fallbackFxRate?: number;
 }
 
 type PeriodKey = '1mo' | '3mo' | '6mo' | '1y' | '3y' | '5y' | '10y' | '20y';
@@ -53,7 +57,7 @@ function getIntervalForPeriod(p: PeriodKey): '1d' | '1wk' | '1mo' {
   return '1mo';
 }
 
-export function BenchmarkChart({ positions, cashTotal, allocationData }: Props) {
+export function BenchmarkChart({ positions, cashTotal, allocationData, homeCurrency = 'CAD', fallbackFxRate = 1 }: Props) {
   const [period, setPeriod] = useState<PeriodKey>('1y');
   const [chartRows, setChartRows] = useState<Array<Record<string, number | string>>>([]);
   const [loading, setLoading] = useState(false);
@@ -68,7 +72,7 @@ export function BenchmarkChart({ positions, cashTotal, allocationData }: Props) 
 
     async function load() {
       const symbols = [...new Set(positions.map(p => p.symbol).filter(Boolean))];
-      const allSymbols = [...new Set([...BENCH_SYMBOLS, ...symbols])];
+      const allSymbols = [...new Set([...BENCH_SYMBOLS, ...symbols, 'USDCAD=X'])];
 
       setLoading(true);
       try {
@@ -97,12 +101,17 @@ export function BenchmarkChart({ positions, cashTotal, allocationData }: Props) 
         }
         const dates = baseSeries.map(d => d.date);
 
-        // Portfolio value at each date
+        // Portfolio value at each date (FX-converted to homeCurrency)
+        const fxSeries = series['USDCAD=X'] ?? [];
         const portValues = dates.map(date => {
+          const fxRate = closestClose(fxSeries, date) ?? fallbackFxRate;
           let v = cashTotal;
           for (const pos of positions) {
             const c = closestClose(series[pos.symbol] ?? [], date);
-            if (c !== null) v += pos.shares * c;
+            if (c !== null) {
+              const posCcy = pos.currency || (pos.symbol.endsWith('.TO') || pos.symbol.endsWith('.V') || pos.symbol.endsWith('.NE') ? 'CAD' : 'USD');
+              v += convertCurrency(pos.shares * c, posCcy, homeCurrency, fxRate);
+            }
           }
           return v;
         });
@@ -203,7 +212,7 @@ export function BenchmarkChart({ positions, cashTotal, allocationData }: Props) 
 
     void load();
     return () => ctrl.abort();
-  }, [period, positions, cashTotal, allocationData, refreshKey]);
+  }, [period, positions, cashTotal, allocationData, homeCurrency, fallbackFxRate, refreshKey]);
 
   const periodLabels: Record<PeriodKey, string> = {
     '1mo': '1M',

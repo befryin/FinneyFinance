@@ -13,7 +13,9 @@ import {
   useRules,
   useDistributionImports,
   useAppSettings,
+  useFxRate,
 } from "../hooks/useFinanceData";
+import { valueHolding, calculateAccountCash, convertCurrency } from "@workspace/finance-logic";
 import { SearchableSelect } from "@/components/SearchableSelect";
 import QueryErrorState from "@/components/QueryErrorState";
 import { useState, useMemo, useEffect, Fragment } from "react";
@@ -243,7 +245,7 @@ export default function OverviewDashboard() {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isRefreshingPrices, setIsRefreshingPrices] = useState(false);
 
-  const [usdCadRate, setUsdCadRate] = useState<number | null>(null);
+  const { usdCadRate } = useFxRate();
 
   // Phase 3: Interactive scrub and donut telemetry
   const [scrubbedNetWorth, setScrubbedNetWorth] = useState<ScrubPoint | null>(
@@ -263,12 +265,10 @@ export default function OverviewDashboard() {
       const allSecs = securities || [];
       await refreshAllPrices(allHoldings, allSecs, true);
 
-      // Also refresh FX rate
-      const qs = await fetchQuotes(["USDCAD=X"], true);
-      const q = qs.find((x) => x.symbol === "USDCAD=X");
-      if (q) setUsdCadRate(q.price);
-
-      await queryClient.invalidateQueries({ queryKey: ["prices"] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["prices"] }),
+        queryClient.invalidateQueries({ queryKey: ["fxRate"] }),
+      ]);
       toast({ title: "Prices refreshed successfully!" });
     } catch (e: any) {
       console.error("Failed to refresh prices:", e);
@@ -581,15 +581,6 @@ export default function OverviewDashboard() {
       });
   }, [investmentSymbols]);
 
-  useEffect(() => {
-    fetchQuotes(["USDCAD=X"])
-      .then((qs) => {
-        const q = qs.find((x) => x.symbol === "USDCAD=X");
-        if (q) setUsdCadRate(q.price);
-      })
-      .catch(() => {});
-  }, []);
-
   // Compute date ranges
   const dateRange = useMemo(() => {
     const now = new Date();
@@ -638,15 +629,7 @@ export default function OverviewDashboard() {
 
     for (const acc of accMap.values()) {
       if (!isAccIncluded(acc.id)) continue;
-      if (acc.balances) {
-        if (homeCurrency === "CAD") {
-          cashTotal +=
-            (acc.balances["CAD"] || 0) + (acc.balances["USD"] || 0) * rate;
-        } else {
-          cashTotal +=
-            (acc.balances["USD"] || 0) + (acc.balances["CAD"] || 0) / rate;
-        }
-      }
+      cashTotal += calculateAccountCash(acc.balances, homeCurrency, rate).totalHome;
     }
 
     const activeHoldings = (holdings || []).filter(
@@ -657,33 +640,8 @@ export default function OverviewDashboard() {
       const sec = securityMap.get(h.securityId);
       const price = sec ? priceMap.get(sec.symbol) : null;
       const acct = accMap.get(h.accountId);
-
-      const shares = Number(h.shares) || 0;
-      const avgCost = Number(h.averageCost) || 0;
-      const bookVal =
-        h.bookValue != null && !isNaN(Number(h.bookValue))
-          ? Number(h.bookValue)
-          : shares * avgCost;
-
-      const bookCcy = sec?.currency || acct?.currency || "CAD";
-      let homeBookValue = bookVal;
-      if (homeCurrency === "CAD" && bookCcy === "USD") homeBookValue *= rate;
-      else if (homeCurrency === "USD" && bookCcy === "CAD")
-        homeBookValue /= rate;
-
-      let homeMarketValue = homeBookValue;
-      if (price && sec && acct && price.price > 0) {
-        const priceCcy =
-          price.currency || sec.currency || acct.currency || "CAD";
-        let rawMV = shares * price.price;
-        homeMarketValue = rawMV;
-        if (homeCurrency === "CAD" && priceCcy === "USD")
-          homeMarketValue *= rate;
-        else if (homeCurrency === "USD" && priceCcy === "CAD")
-          homeMarketValue /= rate;
-      }
-
-      totalMarketValue += isNaN(homeMarketValue) ? 0 : homeMarketValue;
+      const val = valueHolding(h, sec, acct, price, homeCurrency, rate);
+      totalMarketValue += isNaN(val.homeMarketValue) ? 0 : val.homeMarketValue;
     }
 
     return {
@@ -707,16 +665,7 @@ export default function OverviewDashboard() {
     const portfolioMap = new Map((portfolios || []).map((p) => [p.id, p]));
 
     const computeAccountRow = (acc: (typeof investmentAccounts)[0]) => {
-      let cashHome = 0;
-      if (acc.balances) {
-        if (homeCurrency === "CAD") {
-          cashHome =
-            (acc.balances["CAD"] || 0) + (acc.balances["USD"] || 0) * rate;
-        } else {
-          cashHome =
-            (acc.balances["USD"] || 0) + (acc.balances["CAD"] || 0) / rate;
-        }
-      }
+      const cashHome = calculateAccountCash(acc.balances, homeCurrency, rate).totalHome;
 
       let holdingsBookHome = 0;
       let holdingsMarketHome = 0;
@@ -727,40 +676,10 @@ export default function OverviewDashboard() {
       for (const h of accHoldings) {
         const sec = securityMap.get(h.securityId);
         const price = sec ? priceMap.get(sec.symbol) : null;
-        const shares = Number(h.shares) || 0;
-        const avgCost = Number(h.averageCost) || 0;
-        const bookVal =
-          h.bookValue != null && !isNaN(Number(h.bookValue))
-            ? Number(h.bookValue)
-            : shares * avgCost;
-
-        const bookCcy = sec?.currency || acc.currency || "CAD";
-        let homeBookValue = bookVal;
-        if (homeCurrency === "CAD" && bookCcy === "USD") homeBookValue *= rate;
-        else if (homeCurrency === "USD" && bookCcy === "CAD")
-          homeBookValue /= rate;
-        holdingsBookHome += homeBookValue;
-
-        let homeMarketValue = homeBookValue;
-        if (price && sec && price.price > 0) {
-          const priceCcy =
-            price.currency || sec.currency || acc.currency || "CAD";
-          let rawMV = shares * price.price;
-          homeMarketValue = rawMV;
-          if (homeCurrency === "CAD" && priceCcy === "USD")
-            homeMarketValue *= rate;
-          else if (homeCurrency === "USD" && priceCcy === "CAD")
-            homeMarketValue /= rate;
-
-          let rawDayChange = shares * (price.change || 0);
-          let homeDayChange = rawDayChange;
-          if (homeCurrency === "CAD" && priceCcy === "USD")
-            homeDayChange *= rate;
-          else if (homeCurrency === "USD" && priceCcy === "CAD")
-            homeDayChange /= rate;
-          todayChangeHome += homeDayChange;
-        }
-        holdingsMarketHome += homeMarketValue;
+        const val = valueHolding(h, sec, acc, price, homeCurrency, rate);
+        holdingsBookHome += val.homeBookValue;
+        holdingsMarketHome += val.homeMarketValue;
+        todayChangeHome += val.homeDayChange;
       }
 
       const currentMarketValue = holdingsMarketHome + cashHome;

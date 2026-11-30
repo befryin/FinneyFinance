@@ -1,4 +1,4 @@
-import { Holding, Transaction } from './types';
+import type { Transaction } from './types';
 
 export function calculateModifiedDietz(
   transactions: Transaction[],
@@ -14,27 +14,35 @@ export function calculateModifiedDietz(
   const end = new Date(endDate).getTime();
   const totalDays = (end - start) / (1000 * 60 * 60 * 24);
 
-  if (totalDays <= 0) return 0;
+  if (!isFinite(totalDays) || totalDays <= 0) return 0;
 
   for (const t of transactions) {
+    const tDate = new Date(t.date).getTime();
+    if (!isFinite(tDate) || tDate < start || tDate > end) continue;
+
     const type = (t.type || '').toLowerCase().trim();
-    if (type === 'contribution' || type === 'transfer in' || type === 'deposit' || type === 'cash') {
-      netCashFlows += t.amount;
-      const tDate = new Date(t.date).getTime();
-      const weight = Math.max(0, (end - tDate) / (1000 * 60 * 60 * 24)) / totalDays;
-      timeWeightedCashFlows += t.amount * weight;
+    const rawAmt = Number(t.amount) || 0;
+    let cf = 0;
+
+    if (type === 'contribution' || type === 'transfer in' || type === 'deposit') {
+      cf = Math.abs(rawAmt);
     } else if (type === 'withdrawal' || type === 'transfer out') {
-      netCashFlows -= t.amount;
-      const tDate = new Date(t.date).getTime();
-      const weight = Math.max(0, (end - tDate) / (1000 * 60 * 60 * 24)) / totalDays;
-      timeWeightedCashFlows -= t.amount * weight;
+      cf = -Math.abs(rawAmt);
+    } else if (type === 'cash') {
+      cf = rawAmt;
+    } else {
+      continue;
     }
+
+    const weight = Math.min(1, Math.max(0, (end - tDate) / (1000 * 60 * 60 * 24) / totalDays));
+    netCashFlows += cf;
+    timeWeightedCashFlows += cf * weight;
   }
 
   const adjustedStart = startValue + timeWeightedCashFlows;
-  if (adjustedStart === 0) {
-    if (netCashFlows !== 0) {
-      return ((endValue - startValue - netCashFlows) / netCashFlows) * 100;
+  if (Math.abs(adjustedStart) < 1e-9) {
+    if (Math.abs(netCashFlows) > 1e-9) {
+      return ((endValue - startValue - netCashFlows) / Math.abs(netCashFlows)) * 100;
     }
     return 0;
   }
@@ -52,28 +60,77 @@ export function calculateTWR(periodReturns: number[]): number {
 }
 
 export function xirr(flows: Array<{ date: Date; amount: number }>, guess = 0.1): number | null {
-  if (flows.length < 2) return null;
-  const t0 = flows[0]!.date.getTime();
+  const validFlows = flows.filter(f => isFinite(f.amount) && f.amount !== 0 && isFinite(f.date.getTime()));
+  if (validFlows.length < 2) return null;
+
+  const hasPositive = validFlows.some(f => f.amount > 0);
+  const hasNegative = validFlows.some(f => f.amount < 0);
+  if (!hasPositive || !hasNegative) return null;
+
+  const sorted = [...validFlows].sort((a, b) => a.date.getTime() - b.date.getTime());
+  const t0 = sorted[0]!.date.getTime();
+  const totalAbsFlow = sorted.reduce((s, f) => s + Math.abs(f.amount), 0);
+  const npvTol = Math.max(1e-4, 1e-6 * totalAbsFlow);
+
   const years = (d: Date) => (d.getTime() - t0) / (1000 * 60 * 60 * 24 * 365.25);
   const npv = (rate: number) =>
-    flows.reduce((s, f) => s + f.amount / Math.pow(1 + rate, years(f.date)), 0);
+    sorted.reduce((s, f) => s + f.amount / Math.pow(1 + rate, years(f.date)), 0);
   const dnpv = (rate: number) =>
-    flows.reduce((s, f) => {
+    sorted.reduce((s, f) => {
       const t = years(f.date);
       return s - (t * f.amount) / Math.pow(1 + rate, t + 1);
     }, 0);
 
-  let rate = guess;
-  for (let i = 0; i < 100; i++) {
-    const v = npv(rate);
-    const d = dnpv(rate);
-    if (Math.abs(d) < 1e-12) break;
-    const next = rate - v / d;
-    if (Math.abs(next - rate) < 1e-7) return next;
-    rate = next;
-    if (rate < -0.999) rate = -0.999;
+  // 1. Try Newton-Raphson across multiple starting guesses
+  const guesses = Array.from(new Set([guess, 0.0, 0.25, -0.25, 0.5, -0.5]));
+  for (const g of guesses) {
+    let rate = g;
+    for (let i = 0; i < 100; i++) {
+      const v = npv(rate);
+      if (!isFinite(v)) break;
+      if (Math.abs(v) <= npvTol) return rate;
+      const d = dnpv(rate);
+      if (!isFinite(d) || Math.abs(d) < 1e-12) break;
+      const next = rate - v / d;
+      if (!isFinite(next)) break;
+      if (Math.abs(next - rate) < 1e-7 && Math.abs(npv(next)) <= npvTol * 10) {
+        return next;
+      }
+      rate = Math.min(100, Math.max(-0.9999, next));
+    }
+    if (isFinite(rate) && Math.abs(npv(rate)) <= npvTol) {
+      return rate;
+    }
   }
-  return Math.abs(npv(rate)) < 1 ? rate : null;
+
+  // 2. Bracketed bisection fallback for steep/multi-flow cash streams
+  const grid = [-0.999, -0.95, -0.8, -0.5, -0.2, 0.0, 0.1, 0.3, 0.6, 1.0, 2.0, 5.0, 10.0];
+  for (let i = 0; i < grid.length - 1; i++) {
+    let lo = grid[i]!;
+    let hi = grid[i + 1]!;
+    let fLo = npv(lo);
+    let fHi = npv(hi);
+    if (!isFinite(fLo) || !isFinite(fHi)) continue;
+    if (Math.abs(fLo) <= npvTol) return lo;
+    if (Math.abs(fHi) <= npvTol) return hi;
+    if (fLo * fHi < 0) {
+      for (let iter = 0; iter < 100; iter++) {
+        const mid = (lo + hi) / 2;
+        const fMid = npv(mid);
+        if (!isFinite(fMid)) break;
+        if (Math.abs(fMid) <= npvTol || (hi - lo) < 1e-8) return mid;
+        if (fLo * fMid < 0) {
+          hi = mid;
+          fHi = fMid;
+        } else {
+          lo = mid;
+          fLo = fMid;
+        }
+      }
+    }
+  }
+
+  return null;
 }
 
 export function buildXirrFlows(
@@ -85,19 +142,26 @@ export function buildXirrFlows(
 
   for (const t of transactions) {
     const type = (t.type || '').toLowerCase().trim();
+    const rawAmt = Number(t.amount) || 0;
+    if (rawAmt === 0) continue;
+
     if (isSecurityLevel) {
-      if (type === 'buy' || type === 'contribution' || type === 'transfer in' || type === 'deposit' || type === 'cash') {
-        flows.push({ date: new Date(t.date), amount: -Math.abs(t.amount) });
+      if (type === 'buy' || type === 'contribution' || type === 'transfer in' || type === 'deposit') {
+        flows.push({ date: new Date(t.date), amount: -Math.abs(rawAmt) });
+      } else if (type === 'cash') {
+        flows.push({ date: new Date(t.date), amount: -rawAmt });
       } else if (type === 'sell' || type === 'withdrawal' || type === 'transfer out') {
-        flows.push({ date: new Date(t.date), amount: Math.abs(t.amount) });
+        flows.push({ date: new Date(t.date), amount: Math.abs(rawAmt) });
       } else if (type === 'dividend' || type === 'interest' || type === 'distribution' || type === 'return of capital' || type === 'capital gain distribution') {
-        flows.push({ date: new Date(t.date), amount: Math.abs(t.amount) });
+        flows.push({ date: new Date(t.date), amount: Math.abs(rawAmt) });
       }
     } else {
-      if (type === 'contribution' || type === 'transfer in' || type === 'deposit' || type === 'cash') {
-        flows.push({ date: new Date(t.date), amount: -Math.abs(t.amount) });
+      if (type === 'contribution' || type === 'transfer in' || type === 'deposit') {
+        flows.push({ date: new Date(t.date), amount: -Math.abs(rawAmt) });
+      } else if (type === 'cash') {
+        flows.push({ date: new Date(t.date), amount: -rawAmt });
       } else if (type === 'withdrawal' || type === 'transfer out') {
-        flows.push({ date: new Date(t.date), amount: Math.abs(t.amount) });
+        flows.push({ date: new Date(t.date), amount: Math.abs(rawAmt) });
       }
     }
   }
@@ -139,10 +203,15 @@ export function buildXirrFlowsForPeriod(
     if (tMs < startMs || tMs > now) continue;
 
     const type = (t.type || '').toLowerCase().trim();
-    if (type === 'contribution' || type === 'transfer in' || type === 'deposit' || type === 'cash') {
-      flows.push({ date: new Date(t.date), amount: -Math.abs(t.amount) });
+    const rawAmt = Number(t.amount) || 0;
+    if (rawAmt === 0) continue;
+
+    if (type === 'contribution' || type === 'transfer in' || type === 'deposit') {
+      flows.push({ date: new Date(t.date), amount: -Math.abs(rawAmt) });
+    } else if (type === 'cash') {
+      flows.push({ date: new Date(t.date), amount: -rawAmt });
     } else if (type === 'withdrawal' || type === 'transfer out') {
-      flows.push({ date: new Date(t.date), amount: Math.abs(t.amount) });
+      flows.push({ date: new Date(t.date), amount: Math.abs(rawAmt) });
     }
     // Buy/Sell/Dividends are internal to the portfolio — they don't represent
     // external cash flows for a portfolio-level XIRR
@@ -172,4 +241,3 @@ export function calculateUnrealizedGain(holding: { shares: number, averageCost: 
   const gainPercent = bookValue > 0 ? (gain / bookValue) * 100 : 0;
   return { gain, gainPercent };
 }
-

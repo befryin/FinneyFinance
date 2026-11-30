@@ -6,3 +6,4 @@ export * from "./tax";
 export * from "./returns";
 export * from "./corporateTax";
 export * from "./deduplication";
+export * from "./valuation";

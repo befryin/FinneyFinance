@@ -1,11 +1,11 @@
-import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useAssetCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useAppSettings } from '../hooks/useFinanceData';
+import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useAssetCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useAppSettings, useFxRate } from '../hooks/useFinanceData';
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import QueryErrorState from '@/components/QueryErrorState';
 import { useAuth } from '../contexts/AuthContext';
 import { useRefreshTimer } from '../hooks/useRefreshTimer';
 import { db } from '@/lib/db';
 import { formatCurrency, formatPercent } from '@/lib/csvUtils';
-import { calculateDollarGainLoss, buildXirrFlows, buildXirrFlowsForPeriod, xirr } from '@workspace/finance-logic';
+import { calculateDollarGainLoss, buildXirrFlows, buildXirrFlowsForPeriod, xirr, valueHolding, calculateAccountCash, convertCurrency } from '@workspace/finance-logic';
 import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer, Legend } from 'recharts';
 import { TrendingUp, TrendingDown, RefreshCw, Calendar, ArrowRightLeft, Eye, EyeOff, Hash, AlertTriangle, ChevronDown, Clock } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -49,7 +49,7 @@ export default function Dashboard() {
   const toggleBlur = toggleMasking;
 
   // FX state
-  const [usdCadRate, setUsdCadRate] = useState<number | null>(null);
+  const { usdCadRate, hasRate: hasFxRate } = useFxRate();
   const [fxAmount, setFxAmount] = useState('');
   const [fxDirection, setFxDirection] = useState<'CAD_TO_USD' | 'USD_TO_CAD'>('CAD_TO_USD');
 
@@ -84,14 +84,6 @@ export default function Dashboard() {
   const isLoading = portfoliosQuery.isLoading || accountsQuery.isLoading || holdingsQuery.isLoading || securitiesQuery.isLoading || assetCategoriesQuery.isLoading || pricesQuery.isLoading || allTransactionsQuery.isLoading;
 
   // Pre-compute basic totals and balances
-
-  // Fetch USD/CAD rate once on mount
-  useEffect(() => {
-    fetchQuotes(['USDCAD=X']).then(qs => {
-      const q = qs.find(x => x.symbol === 'USDCAD=X');
-      if (q) setUsdCadRate(q.price);
-    }).catch(() => {});
-  }, []);
 
   const priceMap = useMemo(() => new Map((prices || []).map(p => [p.symbol, p])), [prices]);
   const securityMap = useMemo(() => new Map((securities || []).map(s => [s.id, s])), [securities]);
@@ -143,55 +135,22 @@ export default function Dashboard() {
       const sec = securityMap.get(h.securityId);
       const acct = accountMap.get(h.accountId);
       const price = sec ? priceMap.get(sec.symbol) : null;
-      
-      const shares = Number(h.shares) || 0;
-      const avgCost = Number(h.averageCost) || 0;
-      const bookVal = (h.bookValue !== null && h.bookValue !== undefined && !isNaN(Number(h.bookValue))) ? Number(h.bookValue) : (shares * avgCost);
-      const bookCcy = sec?.currency || acct?.currency || 'CAD';
+      const val = valueHolding(h, sec, acct, price, homeCurrency, rate);
 
-      let homeBookValue = bookVal;
-      if (homeCurrency === 'CAD' && bookCcy === 'USD') homeBookValue *= rate;
-      else if (homeCurrency === 'USD' && bookCcy === 'CAD') homeBookValue /= rate;
+      bookValSum += val.homeBookValue;
+      marketValSum += val.homeMarketValue;
+      dayChangeSum += val.homeDayChange;
 
-      let homeMarketValue = homeBookValue;
-      let dayChange = 0;
-      let dayChangePct = 0;
-      
-      if (price && sec && acct && price.price > 0) {
-        const priceCcy = price.currency || sec.currency || acct.currency || 'CAD';
-        let rawMarketValue = shares * price.price;
-        let rawDayChange = shares * (price.change || 0);
-        
-        homeMarketValue = rawMarketValue;
-        dayChange = rawDayChange;
-        if (homeCurrency === 'CAD' && priceCcy === 'USD') {
-          homeMarketValue *= rate;
-          dayChange *= rate;
-        } else if (homeCurrency === 'USD' && priceCcy === 'CAD') {
-          homeMarketValue /= rate;
-          dayChange /= rate;
-        }
-
-        if (price.change != null && !isNaN(price.change)) {
-          const prevPrice = price.price - price.change;
-          if (prevPrice > 0) {
-            dayChangePct = (price.change / prevPrice) * 100;
-          }
-        } else if (price.changePct != null && !isNaN(price.changePct)) {
-          dayChangePct = Math.abs(price.changePct) <= 1 && price.changePct !== 0
-            ? price.changePct * 100
-            : price.changePct;
-        }
-      }
-      
-      const gain = homeMarketValue - homeBookValue;
-      const gainPct = homeBookValue > 0 ? (gain / homeBookValue) * 100 : 0;
-      
-      bookValSum += homeBookValue;
-      marketValSum += homeMarketValue;
-      dayChangeSum += dayChange;
-      
-      return { ...h, sec, price, marketValue: homeMarketValue, gain, gainPct, dayChange, dayChangePct };
+      return {
+        ...h,
+        sec,
+        price,
+        marketValue: val.homeMarketValue,
+        gain: val.gain,
+        gainPct: val.gainPct,
+        dayChange: val.homeDayChange,
+        dayChangePct: val.dayChangePct,
+      };
     });
 
     return {
@@ -203,22 +162,16 @@ export default function Dashboard() {
   }, [filteredHoldings, securityMap, accountMap, priceMap, usdCadRate, homeCurrency]);
 
   const { cashTotal, cashTotalCAD, cashTotalUSD } = useMemo(() => {
+    let cashTotal = 0;
     let cashTotalCAD = 0;
     let cashTotalUSD = 0;
+    const rate = usdCadRate || 1;
     filteredAccounts.forEach(a => {
-      if (a.balances) {
-        cashTotalCAD += (a.balances['CAD'] || 0);
-        cashTotalUSD += (a.balances['USD'] || 0);
-      }
+      const cash = calculateAccountCash(a.balances, homeCurrency, rate);
+      cashTotal += cash.totalHome;
+      cashTotalCAD += cash.totalCAD;
+      cashTotalUSD += cash.totalUSD;
     });
-    
-    let cashTotal = 0;
-    if (homeCurrency === 'CAD') {
-      cashTotal = cashTotalCAD + cashTotalUSD * (usdCadRate || 1);
-    } else {
-      cashTotal = cashTotalUSD + cashTotalCAD / (usdCadRate || 1);
-    }
-
     return { cashTotal, cashTotalCAD, cashTotalUSD };
   }, [filteredAccounts, homeCurrency, usdCadRate]);
 
@@ -229,20 +182,34 @@ export default function Dashboard() {
     return { totalGain: dollar, totalGainPct: percent };
   }, [totalBookValue, totalMarketValue]);
 
-  // Money-Weighted Return (XIRR)
+  // Money-Weighted Return (XIRR) — convert transaction amounts to homeCurrency first
   const filteredTx = useMemo(() => {
     return (allTransactions || []).filter(t => filteredAccountIds.has(t.accountId));
   }, [allTransactions, filteredAccountIds]);
 
-  const xirrFlows = useMemo(() => buildXirrFlows(filteredTx, totalPortfolioValue), [filteredTx, totalPortfolioValue]);
+  const homeCurrencyTx = useMemo(() => {
+    const rate = usdCadRate || 1;
+    return filteredTx.map(tx => {
+      const acctCcy = accountMap.get(tx.accountId)?.currency || 'CAD';
+      const txCcy = tx.currency || acctCcy;
+      const convertedAmount = convertCurrency(tx.amount || 0, txCcy, homeCurrency, rate);
+      return { ...tx, amount: convertedAmount };
+    });
+  }, [filteredTx, accountMap, homeCurrency, usdCadRate]);
+
+  const xirrFlows = useMemo(() => buildXirrFlows(homeCurrencyTx, totalPortfolioValue), [homeCurrencyTx, totalPortfolioValue]);
   const mwr = useMemo(() => xirr(xirrFlows), [xirrFlows]);
 
   // Stable positions array for BenchmarkChart (avoids re-render loops)
   const positions = useMemo(() =>
     holdingDetails
       .filter(h => h.sec?.symbol && h.shares > 0)
-      .map(h => ({ symbol: h.sec!.symbol, shares: h.shares })),
-    [holdingDetails]
+      .map(h => ({
+        symbol: h.sec!.symbol,
+        shares: h.shares,
+        currency: (h.price?.currency || h.sec?.currency || accountMap.get(h.accountId)?.currency || 'CAD').toUpperCase(),
+      })),
+    [holdingDetails, accountMap]
   );
 
   const todayChangePct = useMemo(() => {
@@ -343,12 +310,10 @@ export default function Dashboard() {
       const allHoldings = await db.holdings.toArray();
       const allSecs = await db.securities.toArray();
       await refreshAllPrices(allHoldings, allSecs, true);
-      // Also refresh FX rate
-      const qs = await fetchQuotes(['USDCAD=X'], true);
-      const q = qs.find(x => x.symbol === 'USDCAD=X');
-      if (q) setUsdCadRate(q.price);
-      
-      await queryClient.invalidateQueries({ queryKey: ["prices"] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["prices"] }),
+        queryClient.invalidateQueries({ queryKey: ["fxRate"] }),
+      ]);
       toast({ title: "Prices refreshed successfully!" });
     } catch (e: any) {
       console.error("Failed to refresh prices:", e);
@@ -739,7 +704,7 @@ export default function Dashboard() {
 
 
       {/* Benchmark Comparison Chart */}
-      <BenchmarkChart positions={positions} cashTotal={cashTotal} allocationData={allocationData} />
+      <BenchmarkChart positions={positions} cashTotal={cashTotal} allocationData={allocationData} homeCurrency={homeCurrency} fallbackFxRate={usdCadRate} />
 
       {/* Middle row: allocation + contributions */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">

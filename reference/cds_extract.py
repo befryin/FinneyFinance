@@ -4,7 +4,7 @@ import os
 import re
 
 # --- CONFIGURATION ---
-DOWNLOAD_DIR = "" 
+DOWNLOAD_DIR = os.getcwd()
 OUTPUT_CSV = "CDS_Extracted_Data.csv"
 
 # --- BOX MAPPING ---

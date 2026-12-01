@@ -52,13 +52,18 @@ Thumbs.db
 data/
 *.db
 
-# env files
+# env and key files
 .env
 *.env
 .env.*
+*.jks
+*.keystore
+*.p12
+*.pfx
 
 # Scratch and debug files
 /scratch/
+artifacts/finney-core/scratch/
 /attached_assets/
 /.stfolder/
 /.stversions/

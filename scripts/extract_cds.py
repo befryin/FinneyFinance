@@ -147,7 +147,7 @@ def parse_cds_pdf(pdf_path, filename):
     return data
 
 def main():
-    download_dir = ""
+    download_dir = os.getcwd()
     
     # Allow command line override of download directory
     if len(sys.argv) > 1:

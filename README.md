@@ -4,6 +4,8 @@ A comprehensive, **local-first** personal finance application for tracking your 
 
 **Your data stays private on your own computer.** Finney runs locally on your machine and stores your financial records in a local SQLite database (`data/finney.db`)—nothing is uploaded to a third-party cloud service.
 
+> **Ready to install?** Download the latest version from the [**Finney Releases Page**](https://github.com/befryin/FinneyFinance/releases/latest) and follow the step-by-step guide below.
+
 ---
 
 ## How Finney Works on Your Machine (and What Docker Is)
@@ -18,14 +20,14 @@ Think of **Docker** as a lightweight, self-contained "app box" (called a **conta
 ### How it behaves on your computer
 - **No cloud account required:** Finney runs directly on your Windows PC or Mac. `localhost:7575` simply means "port 7575 on *this* computer."
 - **Your data lives in a normal folder:** Even though Finney runs inside Docker, your database is saved directly in the `data/finney.db` file inside your `FinneyFinance` folder. If you update Finney or restart your computer, your data is still right there.
-- **Easy to start and stop:** Finney runs whenever Docker Desktop is running (and starts back up automatically unless you stop it). You can stop it at any time with a single command or by clicking **Stop** in Docker Desktop.
+- **Easy to start and stop:** Finney runs whenever Docker Desktop is running (and starts back up automatically unless you stop it). You can stop it at any time with a double-click (`stop-finney.bat` on Windows), a single command, or the **Stop** button in Docker Desktop.
 - **Internet access:** Only used when you click to refresh stock/ETF prices, fetch exchange rates, or load news feeds.
 
 ---
 
 ## Easy Installation Guide (Recommended — Using Docker)
 
-This is the easiest way to install and run Finney, even if you have never used Docker before.
+This is the easiest way to install and run Finney, even if you have never used Docker or a command line before.
 
 ### Step 1: Install Docker Desktop
 
@@ -45,12 +47,12 @@ This is the easiest way to install and run Finney, even if you have never used D
 
 ### Step 2: Download Finney
 
-#### Option A: Download as a ZIP (No Git required)
-1. Click the green **`<> Code`** button at the top of this GitHub page and select **Download ZIP**.
-2. Extract (unzip) the folder somewhere convenient, such as:
-   - **Windows:** `C:\Users\<YourName>\Documents\FinneyFinance`
-   - **Mac:** `/Users/<YourName>/Documents/FinneyFinance`
-   *(If the unzipped folder is named `FinneyFinance-main`, you can rename it to `FinneyFinance`.)*
+#### Option A: Download from Releases (Easiest — No Git required)
+1. Go to the [**Finney Latest Release**](https://github.com/befryin/FinneyFinance/releases/latest) page.
+2. Under **Assets**, click **`Source code (zip)`** to download Finney.
+3. Extract (unzip) the downloaded ZIP file somewhere convenient, such as:
+   - **Windows:** Right-click the ZIP file → **Extract All…** → extract to `C:\Users\<YourName>\Documents\FinneyFinance`
+   - **Mac:** Double-click the ZIP file to unzip it, then move the folder to `/Users/<YourName>/Documents/FinneyFinance`
 
 #### Option B: Clone with Git
 If you have Git installed, open **PowerShell** (Windows) or **Terminal** (Mac) and run:
@@ -61,49 +63,66 @@ cd FinneyFinance
 
 ---
 
-### Step 3: Open a Terminal in the `FinneyFinance` Folder
+### Step 3: Start Finney
 
-- **On Windows:** Open the `FinneyFinance` folder in File Explorer, hold **Shift**, right-click an empty space inside the folder, and choose **Open PowerShell window here** (or **Open in Terminal**).
-- **On Mac:** Open the **Terminal** app (press `Cmd + Space`, type `Terminal`, press Enter), type `cd ` (with a space after `cd`), drag the `FinneyFinance` folder from Finder into the Terminal window, and press **Enter**.
-
----
-
-### Step 4: Create the Local Configuration File (`.env`)
-
-Finney needs a small configuration file containing a private random key (`JWT_SECRET`) used to secure your login session on your computer. Run the command below for your system to generate it automatically:
-
-#### On Windows (PowerShell)
-```powershell
-$secret = -join ((48..57) + (65..90) + (97..122) | Get-Random -Count 48 | ForEach-Object {[char]$_})
-"PORT=3030`nJWT_SECRET=$secret" | Out-File -Encoding ascii -FilePath "artifacts\finney-api\.env"
-```
-
-#### On Mac (Terminal)
-```bash
-printf "PORT=3030\nJWT_SECRET=%s\n" "$(openssl rand -hex 32)" > artifacts/finney-api/.env
-```
-
-> [!TIP]
-> You only need to do Step 4 once. Keep `artifacts/finney-api/.env` safe—if you change `JWT_SECRET` later, you will just need to sign in again in the browser.
+#### On Windows — Option 1 (Easiest, No PowerShell Needed!)
+You do **not** need to type any commands on Windows:
+1. Make sure **Docker Desktop** is open and says **Engine running** (green).
+2. Open your extracted `FinneyFinance` folder in File Explorer.
+3. Double-click **`start-finney.bat`**.
+   - If Windows SmartScreen shows a blue *"Windows protected your PC"* popup, click **More info** → **Run anyway** (this appears for any `.bat` script downloaded from the internet).
+   - `start-finney.bat` will automatically create your private local security key (`artifacts\finney-api\.env`), build and start Finney in Docker (**2–5 minutes** on the very first run, only a few seconds after that), and automatically open **`http://localhost:7575`** in your browser!
+4. Whenever you want to stop Finney, double-click **`stop-finney.bat`** in the same folder.
 
 ---
 
-### Step 5: Start Finney
+#### On Windows — Option 2 (Manual Setup Using PowerShell)
 
-Make sure **Docker Desktop** is open and running, then run this command in your terminal inside the `FinneyFinance` folder:
+> [!NOTE]
+> **What is PowerShell and how do I run it?**
+> **PowerShell** is Windows' built-in text command window (a modern version of Command Prompt). Instead of clicking buttons, you paste a line of text and press **Enter** to tell Windows to run a task.
+>
+> **How to open PowerShell inside your `FinneyFinance` folder:**
+> 1. Open your extracted `FinneyFinance` folder in **File Explorer**.
+> 2. Click the **address bar** at the top of the File Explorer window (where the folder path like `C:\Users\...\FinneyFinance` is shown), type `powershell`, and press **Enter**.
+>    *(Alternatively, right-click an empty space inside the folder and click **Open in Terminal**, or hold **Shift** + right-click and choose **Open PowerShell window here**.)*
+> 3. A blue or black window will open—that is PowerShell. To run any command below, copy it, **right-click** inside the PowerShell window (or press `Ctrl + V`) to paste it, and press **Enter**.
 
-```bash
-docker compose up --build -d
-```
-
-- **First run:** This will take **2 to 5 minutes** while Docker downloads the required runtime images and builds Finney. You will see progress lines scrolling—this is completely normal.
-- **Future starts:** Once built, starting Finney takes only a few seconds.
-
-When the command finishes and returns to the prompt, Finney is running!
+1. **Create the local configuration file (`artifacts\finney-api\.env`):**
+   - **With PowerShell:** Paste these two lines into PowerShell and press **Enter**:
+     ```powershell
+     $secret = -join ((48..57) + (65..90) + (97..122) | Get-Random -Count 48 | ForEach-Object {[char]$_})
+     "PORT=3030`nJWT_SECRET=$secret" | Out-File -Encoding ascii -FilePath "artifacts\finney-api\.env"
+     ```
+   - **Or with Notepad (no PowerShell needed for this step):** Open **Notepad**, paste the two lines below (replacing the secret with any long random string of letters and numbers), and click **File → Save As…** → navigate to `FinneyFinance\artifacts\finney-api\`, change **Save as type** to **All Files (`*.*`)**, and save the file as `.env`:
+     ```text
+     PORT=3030
+     JWT_SECRET=replace-this-with-any-long-random-phrase-or-characters
+     ```
+2. **Start Finney:** Make sure Docker Desktop is running, then run this in PowerShell:
+   ```powershell
+   docker compose up --build -d
+   ```
+   *(First run takes **2–5 minutes**; future starts take only a few seconds.)*
 
 ---
 
-### Step 6: Open Finney in Your Browser
+#### On Mac (Using Terminal)
+1. Open the **Terminal** app (press `Cmd + Space`, type `Terminal`, and press **Enter**).
+2. Type `cd ` (with a space after `cd`), drag your extracted `FinneyFinance` folder from Finder into the Terminal window, and press **Enter**.
+3. Create your local configuration file (you only need to do this once):
+   ```bash
+   printf "PORT=3030\nJWT_SECRET=%s\n" "$(openssl rand -hex 32)" > artifacts/finney-api/.env
+   ```
+4. Make sure **Docker Desktop** is open and running, then start Finney:
+   ```bash
+   docker compose up --build -d
+   ```
+   *(First run takes **2–5 minutes** while Docker downloads and builds Finney; future starts take only a few seconds.)*
+
+---
+
+### Step 4: Open Finney in Your Browser
 
 Open Chrome, Safari, Edge, or Firefox and go to:
 
@@ -117,7 +136,7 @@ On your very first visit, you will be prompted to create your local administrato
 
 ### Everyday Use: Stopping, Starting, and Updating Finney
 
-Run these commands from inside your `FinneyFinance` folder (or use the Start/Stop buttons inside the **Containers** tab of Docker Desktop):
+On **Windows**, you can simply double-click `start-finney.bat` or `stop-finney.bat`. You can also use the Start/Stop buttons in the **Containers** tab of Docker Desktop, or run these commands from inside your `FinneyFinance` folder:
 
 | What you want to do | Command |
 |---|---|
@@ -137,13 +156,13 @@ FinneyFinance/data/finney.db
 ```
 
 - **Backup Option 1 (Web UI):** Open Finney → **Settings** → **Export Backup (JSON)** to save a backup file anywhere you like.
-- **Backup Option 2 (File copy):** Stop Finney (`docker compose down`) and copy `data/finney.db` to an external drive or encrypted backup location.
+- **Backup Option 2 (File copy):** Stop Finney (`stop-finney.bat` or `docker compose down`) and copy `data/finney.db` to an external drive or encrypted backup location.
 - **Restore:** Use **Settings → Import Backup** in the web app, or place your backed-up `finney.db` back into the `data/` folder before starting Finney.
 
 ### Resetting Data
 To wipe everything and start fresh:
 1. **Via the Web UI:** Go to **Settings → Danger Zone → Clear All Data**.
-2. **Via the Filesystem:** Run `docker compose down`, delete `data/finney.db`, and run `docker compose up -d`.
+2. **Via the Filesystem:** Stop Finney, delete `data/finney.db`, and start Finney again.
 
 ---
 
@@ -244,8 +263,8 @@ For security, the server's file proxy (`/api/proxy-file`) only fetches external 
 
 | Problem | Fix |
 |---|---|
-| `docker compose` says Docker daemon is not running | Open **Docker Desktop** and wait until it shows **Engine running** before running the command. |
-| `JWT_SECRET environment variable is required` | Make sure you completed **Step 4** and that `artifacts/finney-api/.env` exists and contains `JWT_SECRET=...`. |
+| `docker compose` says Docker daemon is not running | Open **Docker Desktop** and wait until it shows **Engine running** before running the command or double-clicking `start-finney.bat`. |
+| `JWT_SECRET environment variable is required` | Make sure `artifacts/finney-api/.env` exists and contains `JWT_SECRET=...` (running `start-finney.bat` on Windows creates it automatically). |
 | Port `7575` is already in use | Change `"7575:80"` in `docker-compose.yml` to another port such as `"8080:80"`, then run `docker compose up -d`. |
 | Prices not loading | Ensure the `finney-api` container (or dev API server) is running and your machine has internet access. |
 | App shows a blank page | Check container logs (`docker compose logs -f`) or browser DevTools console for errors. |

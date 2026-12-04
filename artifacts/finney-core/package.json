@@ -47,7 +47,7 @@
     "cmdk": "^1.0.4",
     "date-fns": "^4.1.0",
     "dexie-export-import": "^4.4.0",
-    "dompurify": "^3.4.13",
+    "dompurify": "^3.4.17",
     "embla-carousel-react": "^8.6.0",
     "input-otp": "^1.4.2",
     "lucide-react": "^0.474.0",
@@ -85,6 +85,6 @@
     "tailwindcss": "catalog:",
     "typescript": "~5.7.2",
     "typescript-eslint": "^8.18.2",
-    "vite": "^6.4.3"
+    "vite": "^8.3.3"
   }
 }

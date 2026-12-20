@@ -178,6 +178,28 @@ export async function fetchHistoricalPrices(
   }
 }
 
+export async function fetchHistoricalPricesForDate(
+  symbols: string[],
+  dateIso: string,
+): Promise<HistoricalPrices> {
+  if (symbols.length === 0 || !dateIso) return {};
+  try {
+    const res = await fetch(
+      apiUrl(`history?symbols=${encodeURIComponent(symbols.join(','))}&date=${encodeURIComponent(dateIso)}`),
+      {
+        headers: {
+          'Authorization': `Bearer ${localStorage.getItem('finney_token')}`
+        }
+      }
+    );
+    if (!res.ok) throw new Error(`History date fetch failed: ${res.status}`);
+    const data = await res.json() as { prices: HistoricalPrices };
+    return data.prices;
+  } catch {
+    return {};
+  }
+}
+
 export function inferAssetAllocations(symbol: string, type: string, categories: {id: string, name: string}[]) {
   const getCatId = (name: string) => categories.find(c => c.name.toLowerCase() === name.toLowerCase())?.id || name;
   const cleanSym = symbol.toUpperCase().trim();

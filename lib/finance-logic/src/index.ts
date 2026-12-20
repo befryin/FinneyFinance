@@ -7,3 +7,4 @@ export * from "./returns";
 export * from "./corporateTax";
 export * from "./deduplication";
 export * from "./valuation";
+export * from "./allocationMatrix";

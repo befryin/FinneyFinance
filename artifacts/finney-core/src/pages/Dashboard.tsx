@@ -5,7 +5,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useRefreshTimer } from '../hooks/useRefreshTimer';
 import { db } from '@/lib/db';
 import { formatCurrency, formatPercent } from '@/lib/csvUtils';
-import { calculateDollarGainLoss, buildXirrFlows, buildXirrFlowsForPeriod, xirr, valueHolding, calculateAccountCash, convertCurrency } from '@workspace/finance-logic';
+import { calculateDollarGainLoss, buildXirrFlows, calculateMWRR, isInternalTransfer, valueHolding, calculateAccountCash, convertCurrency } from '@workspace/finance-logic';
 import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer, Legend } from 'recharts';
 import { TrendingUp, TrendingDown, RefreshCw, Calendar, ArrowRightLeft, Eye, EyeOff, Hash, AlertTriangle, ChevronDown, Clock } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -193,12 +193,16 @@ export default function Dashboard() {
       const acctCcy = accountMap.get(tx.accountId)?.currency || 'CAD';
       const txCcy = tx.currency || acctCcy;
       const convertedAmount = convertCurrency(tx.amount || 0, txCcy, homeCurrency, rate);
-      return { ...tx, amount: convertedAmount };
+      const convertedComm = tx.commission != null ? convertCurrency(tx.commission, txCcy, homeCurrency, rate) : tx.commission;
+      return { ...tx, amount: convertedAmount, commission: convertedComm };
     });
   }, [filteredTx, accountMap, homeCurrency, usdCadRate]);
 
-  const xirrFlows = useMemo(() => buildXirrFlows(homeCurrencyTx, totalPortfolioValue), [homeCurrencyTx, totalPortfolioValue]);
-  const mwr = useMemo(() => xirr(xirrFlows), [xirrFlows]);
+  const xirrFlows = useMemo(
+    () => buildXirrFlows(homeCurrencyTx, totalPortfolioValue, false, { scopeAccountIds: filteredAccountIds }),
+    [homeCurrencyTx, totalPortfolioValue, filteredAccountIds],
+  );
+  const mwrr = useMemo(() => calculateMWRR(xirrFlows), [xirrFlows]);
 
   // Stable positions array for BenchmarkChart (avoids re-render loops)
   const positions = useMemo(() =>
@@ -218,15 +222,21 @@ export default function Dashboard() {
       : 0;
   }, [totalPortfolioValue, todayChange]);
 
-  // Calculate Total Capital Invested
+  // Calculate Total Capital Invested (excluding internal transfers within filtered accounts)
   const totalCapitalInvested = useMemo(() => {
     let total = 0;
+    const rate = usdCadRate || 1;
     for (const tx of filteredTx) {
-      const typeLower = tx.type.toLowerCase();
+      const typeLower = (tx.type || '').toLowerCase();
+      if (
+        (typeLower === 'transfer in' || typeLower === 'transfer out') &&
+        isInternalTransfer(tx, filteredAccountIds)
+      ) {
+        continue;
+      }
       const isCAD = accountMap.get(tx.accountId)?.currency === 'CAD';
       const ccy = tx.currency || (isCAD ? 'CAD' : 'USD');
-      let val = tx.amount || 0;
-      if (ccy !== homeCurrency) val = homeCurrency === 'CAD' ? val * (usdCadRate || 1) : val / (usdCadRate || 1);
+      const val = convertCurrency(tx.amount || 0, ccy, homeCurrency, rate);
 
       if (['contribution', 'transfer in', 'deposit'].includes(typeLower)) {
         total += Math.abs(val);
@@ -237,7 +247,7 @@ export default function Dashboard() {
       }
     }
     return total;
-  }, [filteredTx, accountMap, homeCurrency, usdCadRate]);
+  }, [filteredTx, filteredAccountIds, accountMap, homeCurrency, usdCadRate]);
 
   // Asset allocation by assetClass / assetAllocations
   const { allocationData, totalAllocationValue } = useMemo(() => {
@@ -690,14 +700,22 @@ export default function Dashboard() {
         </Card>
         <Card className="glass-card hover:scale-[1.02] hover:-translate-y-1 transition-all duration-300">
           <CardContent className="p-4">
-            <p className="text-[9px] sm:text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1">MWR (annualized)</p>
+            <p className="text-[9px] sm:text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-1">
+              {mwrr.isAnnualized ? 'MWR (annualized)' : 'MWR (cumulative)'}
+            </p>
             <p className={cn(
               "text-lg sm:text-xl xl:text-2xl font-extrabold tracking-tight num transition-all duration-300",
-              mwr === null ? '' : mwr >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
+              mwrr.displayRate === null ? '' : mwrr.displayRate >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
             )}>
-              {mwr !== null ? formatPercent(mwr * 100) : '—'}
+              {mwrr.displayRate !== null ? formatPercent(mwrr.displayRate * 100) : '—'}
             </p>
-            <p className="text-xs text-muted-foreground mt-1.5 font-medium leading-none">Money-weighted return</p>
+            <p className="text-xs text-muted-foreground mt-1.5 font-medium leading-none">
+              {mwrr.isAnnualized
+                ? 'Money-weighted CAGR'
+                : mwrr.periodDays > 0
+                  ? `Money-weighted (${mwrr.periodDays}d · <1Y)`
+                  : 'Money-weighted return'}
+            </p>
           </CardContent>
         </Card>
       </div>

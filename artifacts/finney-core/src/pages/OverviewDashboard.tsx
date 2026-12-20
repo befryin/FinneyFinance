@@ -15,7 +15,14 @@ import {
   useAppSettings,
   useFxRate,
 } from "../hooks/useFinanceData";
-import { valueHolding, calculateAccountCash, convertCurrency } from "@workspace/finance-logic";
+import {
+  valueHolding,
+  calculateAccountCash,
+  convertCurrency,
+  calculatePeriodPortfolioReturn,
+  getRequiredHistoricalSymbols,
+  toLocalIsoDate,
+} from "@workspace/finance-logic";
 import { SearchableSelect } from "@/components/SearchableSelect";
 import QueryErrorState from "@/components/QueryErrorState";
 import { useState, useMemo, useEffect, Fragment } from "react";
@@ -525,19 +532,28 @@ export default function OverviewDashboard() {
   }, [accounts]);
 
   const investmentSymbols = useMemo(() => {
-    const syms = new Set<string>();
     const activeAccIds = new Set(investmentAccounts.map((a) => a.id));
-    const activeHoldings = (holdings || []).filter((h) =>
-      activeAccIds.has(h.accountId),
-    );
-    for (const h of activeHoldings) {
-      const sec = securities.find((s) => s.id === h.securityId);
-      if (sec?.symbol) {
-        syms.add(sec.symbol);
-      }
-    }
-    return Array.from(syms);
-  }, [investmentAccounts, holdings, securities]);
+    const secMap = new Map(securities.map((s) => [s.id, s]));
+    const now = new Date();
+    const startDates = [
+      toLocalIsoDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 5)),
+      toLocalIsoDate(new Date(now.getFullYear(), now.getMonth() - 1, now.getDate())),
+      toLocalIsoDate(new Date(now.getFullYear(), 0, 1)),
+      toLocalIsoDate(new Date(now.getFullYear() - 1, now.getMonth(), now.getDate())),
+    ];
+    return getRequiredHistoricalSymbols({
+      transactions: investmentTransactions,
+      currentHoldings: (holdings || []).map((h) => ({
+        accountId: h.accountId,
+        securityId: h.securityId,
+        shares: Number(h.shares) || 0,
+      })),
+      securitiesById: secMap,
+      startDates,
+      endDate: toLocalIsoDate(now),
+      scopeAccountIds: activeAccIds,
+    }).sort();
+  }, [investmentAccounts, holdings, securities, investmentTransactions]);
 
   const [histPrices, setHistPrices] = useState<
     Record<string, Record<string, number | null>>
@@ -663,6 +679,79 @@ export default function OverviewDashboard() {
     const priceMap = new Map((prices || []).map((p) => [p.symbol, p]));
     const securityMap = new Map((securities || []).map((s) => [s.id, s]));
     const portfolioMap = new Map((portfolios || []).map((p) => [p.id, p]));
+    const accountCurrencyMap = new Map(
+      (accounts || []).map((a) => [a.id, a.currency || "CAD"]),
+    );
+
+    const now = new Date();
+    const endIso = toLocalIsoDate(now);
+    const periodStartIso = (period: string): string => {
+      switch (period) {
+        case "5d":
+          return toLocalIsoDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 5));
+        case "1mo":
+          return toLocalIsoDate(new Date(now.getFullYear(), now.getMonth() - 1, now.getDate()));
+        case "1y":
+          return toLocalIsoDate(new Date(now.getFullYear() - 1, now.getMonth(), now.getDate()));
+        case "ytd":
+          return toLocalIsoDate(new Date(now.getFullYear(), 0, 1));
+        default:
+          return toLocalIsoDate(new Date(now.getFullYear(), now.getMonth() - 1, now.getDate()));
+      }
+    };
+
+    // Unified cash-flow-adjusted Modified Dietz return for any subset of accounts
+    const computeAccountsPeriodChange = (
+      accs: typeof investmentAccounts,
+      period: string,
+    ): { dollarChange: number; pctChange: number } => {
+      const scopeIds = new Set(accs.map((a) => a.id));
+      const currentCash: Record<string, number> = { CAD: 0, USD: 0 };
+      for (const acc of accs) {
+        if (acc.balances) {
+          currentCash.CAD += Number(acc.balances["CAD"]) || 0;
+          currentCash.USD += Number(acc.balances["USD"]) || 0;
+        }
+      }
+
+      const periodHoldings = holdings
+        .filter((h) => scopeIds.has(h.accountId))
+        .map((h) => {
+          const sec = securityMap.get(h.securityId);
+          if (!sec?.symbol) return null;
+          const acc = accs.find((a) => a.id === h.accountId);
+          const price = priceMap.get(sec.symbol);
+          const val = valueHolding(h, sec, acc, price, homeCurrency, rate);
+          return {
+            accountId: h.accountId,
+            securityId: h.securityId,
+            symbol: sec.symbol,
+            shares: val.shares,
+            homeMarketValue: val.homeMarketValue,
+            averageCost: val.averageCost,
+            currency: sec.currency || acc?.currency || "CAD",
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => x !== null);
+
+      const res = calculatePeriodPortfolioReturn({
+        transactions: investmentTransactions,
+        currentHoldings: periodHoldings,
+        currentCash,
+        historicalPrices: histPrices[period] || {},
+        currentPrices: priceMap,
+        securitiesById: securityMap,
+        accountCurrencyMap,
+        startDate: periodStartIso(period),
+        endDate: endIso,
+        homeCurrency,
+        currentFxRate: rate,
+        scopeAccountIds: scopeIds,
+      });
+
+      if (!res) return { dollarChange: 0, pctChange: 0 };
+      return { dollarChange: res.dollarGain, pctChange: res.cumulativePct };
+    };
 
     const computeAccountRow = (acc: (typeof investmentAccounts)[0]) => {
       const cashHome = calculateAccountCash(acc.balances, homeCurrency, rate).totalHome;
@@ -685,33 +774,6 @@ export default function OverviewDashboard() {
       const currentMarketValue = holdingsMarketHome + cashHome;
       const currentBookValue = holdingsBookHome + cashHome;
 
-      const computeHistChange = (period: string) => {
-        const hPrices = histPrices[period] || {};
-        const histRate = hPrices["USDCAD=X"] ?? rate;
-        let histHoldingsMVHome = 0;
-        for (const h of accHoldings) {
-          const sec = securityMap.get(h.securityId);
-          if (!sec) continue;
-          const price = priceMap.get(sec.symbol);
-          const histPriceVal = hPrices[sec.symbol] ?? price?.price ?? 0;
-          const priceCcy =
-            price?.currency || sec.currency || acc.currency || "CAD";
-          const shares = Number(h.shares) || 0;
-          let rawHistMV = shares * histPriceVal;
-          let homeHistMV = rawHistMV;
-          if (homeCurrency === "CAD" && priceCcy === "USD")
-            homeHistMV *= histRate;
-          else if (homeCurrency === "USD" && priceCcy === "CAD")
-            homeHistMV /= histRate;
-          histHoldingsMVHome += homeHistMV;
-        }
-        const histTotalValue = histHoldingsMVHome + cashHome;
-        const dollarChange = currentMarketValue - histTotalValue;
-        const pctChange =
-          histTotalValue > 0 ? (dollarChange / histTotalValue) * 100 : 0;
-        return { dollarChange, pctChange };
-      };
-
       const changeTodayPct =
         currentMarketValue - todayChangeHome > 0
           ? (todayChangeHome / (currentMarketValue - todayChangeHome)) * 100
@@ -722,10 +784,10 @@ export default function OverviewDashboard() {
         bookValue: currentBookValue,
         marketValue: currentMarketValue,
         today: { dollar: todayChangeHome, percent: changeTodayPct },
-        "5d": computeHistChange("5d"),
-        "30d": computeHistChange("1mo"),
-        "1y": computeHistChange("1y"),
-        ytd: computeHistChange("ytd"),
+        "5d": computeAccountsPeriodChange([acc], "5d"),
+        "30d": computeAccountsPeriodChange([acc], "1mo"),
+        "1y": computeAccountsPeriodChange([acc], "1y"),
+        ytd: computeAccountsPeriodChange([acc], "ytd"),
       };
     };
 
@@ -738,41 +800,32 @@ export default function OverviewDashboard() {
     }
 
     type AccountRow = ReturnType<typeof computeAccountRow>;
-    type ChangeData = { dollarChange: number; pctChange: number };
 
-    const sumRows = (rows: AccountRow[]) => {
+    const aggregateGroup = (accs: typeof investmentAccounts, rows: AccountRow[]) => {
       let bv = 0,
         mv = 0,
-        td = 0,
-        d5 = 0,
-        d30 = 0,
-        d1y = 0,
-        dytd = 0;
+        td = 0;
       for (const r of rows) {
         bv += r.bookValue;
         mv += r.marketValue;
         td += r.today.dollar;
-        d5 += r["5d"].dollarChange;
-        d30 += r["30d"].dollarChange;
-        d1y += r["1y"].dollarChange;
-        dytd += r.ytd.dollarChange;
       }
-      const pct = (d: number) => (mv - d > 0 ? (d / (mv - d)) * 100 : 0);
+      const todayPct = mv - td > 0 ? (td / (mv - td)) * 100 : 0;
       return {
         bookValue: bv,
         marketValue: mv,
-        today: { dollar: td, percent: pct(td) },
-        "5d": { dollarChange: d5, pctChange: pct(d5) } as ChangeData,
-        "30d": { dollarChange: d30, pctChange: pct(d30) } as ChangeData,
-        "1y": { dollarChange: d1y, pctChange: pct(d1y) } as ChangeData,
-        ytd: { dollarChange: dytd, pctChange: pct(dytd) } as ChangeData,
+        today: { dollar: td, percent: todayPct },
+        "5d": computeAccountsPeriodChange(accs, "5d"),
+        "30d": computeAccountsPeriodChange(accs, "1mo"),
+        "1y": computeAccountsPeriodChange(accs, "1y"),
+        ytd: computeAccountsPeriodChange(accs, "ytd"),
       };
     };
 
     const portfolioRows = Array.from(portfolioGroups.entries()).map(
       ([pId, accs]) => {
         const accountRows = accs.map(computeAccountRow);
-        const totals = sumRows(accountRows);
+        const totals = aggregateGroup(accs, accountRows);
         const portfolio = portfolioMap.get(pId);
         return {
           portfolioId: pId,
@@ -784,7 +837,7 @@ export default function OverviewDashboard() {
     );
 
     const allAccountRows = portfolioRows.flatMap((p) => p.accounts);
-    const grandTotals = sumRows(allAccountRows);
+    const grandTotals = aggregateGroup(investmentAccounts, allAccountRows);
 
     return { portfolioRows, totals: grandTotals };
   }, [
@@ -792,6 +845,7 @@ export default function OverviewDashboard() {
     holdings,
     securities,
     prices,
+    investmentTransactions,
     usdCadRate,
     homeCurrency,
     histPrices,

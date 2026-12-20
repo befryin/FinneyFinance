@@ -36,9 +36,11 @@ import {
   Equal,
   TrendingUp,
   Wallet,
-  Scale
+  Scale,
+  Table2
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import AllocationMatrixTab from '@/components/AllocationMatrixTab';
 
 export interface ModeledInvestment {
   id: string;
@@ -57,7 +59,7 @@ export default function TargetAllocation() {
   const queryClient = useQueryClient();
 
   // Tab State
-  const [activeTab, setActiveTab] = useState<'rebalance' | 'model'>('rebalance');
+  const [activeTab, setActiveTab] = useState<'rebalance' | 'model' | 'matrix'>('rebalance');
 
   // Finance Queries
   const portfoliosQuery = usePortfolios();
@@ -1222,15 +1224,19 @@ export default function TargetAllocation() {
         </div>
 
         {/* Top Tabs Navigation */}
-        <Tabs value={activeTab} onValueChange={(val) => setActiveTab(val as 'rebalance' | 'model')} className="w-full sm:w-auto">
-          <TabsList className="grid grid-cols-2 w-full sm:w-[380px]">
-            <TabsTrigger value="rebalance" className="flex items-center gap-2 text-xs">
+        <Tabs value={activeTab} onValueChange={(val) => setActiveTab(val as 'rebalance' | 'model' | 'matrix')} className="w-full lg:w-auto">
+          <TabsList className="inline-flex w-full lg:w-auto overflow-x-auto max-w-full">
+            <TabsTrigger value="rebalance" className="flex items-center gap-2 text-xs whitespace-nowrap flex-none">
               <Scale className="h-3.5 w-3.5" />
-              Target & Rebalance
+              Target &amp; Rebalance
             </TabsTrigger>
-            <TabsTrigger value="model" className="flex items-center gap-2 text-xs">
+            <TabsTrigger value="model" className="flex items-center gap-2 text-xs whitespace-nowrap flex-none">
               <Sparkles className="h-3.5 w-3.5 text-primary" />
               Model New Investments
+            </TabsTrigger>
+            <TabsTrigger value="matrix" className="flex items-center gap-2 text-xs whitespace-nowrap flex-none">
+              <Table2 className="h-3.5 w-3.5 text-primary" />
+              Allocation Matrix
             </TabsTrigger>
           </TabsList>
         </Tabs>
@@ -2206,6 +2212,25 @@ export default function TargetAllocation() {
 
         </div>
       )}
+
+      {/* ==================================================================== */}
+      {/* TAB 3: ASSET ALLOCATION MATRIX & TRADE MODELING                      */}
+      {/* ==================================================================== */}
+      <div hidden={activeTab !== 'matrix'}>
+        <AllocationMatrixTab
+          portfolios={portfolios}
+          accounts={accounts}
+          holdings={holdings}
+          securities={securities}
+          prices={prices}
+          assetCategories={assetCategories}
+          homeCurrency={homeCurrency}
+          usdCadRate={usdCadRate}
+          targets={targets}
+          isTargetValid={isTargetValid}
+          isVisible={activeTab === 'matrix'}
+        />
+      </div>
 
       {/* ==================================================================== */}
       {/* EDIT ALLOCATIONS DIALOG (Shared between both tabs) */}

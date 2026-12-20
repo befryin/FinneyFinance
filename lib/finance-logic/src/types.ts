@@ -17,6 +17,9 @@ export interface Transaction {
   splitRatio?: number | null;
   taxYear?: number | null;
   isManual?: boolean;
+  exchangeRate?: number | null;
+  transferAccountId?: string | null;
+  transferTransactionId?: string | null;
 }
 
 export interface TransactionTypeDef {

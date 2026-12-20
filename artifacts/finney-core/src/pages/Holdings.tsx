@@ -1,5 +1,14 @@
 import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useAppSettings, useAssetCategories, useFxRate, useTransactionTypes } from '../hooks/useFinanceData';
-import { valueHolding, calculateAccountCash, convertCurrency } from '@workspace/finance-logic';
+import {
+  valueHolding,
+  calculateAccountCash,
+  convertCurrency,
+  calculateHoldingTotalReturn,
+  calculatePeriodPortfolioReturn,
+  getRequiredHistoricalSymbols,
+  isInternalTransfer,
+  toLocalIsoDate,
+} from '@workspace/finance-logic';
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import QueryErrorState from '@/components/QueryErrorState';
 import { useAuth } from '../contexts/AuthContext';
@@ -373,42 +382,28 @@ export default function Holdings() {
     [transactionTypesQuery.data],
   );
 
-  const txStats = useMemo(() => {
-    const byAccountSec = new Map<string, { buys: number; sells: number; income: number }>();
+  const accountCurrencyMap = useMemo(
+    () => new Map((accounts || []).map((a) => [a.id, a.currency || 'CAD'])),
+    [accounts],
+  );
 
+  // Group filtered transactions by account:security and by securityId for accurate holding total returns
+  const txsByAccountSec = useMemo(() => {
+    const byAccountSec = new Map<string, typeof allTransactions>();
+    const bySec = new Map<string, typeof allTransactions>();
     for (const t of allTransactions) {
-      if (!t.securityId) continue;
-      const typeLower = (t.type || '').toLowerCase();
-      const acct = accountMap.get(t.accountId);
-      const isCAD = acct?.currency === 'CAD';
-      const ccy = (t.currency || (isCAD ? 'CAD' : 'USD')).toUpperCase();
-      let val = Math.abs(t.amount || 0);
-      if (t.shares && (t.pricePerShare != null || t.price != null) && (typeLower === 'buy' || typeLower === 'sell')) {
-        val = Math.abs(t.shares * (t.pricePerShare ?? t.price!));
-      }
-      if (ccy !== homeCurrency) {
-        val = homeCurrency === 'CAD' ? val * (usdCadRate || 1) : val / (usdCadRate || 1);
-      }
-
-      // Exclude 'reinvested dividend' (DRIP) from both buys and cash income so DRIP shares
-      // are reflected in current Market Value without inflating out-of-pocket capital invested.
-      const isBuy = typeLower === 'buy';
-      const isSell = typeLower === 'sell';
-      const isIncome = typeLower === 'dividend' || typeLower === 'interest' ||
-                       typeLower === 'distribution' || typeLower === 'capital gain distribution' || typeLower === 'return of capital';
-
-      if (!isBuy && !isSell && !isIncome) continue;
-
+      if (!t.securityId || !activeAccountIds.has(t.accountId)) continue;
       const key = `${t.accountId}:${t.securityId}`;
-      if (!byAccountSec.has(key)) byAccountSec.set(key, { buys: 0, sells: 0, income: 0 });
-      const accEntry = byAccountSec.get(key)!;
-      if (isBuy) accEntry.buys += val;
-      if (isSell) accEntry.sells += val;
-      if (isIncome) accEntry.income += val;
-    }
+      const list = byAccountSec.get(key) || [];
+      list.push(t);
+      byAccountSec.set(key, list);
 
-    return { byAccountSec };
-  }, [allTransactions, accountMap, homeCurrency, usdCadRate]);
+      const secList = bySec.get(t.securityId) || [];
+      secList.push(t);
+      bySec.set(t.securityId, secList);
+    }
+    return { byAccountSec, bySec };
+  }, [allTransactions, activeAccountIds]);
 
   const enriched = baseHoldings.map(h => {
     const sec = securityMap.get(h.securityId);
@@ -429,15 +424,37 @@ export default function Holdings() {
       gainPct,
     } = val;
 
-    const stats = txStats.byAccountSec.get(`${h.accountId}:${h.securityId}`) || { buys: 0, sells: 0, income: 0 };
-    const totalBuys = stats.buys;
-    const totalSells = stats.sells;
-    const totalIncome = stats.income;
-    const totalReturn = homeMarketValue + totalSells + totalIncome - totalBuys;
-    const denom = totalBuys > 0 ? totalBuys : (homeBookValue > 0 ? homeBookValue : 1);
-    const totalReturnPct = (totalReturn / denom) * 100;
+    const holdingTxs = txsByAccountSec.byAccountSec.get(`${h.accountId}:${h.securityId}`) || [];
+    const tr = calculateHoldingTotalReturn({
+      transactions: holdingTxs,
+      homeMarketValue,
+      homeBookValue,
+      homeCurrency,
+      usdCadRate: rate,
+      accountCurrencyMap,
+      scopeAccountIds: activeAccountIds,
+    });
 
-    return { ...h, bookValue, homeBookValue, sec, acct, portfolio, price, marketValue, homeMarketValue, gain, gainPct, dayChange, dayChangePct, totalBuys, totalSells, totalIncome, totalReturn, totalReturnPct };
+    return {
+      ...h,
+      bookValue,
+      homeBookValue,
+      sec,
+      acct,
+      portfolio,
+      price,
+      marketValue,
+      homeMarketValue,
+      gain,
+      gainPct,
+      dayChange,
+      dayChangePct,
+      totalBuys: tr.totalBuys,
+      totalSells: tr.totalSells,
+      totalIncome: tr.totalIncome,
+      totalReturn: tr.totalReturn,
+      totalReturnPct: tr.totalReturnPct,
+    };
   });
 
   let rows = enriched;
@@ -455,15 +472,27 @@ export default function Holdings() {
         existing.gain += h.gain;
         existing.gainPct = existing.homeBookValue > 0 ? (existing.gain / existing.homeBookValue) * 100 : 0;
         existing.dayChange = (existing.dayChange || 0) + (h.dayChange || 0);
-        existing.totalBuys = (existing.totalBuys || 0) + h.totalBuys;
-        existing.totalSells = (existing.totalSells || 0) + h.totalSells;
-        existing.totalIncome = (existing.totalIncome || 0) + h.totalIncome;
-        existing.totalReturn = existing.homeMarketValue + existing.totalSells + existing.totalIncome - existing.totalBuys;
-        const denom = existing.totalBuys > 0 ? existing.totalBuys : (existing.homeBookValue > 0 ? existing.homeBookValue : 1);
-        existing.totalReturnPct = (existing.totalReturn / denom) * 100;
       } else {
         map.set(key, { ...h });
       }
+    }
+    const rate = usdCadRate || 1;
+    for (const item of map.values()) {
+      const secTxs = txsByAccountSec.bySec.get(item.securityId) || [];
+      const tr = calculateHoldingTotalReturn({
+        transactions: secTxs,
+        homeMarketValue: item.homeMarketValue,
+        homeBookValue: item.homeBookValue,
+        homeCurrency,
+        usdCadRate: rate,
+        accountCurrencyMap,
+        scopeAccountIds: activeAccountIds,
+      });
+      item.totalBuys = tr.totalBuys;
+      item.totalSells = tr.totalSells;
+      item.totalIncome = tr.totalIncome;
+      item.totalReturn = tr.totalReturn;
+      item.totalReturnPct = tr.totalReturnPct;
     }
     rows = Array.from(map.values());
   }
@@ -700,6 +729,12 @@ export default function Holdings() {
   const totalMarket = rows.reduce((s, r) => s + r.homeMarketValue, 0);
   const totalBook = rows.reduce((s, r) => s + r.homeBookValue, 0);
   const totalGain = totalMarket - totalBook;
+  const filteredPortfolioTotal =
+    totalMarket + holdingsCash.totalHome > 0
+      ? totalMarket + holdingsCash.totalHome
+      : totalMarket;
+  const getPortfolioWeightPct = (homeValue: number) =>
+    filteredPortfolioTotal > 0 ? (homeValue / filteredPortfolioTotal) * 100 : 0;
 
   const missingSymbolsToFix = useMemo(() => {
     const missing = new Map<string, any>();
@@ -711,15 +746,20 @@ export default function Holdings() {
     return Array.from(missing.values());
   }, [rows]);
 
-  // Calculate Total Capital Invested
+  // Calculate Total Capital Invested (excluding internal transfers between filtered accounts)
   let totalCapitalInvested = 0;
   const filteredTx = allTransactions.filter(t => activeAccountIds.has(t.accountId));
   for (const tx of filteredTx) {
     const typeLower = (tx.type || '').toLowerCase();
+    if (
+      (typeLower === 'transfer in' || typeLower === 'transfer out') &&
+      isInternalTransfer(tx, activeAccountIds)
+    ) {
+      continue;
+    }
     const isCAD = accountMap.get(tx.accountId)?.currency === 'CAD';
     const ccy = (tx.currency || (isCAD ? 'CAD' : 'USD')).toUpperCase();
-    let val = tx.amount || 0;
-    if (ccy !== homeCurrency) val = homeCurrency === 'CAD' ? val * (usdCadRate || 1) : val / (usdCadRate || 1);
+    const val = convertCurrency(tx.amount || 0, ccy, homeCurrency, usdCadRate || 1);
 
     if (['contribution', 'transfer in', 'deposit'].includes(typeLower)) {
       totalCapitalInvested += Math.abs(val);
@@ -734,19 +774,33 @@ export default function Holdings() {
   const roicDenom = totalBook > 0 ? totalBook : totalCapitalInvested;
   const roic = roicDenom > 0 ? (totalGain / roicDenom) * 100 : 0;
 
-  // Load Historical Prices — include symbols from past holdings (sold-off positions)
-  // so Modified Dietz can value the starting portfolio correctly
+  // Load Historical Prices — compute the exact minimal set of symbols actually held at the
+  // start of each period (1mo..5y) so we never fetch hundreds of delisted/synthetic historical symbols
   const symbolList = useMemo(() => {
-    const syms = new Set(rows.map(r => r.sec?.symbol).filter(Boolean) as string[]);
-    // Add symbols from recent transactions (securities that may have been held at period start)
-    for (const tx of filteredTx) {
-      if (tx.securityId) {
-        const sec = securityMap.get(tx.securityId);
-        if (sec?.symbol) syms.add(sec.symbol);
-      }
-    }
-    return Array.from(syms).join(',');
-  }, [rows, filteredTx, securityMap]);
+    const now = new Date();
+    const startDates = [
+      toLocalIsoDate(new Date(now.getFullYear(), now.getMonth() - 1, now.getDate())),
+      toLocalIsoDate(new Date(now.getFullYear(), now.getMonth() - 3, now.getDate())),
+      toLocalIsoDate(new Date(now.getFullYear(), now.getMonth() - 6, now.getDate())),
+      toLocalIsoDate(new Date(now.getFullYear(), 0, 1)),
+      toLocalIsoDate(new Date(now.getFullYear() - 1, now.getMonth(), now.getDate())),
+      toLocalIsoDate(new Date(now.getFullYear() - 3, now.getMonth(), now.getDate())),
+      toLocalIsoDate(new Date(now.getFullYear() - 5, now.getMonth(), now.getDate())),
+    ];
+    const reqSyms = getRequiredHistoricalSymbols({
+      transactions: filteredTx,
+      currentHoldings: enriched.map((h) => ({
+        accountId: h.accountId,
+        securityId: h.securityId,
+        shares: Number(h.shares) || 0,
+      })),
+      securitiesById: securityMap,
+      startDates,
+      endDate: toLocalIsoDate(now),
+      scopeAccountIds: activeAccountIds,
+    });
+    return reqSyms.sort().join(',');
+  }, [enriched, filteredTx, securityMap, activeAccountIds]);
   const loadHistoricalPrices = useCallback(async (symbols: string[]) => {
     if (symbols.length === 0) return;
     setHistLoading(true);
@@ -763,52 +817,11 @@ export default function Holdings() {
     void loadHistoricalPrices(symbols);
   }, [symbolList, loadHistoricalPrices]);
 
-  function getEstimatedPriceFromTransactions(symbol: string, targetDateIso: string): number | null {
-    const sec = Array.from(securityMap.values()).find(s => s.symbol === symbol);
-    if (!sec) return null;
-    
-    const txs = allTransactions.filter(t => t.securityId === sec.id);
-    if (txs.length === 0) return null;
-    
-    let bestPrice = null;
-    let minDiff = Infinity;
-    const targetTime = new Date(targetDateIso).getTime();
-    
-    for (const tx of txs) {
-      let p = tx.pricePerShare ?? tx.price;
-      if (p == null || p <= 0) {
-        if (tx.amount && tx.shares && tx.shares !== 0) {
-          p = Math.abs(tx.amount) / Math.abs(tx.shares);
-        }
-      }
-      if (p == null || p <= 0) continue;
-      
-      const txTime = new Date(tx.date).getTime();
-      const diff = Math.abs(txTime - targetTime);
-      if (diff < minDiff) {
-        minDiff = diff;
-        bestPrice = Number(p);
-      }
-    }
-    
-    return bestPrice;
-  }
-
-  // Modified Dietz return for current account holdings
-  // Reconstructs starting holdings from transaction history to properly
-  // account for buys/sells/contributions that occurred during the period.
-  // Uses historical FX rate for beginning value and current FX for ending value
-  // Modified Dietz return for current account holdings
-  // Reconstructs starting holdings and cash balance from transaction history to properly
-  // account for buys/sells/contributions and cash movements during the period.
+  // GIPS-aligned Modified Dietz period return via unified @workspace/finance-logic engine.
+  // Properly unwinds shares (incl. splits, DRIPs, in-kind transfers) and cash (incl. signed cash & commissions),
+  // excludes internal transfers within filtered accounts, and never annualizes sub-1Y returns.
   function periodChangeModifiedDietz(histMap: HistMap, p: PeriodKey) {
     try {
-      const histMapSafe = histMap || {};
-
-      // Historical FX rate for the period start (fetched alongside other symbols)
-      const histFxRate = histMapSafe['USDCAD=X'] ?? usdCadRate ?? 1;
-
-      // Determine the start date for each period
       const now = new Date();
       let startDate: Date;
       switch (p) {
@@ -821,10 +834,9 @@ export default function Holdings() {
         case '5y': startDate = new Date(now.getFullYear() - 5, now.getMonth(), now.getDate()); break;
         default: startDate = new Date(now.getFullYear(), now.getMonth() - 3, now.getDate());
       }
-      const startIso = startDate.toISOString().split('T')[0];
-      const totalDays = Math.max(1, Math.round((now.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24)));
+      const startIso = toLocalIsoDate(startDate);
+      const endIso = toLocalIsoDate(now);
 
-      // Reconstruct starting cash balance from current cash balance by unwinding cash flows in the period
       const currentCash: Record<string, number> = { CAD: 0, USD: 0 };
       for (const aId of Array.from(activeAccountIds)) {
         const acct = accountMap.get(aId);
@@ -833,213 +845,51 @@ export default function Holdings() {
           currentCash.USD += acct.balances['USD'] || 0;
         }
       }
-      const startCash = { ...currentCash };
 
-      // Build a map of security shares held at the START of the period
-      // Sum across all accounts (rows can contain the same symbol in multiple accounts)
-      const startShares: Record<string, number> = {};
-      for (const r of rows) {
-        if (!r.sec?.symbol) continue;
-        startShares[r.sec.symbol] = (startShares[r.sec.symbol] || 0) + (Number(r.shares) || 0);
-      }
+      const periodHoldings = enriched
+        .filter((h) => Boolean(h.sec?.symbol))
+        .map((h) => ({
+          accountId: h.accountId,
+          securityId: h.securityId,
+          symbol: h.sec!.symbol,
+          shares: Number(h.shares) || 0,
+          homeMarketValue: h.homeMarketValue,
+          averageCost: Number(h.averageCost) || 0,
+          currency: h.sec?.currency || h.acct?.currency || 'CAD',
+        }));
 
-      const txsInPeriod = filteredTx.filter(t => t.date >= startIso).sort((a, b) => b.date.localeCompare(a.date));
+      const res = calculatePeriodPortfolioReturn({
+        transactions: filteredTx,
+        currentHoldings: periodHoldings,
+        currentCash,
+        historicalPrices: histMap || {},
+        currentPrices: priceMap,
+        securitiesById: securityMap,
+        accountCurrencyMap,
+        txTypeMap: txTypeMap as any,
+        startDate: startIso,
+        endDate: endIso,
+        homeCurrency,
+        currentFxRate: usdCadRate || 1,
+        scopeAccountIds: activeAccountIds,
+      });
 
-      // Track net external cash flows for Modified Dietz
-      let weightedCashFlows = 0;
-      let netCashFlows = 0;
-
-      const TX_CASH_IMPACT: Record<string, 'increase' | 'decrease' | 'none'> = {
-        buy: 'decrease',
-        withdrawal: 'decrease',
-        'transfer out': 'decrease',
-        fee: 'decrease',
-        tax: 'decrease',
-        sell: 'increase',
-        dividend: 'increase',
-        interest: 'increase',
-        deposit: 'increase',
-        contribution: 'increase',
-        'transfer in': 'increase',
-        'capital gain distribution': 'increase',
-        'stock lending': 'increase',
-        cash: 'increase',
-        'currency conversion': 'decrease',
-        'currency_conversion': 'decrease',
-        'return of capital': 'none',
-        distribution: 'none',
-        'reinvested dividend': 'none',
-        'stock split': 'none',
-        'reinvested capital gain': 'none',
+      if (!res) return null;
+      return {
+        dollar: res.dollarGain,
+        pct: res.cumulativePct,
+        annualizedPct: res.annualizedPct,
       };
-
-      for (const tx of txsInPeriod) {
-        const sec = tx.securityId ? securityMap.get(tx.securityId) : null;
-        const symbol = sec?.symbol;
-        const typeLower = (tx.type || '').toLowerCase();
-        const txDate = new Date(tx.date);
-        const daysRemaining = Math.max(0, Math.round((now.getTime() - txDate.getTime()) / (1000 * 60 * 60 * 24)));
-        const weight = Math.min(1, Math.max(0, daysRemaining / totalDays));
-
-        // Unwind share changes to reconstruct starting shares
-        if (symbol) {
-          if (typeLower === 'buy' || typeLower === 'reinvested dividend') {
-            startShares[symbol] = (startShares[symbol] || 0) - (tx.shares || 0);
-          } else if (typeLower === 'sell') {
-            startShares[symbol] = (startShares[symbol] || 0) + Math.abs(tx.shares || 0);
-          } else if (typeLower === 'stock split' && tx.splitRatio) {
-            const currentShares = startShares[symbol] || 0;
-            startShares[symbol] = currentShares / tx.splitRatio;
-          }
-        }
-
-        // Unwind cash changes to reconstruct starting cash (match calculateRunningBalances)
-        const hasSharesAndPrice = tx.shares && (tx.pricePerShare != null || tx.price != null);
-        const amt = (hasSharesAndPrice && (typeLower === 'buy' || typeLower === 'sell'))
-          ? Math.abs(tx.shares! * (tx.pricePerShare ?? tx.price!)!)
-          : Math.abs(Number(tx.amount) || 0);
-        const c = Math.abs(Number(tx.commission) || 0);
-        const acctCcy = accountMap.get(tx.accountId)?.currency || 'CAD';
-        const ccy = (tx.currency || acctCcy).toUpperCase();
-        const targetCcy = tx.targetCurrency ? tx.targetCurrency.toUpperCase() : undefined;
-
-        const typeDef = txTypeMap.get(typeLower);
-        const impact = (typeDef?.cashImpact as 'increase' | 'decrease' | 'none' | undefined) || TX_CASH_IMPACT[typeLower] || 'none';
-        if (typeLower === 'currency_conversion' || typeLower === 'currency conversion') {
-          if (startCash[ccy] !== undefined) startCash[ccy] += (amt + c);
-          if (targetCcy && startCash[targetCcy] !== undefined) {
-            startCash[targetCcy] -= Math.abs(tx.targetAmount || 0);
-          }
-        } else {
-          if (impact === 'increase') {
-            if (startCash[ccy] !== undefined) startCash[ccy] -= (amt - c);
-          } else if (impact === 'decrease') {
-            if (startCash[ccy] !== undefined) startCash[ccy] += (amt + c);
-          } else {
-            if (startCash[ccy] !== undefined) startCash[ccy] += c;
-          }
-        }
-
-        // Track external cash flows (contributions/withdrawals)
-        if (['contribution', 'transfer in', 'deposit'].includes(typeLower)) {
-          const val = Math.abs(tx.amount || 0);
-          const approxFx = (usdCadRate || 1) + (histFxRate - (usdCadRate || 1)) * weight;
-          const homeVal = convertCurrency(val, ccy, homeCurrency, approxFx);
-          netCashFlows += homeVal;
-          weightedCashFlows += homeVal * weight;
-        } else if (typeLower === 'cash') {
-          const val = Number(tx.amount) || 0;
-          const approxFx = (usdCadRate || 1) + (histFxRate - (usdCadRate || 1)) * weight;
-          const homeVal = convertCurrency(val, ccy, homeCurrency, approxFx);
-          netCashFlows += homeVal;
-          weightedCashFlows += homeVal * weight;
-        } else if (['withdrawal', 'transfer out'].includes(typeLower)) {
-          const val = Math.abs(tx.amount || 0);
-          const approxFx = (usdCadRate || 1) + (histFxRate - (usdCadRate || 1)) * weight;
-          const homeVal = convertCurrency(val, ccy, homeCurrency, approxFx);
-          netCashFlows -= homeVal;
-          weightedCashFlows -= homeVal * weight;
-        }
-      }
-
-      // Compute starting portfolio value using historical prices, historical cash, and historical FX
-      let beginValue = 0;
-      let hasAnyPrice = false;
-      for (const [symbol, shares] of Object.entries(startShares)) {
-        if (shares <= 0.00001) continue;
-        if (symbol === 'USDCAD=X') continue; // skip FX pair itself
-        let hp = histMapSafe[symbol];
-        
-        // Fallback hierarchy for starting price:
-        if (hp === null || hp === undefined) {
-          // 1. Try to get price from the transaction closest to startIso
-          const txPrice = getEstimatedPriceFromTransactions(symbol, startIso);
-          if (txPrice !== null && txPrice > 0) {
-            hp = txPrice;
-          }
-        }
-        
-        if (hp === null || hp === undefined) {
-          // 2. Try current live price cache
-          const cached = priceMap.get(symbol);
-          if (cached && cached.price > 0) {
-            hp = Number(cached.price);
-          }
-        }
-
-        if (hp === null || hp === undefined) {
-          // 3. Fallback to average cost in current holdings (if present)
-          const currentHolding = rows.find(r => r.sec?.symbol === symbol);
-          if (currentHolding && currentHolding.averageCost > 0) {
-            hp = Number(currentHolding.averageCost);
-          }
-        }
-
-        if (hp !== null && hp !== undefined) {
-          let val = shares * hp;
-          const cached = priceMap.get(symbol);
-          const sec = Array.from(securityMap.values()).find(s => s.symbol === symbol);
-          // Prefer cached live price currency, then security currency, fallback to USD
-          const priceCcy = cached?.currency || sec?.currency || 'USD';
-          
-          // Use HISTORICAL FX rate for the beginning value
-          if (priceCcy !== homeCurrency) {
-            if (homeCurrency === 'CAD' && priceCcy === 'USD') val *= histFxRate;
-            else if (homeCurrency === 'USD' && priceCcy === 'CAD') val /= histFxRate;
-          }
-          beginValue += val;
-          hasAnyPrice = true;
-        }
-      }
-
-      const hasStartSecurities = Object.keys(startShares).some(s => s !== 'USDCAD=X' && startShares[s] > 0.00001);
-      if (hasStartSecurities && !hasAnyPrice) {
-        return null;
-      }
-
-      // Add starting cash to beginning value
-      let beginCash = 0;
-      if (homeCurrency === 'CAD') {
-        beginCash = startCash.CAD + startCash.USD * histFxRate;
-      } else {
-        beginCash = startCash.USD + startCash.CAD / histFxRate;
-      }
-      beginValue += beginCash;
-
-      // Ending value = current total market value + current cash (already uses current FX)
-      const endSecuritiesValue = rows.reduce((s, r) => s + r.homeMarketValue, 0);
-      let endCash = 0;
-      if (homeCurrency === 'CAD') {
-        endCash = currentCash.CAD + currentCash.USD * usdCadRate;
-      } else {
-        endCash = currentCash.USD + currentCash.CAD / usdCadRate;
-      }
-      const endValue = endSecuritiesValue + endCash;
-
-      // Modified Dietz Return
-      let denominator = beginValue + weightedCashFlows;
-      
-      if (denominator === 0 && netCashFlows !== 0) {
-         denominator = netCashFlows;
-      }
-
-      if (denominator <= 0) {
-        return { dollar: endValue - beginValue - netCashFlows, pct: 0 };
-      }
-      const pct = ((endValue - beginValue - netCashFlows) / denominator) * 100;
-      const dollar = endValue - beginValue - netCashFlows;
-
-      return { dollar, pct };
     } catch (err) {
       console.error(`Error in periodChangeModifiedDietz for period ${p}:`, err);
       return null;
     }
   }
 
-  const changes: Record<string, { dollar?: number | null; pct?: number | null; loading: boolean }> = {};
+  const changes: Record<string, { dollar?: number | null; pct?: number | null; annualizedPct?: number | null; loading: boolean }> = {};
   for (const p of ALL_PERIODS) {
     const pc = periodChangeModifiedDietz(histPrices[p], p);
-    changes[p] = { dollar: pc?.dollar, pct: pc?.pct, loading: histLoading };
+    changes[p] = { dollar: pc?.dollar, pct: pc?.pct, annualizedPct: pc?.annualizedPct, loading: histLoading };
   }
 
   const categoryBreakdown = (() => {
@@ -1868,7 +1718,7 @@ export default function Holdings() {
               return (
                 <div key={key} className="p-3 rounded-lg border bg-card/30 flex flex-col items-center justify-center min-h-[72px] text-center">
                   <div className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest mb-1">{label}</div>
-                  <span className="text-xs text-muted-foreground/60 font-medium">N/A <br/><span className="text-[9px]">(Check console)</span></span>
+                  <span className="text-xs text-muted-foreground/60 font-medium">N/A <br/><span className="text-[9px]">(No hist. price)</span></span>
                 </div>
               );
             }
@@ -1883,6 +1733,11 @@ export default function Holdings() {
                 <div className={cn("text-[10px] font-medium opacity-80", isPos ? "text-emerald-500" : "text-rose-500")}>
                   {isPos ? '+' : ''}{formatCurrency(val.dollar || 0, homeCurrency as any)}
                 </div>
+                {val.annualizedPct !== null && val.annualizedPct !== undefined && (key === '3y' || key === '5y') && (
+                  <div className="text-[9px] text-muted-foreground font-mono mt-0.5" title="Annualized CAGR (GIPS ≥ 1Y)">
+                    {val.annualizedPct >= 0 ? '+' : ''}{val.annualizedPct.toFixed(1)}%/yr
+                  </div>
+                )}
               </div>
             );
           })}
@@ -1925,6 +1780,13 @@ export default function Holdings() {
                   </div>
                   <p className="text-xs font-medium text-foreground truncate mt-1">
                     {h.sec?.name || 'Unknown'}
+                  </p>
+                  <p className="text-[10px] text-muted-foreground mt-0.5 flex items-center gap-1.5">
+                    <span>{h.sec?.type}</span>
+                    <span className="opacity-40">·</span>
+                    <span className="font-mono font-semibold text-primary/90">
+                      {getPortfolioWeightPct(h.homeMarketValue).toFixed(1)}% of portfolio
+                    </span>
                   </p>
                 </div>
                 <div
@@ -2129,8 +1991,17 @@ export default function Holdings() {
                     >
                       <div className="flex items-center justify-between">
                         <div>
-                          <p className="text-xs max-w-[160px] truncate group-hover:text-primary font-medium transition-colors">{h.sec?.name || 'Unknown'}</p>
-                          <p className="text-xs text-muted-foreground">{h.sec?.type}</p>
+                          <p className="text-xs max-w-[180px] truncate group-hover:text-primary font-medium transition-colors">{h.sec?.name || 'Unknown'}</p>
+                          <div className="flex items-center gap-1.5 mt-0.5">
+                            <span className="text-[11px] text-muted-foreground">{h.sec?.type}</span>
+                            <span className="text-muted-foreground/40 text-[10px]">·</span>
+                            <span
+                              className="text-[10px] font-mono font-semibold text-primary/90 bg-primary/10 px-1.5 py-0 rounded whitespace-nowrap"
+                              title={`${getPortfolioWeightPct(h.homeMarketValue).toFixed(2)}% of filtered portfolio (${formatCurrency(h.homeMarketValue, homeCurrency)} of ${formatCurrency(filteredPortfolioTotal, homeCurrency)})`}
+                            >
+                              {getPortfolioWeightPct(h.homeMarketValue).toFixed(1)}% of port.
+                            </span>
+                          </div>
                         </div>
                       </div>
                     </td>
@@ -2276,7 +2147,13 @@ export default function Holdings() {
                             {group.account?.ownership && (
                               <span className="text-[10px] bg-blue-500/10 text-blue-600 dark:text-blue-400 px-1.5 py-0.5 rounded font-mono uppercase font-bold">{group.account?.ownership}</span>
                             )}
-                            <span className="text-xs text-muted-foreground font-normal">({group.rows.length} assets)</span>
+                            <span className="text-xs text-muted-foreground font-normal">
+                              ({group.rows.length} {group.rows.length === 1 ? 'asset' : 'assets'} ·{' '}
+                              <span className="font-mono font-semibold text-foreground/80">
+                                {getPortfolioWeightPct(group.totalMarket).toFixed(1)}%
+                              </span>
+                              )
+                            </span>
                           </div>
                         </td>
                         <td className="px-3 py-2.5 text-right font-mono text-xs font-bold text-foreground">
@@ -2328,8 +2205,17 @@ export default function Holdings() {
                           >
                             <div className="flex items-center justify-between">
                               <div>
-                                <p className="text-xs max-w-[160px] truncate group-hover:text-primary font-medium transition-colors">{h.sec?.name || 'Unknown'}</p>
-                                <p className="text-xs text-muted-foreground">{h.sec?.type}</p>
+                                <p className="text-xs max-w-[180px] truncate group-hover:text-primary font-medium transition-colors">{h.sec?.name || 'Unknown'}</p>
+                                <div className="flex items-center gap-1.5 mt-0.5">
+                                  <span className="text-[11px] text-muted-foreground">{h.sec?.type}</span>
+                                  <span className="text-muted-foreground/40 text-[10px]">·</span>
+                                  <span
+                                    className="text-[10px] font-mono font-semibold text-primary/90 bg-primary/10 px-1.5 py-0 rounded whitespace-nowrap"
+                                    title={`${getPortfolioWeightPct(h.homeMarketValue).toFixed(2)}% of filtered portfolio${group.totalMarket > 0 ? ` · ${((h.homeMarketValue / group.totalMarket) * 100).toFixed(1)}% of ${group.account?.name || 'account'}` : ''}`}
+                                  >
+                                    {getPortfolioWeightPct(h.homeMarketValue).toFixed(1)}% of port.
+                                  </span>
+                                </div>
                               </div>
                             </div>
                           </td>
@@ -2477,8 +2363,16 @@ export default function Holdings() {
                               </td>
                               <td className="px-3 py-2">
                                 <div className="flex items-center gap-1.5">
-                                  <Coins className="h-3.5 w-3.5 text-muted-foreground" />
-                                  <span className="text-xs font-semibold text-foreground">Cash Balance ({ccy})</span>
+                                  <Coins className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                                  <div>
+                                    <span className="text-xs font-semibold text-foreground block">Cash Balance ({ccy})</span>
+                                    <span
+                                      className="text-[10px] font-mono font-semibold text-muted-foreground"
+                                      title={`${getPortfolioWeightPct(homeCashAmt).toFixed(2)}% of filtered portfolio`}
+                                    >
+                                      {getPortfolioWeightPct(homeCashAmt).toFixed(1)}% of port.
+                                    </span>
+                                  </div>
                                 </div>
                               </td>
                               <td className="px-3 py-2">

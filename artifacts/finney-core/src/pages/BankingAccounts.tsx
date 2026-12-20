@@ -1,11 +1,11 @@
-import { useAccounts, useAccountPermissions } from '../hooks/useFinanceData';
+import { useAccounts, useAccountPermissions, useAccountDataPresence, useAppSettings, useFxRate } from '../hooks/useFinanceData';
 import { useFormDraft } from '../hooks/useFormDraft';
 import { useAuth } from '../contexts/AuthContext';
-import { useState, useEffect } from 'react';
+import { useState, useMemo } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { db, type Account } from '@/lib/db';
-import { apiFetch } from '@/lib/api';
 import { formatCurrency } from '@/lib/csvUtils';
+import { BANKING_ACCOUNT_TYPES, calculateAccountCash } from '@workspace/finance-logic';
 import { Plus, Pencil, Trash2, Landmark, Upload } from 'lucide-react';
 import { Link } from 'wouter';
 import { Button } from '@/components/ui/button';
@@ -18,7 +18,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useToast } from '@/hooks/use-toast';
 import { hasEditAccessForAccount as hasEditAccess } from '@/lib/utils';
 
-const FINANCE_ACCOUNT_TYPES = ['Checking', 'Savings', 'Credit Card', 'Cash', 'Line of Credit', 'Expenses'] as const;
+const FINANCE_ACCOUNT_TYPES = BANKING_ACCOUNT_TYPES;
 
 type AccountForm = {
   name: string; type: typeof FINANCE_ACCOUNT_TYPES[number]; currency: 'CAD' | 'USD';
@@ -43,33 +43,27 @@ export default function BankingAccounts() {
     return hasEditAccess(accountId, user, accountPermissions);
   };
 
-  const allAccounts = useAccounts().data || [];
-  const accounts = allAccounts.filter(a => FINANCE_ACCOUNT_TYPES.includes(a.type as any));
+  const allAccountsQuery = useAccounts();
+  const allAccounts = allAccountsQuery.data;
+  const accounts = useMemo(
+    () => (allAccounts || []).filter(a => FINANCE_ACCOUNT_TYPES.includes(a.type as any)),
+    [allAccounts],
+  );
+  const { data: serverPresence } = useAccountDataPresence();
+  const appSettings = useAppSettings().data;
+  const homeCurrency = appSettings?.homeCurrency || 'CAD';
+  const { usdCadRate } = useFxRate();
 
-  const [dataPresence, setDataPresence] = useState<Record<string, boolean>>({});
-
-  useEffect(() => {
-    if (!accounts || accounts.length === 0) return;
-    let cancelled = false;
-    apiFetch('/finance/accounts/data-presence')
-      .then((serverPresence: Record<string, boolean>) => {
-        if (cancelled) return;
-        const merged: Record<string, boolean> = {};
-        for (const acc of accounts) {
-          const hasNonZeroBalance = Boolean(
-            acc.balances && Object.values(acc.balances).some((b) => b !== 0)
-          );
-          merged[acc.id] = Boolean(serverPresence?.[acc.id]) || hasNonZeroBalance;
-        }
-        setDataPresence(merged);
-      })
-      .catch(() => {
-        // Ignore transient fetch errors
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [accounts]);
+  const dataPresence = useMemo(() => {
+    const merged: Record<string, boolean> = {};
+    for (const acc of accounts) {
+      const hasNonZeroBalance = Boolean(
+        acc.balances && Object.values(acc.balances).some((b) => b !== 0)
+      );
+      merged[acc.id] = Boolean(serverPresence?.[acc.id]) || hasNonZeroBalance;
+    }
+    return merged;
+  }, [accounts, serverPresence]);
 
   function openNewAccount() {
     if (accountDialog.editing) {
@@ -114,10 +108,11 @@ export default function BankingAccounts() {
     toast({ title: 'Account deleted' });
   }
 
-  const totalBalance = (accounts || []).reduce((sum, a) => {
-    // Sum across currencies (simplified)
-    return sum + (a.balances?.['CAD'] || 0) + (a.balances?.['USD'] || 0);
-  }, 0);
+  const totalBalance = useMemo(() => {
+    return accounts.reduce((sum, a) => {
+      return sum + calculateAccountCash(a.balances, homeCurrency, usdCadRate).totalHome;
+    }, 0);
+  }, [accounts, homeCurrency, usdCadRate]);
 
   return (
     <div className="p-4 sm:p-6 space-y-4 sm:space-y-5">
@@ -138,7 +133,7 @@ export default function BankingAccounts() {
           <CardContent className="p-6 flex justify-between items-center">
             <div>
               <p className="text-blue-200 text-sm font-medium mb-1">Total Cash & Credit</p>
-              <h2 className="text-3xl font-bold tracking-tight">{formatCurrency(totalBalance)}</h2>
+              <h2 className="text-3xl font-bold tracking-tight">{formatCurrency(totalBalance, homeCurrency)}</h2>
             </div>
             <div className="w-12 h-12 rounded-full bg-blue-800/50 flex items-center justify-center">
               <Landmark className="h-6 w-6 text-blue-200" />

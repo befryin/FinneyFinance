@@ -85,10 +85,10 @@ export async function seedSecuritiesAndSettings() {
       homepageUrl: "https://www.vanguard.ca/en/advisor/products/products-group/etfs/VGRO",
       portfolioInfoUrl: "https://www.vanguard.ca/en/advisor/products/products-group/etfs/VGRO",
       allocations: [
-        { name: "US Equity", weight: 35 },
-        { name: "International Equity", weight: 25 },
-        { name: "Canadian Equity", weight: 20 },
-        { name: "Fixed Income", weight: 20 },
+        { name: "US Equity", weight: 0.35 },
+        { name: "International Equity", weight: 0.25 },
+        { name: "Canadian Equity", weight: 0.20 },
+        { name: "Fixed Income", weight: 0.20 },
       ],
     },
     {
@@ -99,9 +99,9 @@ export async function seedSecuritiesAndSettings() {
       homepageUrl: "https://www.blackrock.com/ca/investors/en/products/309480/ishares-core-equity-etf-portfolio",
       portfolioInfoUrl: "https://www.blackrock.com/ca/investors/en/products/309480/ishares-core-equity-etf-portfolio",
       allocations: [
-        { name: "US Equity", weight: 45 },
-        { name: "International Equity", weight: 30 },
-        { name: "Canadian Equity", weight: 25 },
+        { name: "US Equity", weight: 0.45 },
+        { name: "International Equity", weight: 0.30 },
+        { name: "Canadian Equity", weight: 0.25 },
       ],
     },
     {
@@ -111,7 +111,7 @@ export async function seedSecuritiesAndSettings() {
       currency: "CAD",
       homepageUrl: "https://www.vanguard.ca/en/advisor/products/products-group/etfs/VCN",
       portfolioInfoUrl: "https://www.vanguard.ca/en/advisor/products/products-group/etfs/VCN",
-      allocations: [{ name: "Canadian Equity", weight: 100 }],
+      allocations: [{ name: "Canadian Equity", weight: 1.0 }],
     },
     {
       symbol: "XIU.TO",
@@ -120,7 +120,7 @@ export async function seedSecuritiesAndSettings() {
       currency: "CAD",
       homepageUrl: "https://www.blackrock.com/ca/investors/en/products/239832/ishares-sptsx-60-index-etf",
       portfolioInfoUrl: "https://www.blackrock.com/ca/investors/en/products/239832/ishares-sptsx-60-index-etf",
-      allocations: [{ name: "Canadian Equity", weight: 100 }],
+      allocations: [{ name: "Canadian Equity", weight: 1.0 }],
     },
     {
       symbol: "ZAG.TO",
@@ -129,7 +129,7 @@ export async function seedSecuritiesAndSettings() {
       currency: "CAD",
       homepageUrl: "https://www.bmoloam.com/global/products/zag",
       portfolioInfoUrl: "https://www.bmoloam.com/global/products/zag",
-      allocations: [{ name: "Fixed Income", weight: 100 }],
+      allocations: [{ name: "Fixed Income", weight: 1.0 }],
     },
     {
       symbol: "VTI",
@@ -138,7 +138,7 @@ export async function seedSecuritiesAndSettings() {
       currency: "USD",
       homepageUrl: "https://investor.vanguard.com/investment-products/etfs/profile/vti",
       portfolioInfoUrl: "https://investor.vanguard.com/investment-products/etfs/profile/vti",
-      allocations: [{ name: "US Equity", weight: 100 }],
+      allocations: [{ name: "US Equity", weight: 1.0 }],
     },
     {
       symbol: "VXUS",
@@ -147,7 +147,7 @@ export async function seedSecuritiesAndSettings() {
       currency: "USD",
       homepageUrl: "https://investor.vanguard.com/investment-products/etfs/profile/vxus",
       portfolioInfoUrl: "https://investor.vanguard.com/investment-products/etfs/profile/vxus",
-      allocations: [{ name: "International Equity", weight: 100 }],
+      allocations: [{ name: "International Equity", weight: 1.0 }],
     },
     {
       symbol: "XAW.TO",
@@ -157,8 +157,8 @@ export async function seedSecuritiesAndSettings() {
       homepageUrl: "https://www.blackrock.com/ca/investors/en/products/272108/ishares-core-msci-all-country-world-ex-canada-index-etf",
       portfolioInfoUrl: "https://www.blackrock.com/ca/investors/en/products/272108/ishares-core-msci-all-country-world-ex-canada-index-etf",
       allocations: [
-        { name: "US Equity", weight: 60 },
-        { name: "International Equity", weight: 40 },
+        { name: "US Equity", weight: 0.60 },
+        { name: "International Equity", weight: 0.40 },
       ],
     },
     {
@@ -168,7 +168,7 @@ export async function seedSecuritiesAndSettings() {
       currency: "USD",
       homepageUrl: "https://www.apple.com",
       portfolioInfoUrl: "https://finance.yahoo.com/quote/AAPL",
-      allocations: [{ name: "US Equity", weight: 100 }],
+      allocations: [{ name: "US Equity", weight: 1.0 }],
     },
     {
       symbol: "RY.TO",
@@ -177,7 +177,7 @@ export async function seedSecuritiesAndSettings() {
       currency: "CAD",
       homepageUrl: "https://www.rbc.com",
       portfolioInfoUrl: "https://finance.yahoo.com/quote/RY.TO",
-      allocations: [{ name: "Canadian Equity", weight: 100 }],
+      allocations: [{ name: "Canadian Equity", weight: 1.0 }],
     },
     {
       symbol: "TD.TO",
@@ -186,7 +186,7 @@ export async function seedSecuritiesAndSettings() {
       currency: "CAD",
       homepageUrl: "https://www.td.com",
       portfolioInfoUrl: "https://finance.yahoo.com/quote/TD.TO",
-      allocations: [{ name: "Canadian Equity", weight: 100 }],
+      allocations: [{ name: "Canadian Equity", weight: 1.0 }],
     },
   ];
 

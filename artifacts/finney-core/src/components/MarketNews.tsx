@@ -7,6 +7,8 @@ import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { defaultRssFeeds } from './RssFeedSettings';
 import { useAppSettings } from '../hooks/useFinanceData';
+import { apiFetch } from '@/lib/api';
+import { toSafeHttpUrl } from '@/lib/urlUtils';
 import DOMPurify from 'dompurify';
 
 export type NewsItem = {
@@ -56,35 +58,28 @@ export function MarketNews({
   useEffect(() => {
     if (!appSettings) return;
 
-    async function fetchNews() {
+    let cancelled = false;
+    async function fetchNews(forceRefresh: boolean) {
       try {
-        const customFeeds = appSettings.rssFeeds;
-
-        const query = new URLSearchParams();
-        if (refreshTrigger > 0) query.append('refresh', 'true');
-        if (customFeeds && Array.isArray(customFeeds)) {
-          query.append('feeds', JSON.stringify(customFeeds));
+        const url = forceRefresh ? '/markets/news?refresh=true' : '/markets/news';
+        const data = await apiFetch<{ news?: NewsItem[] }>(url);
+        if (!cancelled) {
+          setNews(data.news || []);
+          setLastFetched(new Date());
         }
-
-        const url = `/api/markets/news?${query.toString()}`;
-        const res = await fetch(url, {
-          headers: {
-            'Authorization': `Bearer ${localStorage.getItem('finney_token')}`
-          }
-        });
-        const data = await res.json();
-        setNews(data.news || []);
-        setLastFetched(new Date());
       } catch (err) {
         console.error('Failed to fetch market news', err);
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     }
-    fetchNews();
-    // Auto-refresh every 30 minutes (aligns with server cache TTL)
-    const interval = setInterval(fetchNews, 30 * 60 * 1000);
-    return () => clearInterval(interval);
+    fetchNews(refreshTrigger > 0);
+    // Auto-refresh every 30 minutes without busting the server cache
+    const interval = setInterval(() => fetchNews(false), 30 * 60 * 1000);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
   }, [refreshTrigger, appSettings]);
 
   const customFeeds = appSettings?.rssFeeds || defaultRssFeeds;
@@ -94,43 +89,6 @@ export function MarketNews({
 
   const handlePublisherChange = async (value: string) => {
     setFilterPublisher(value);
-    if (value === 'All') return;
-
-    // Check if we already have articles for this publisher in the local state
-    const hasArticles = news.some(n => n.publisher === value);
-    if (!hasArticles) {
-      try {
-        setLoading(true);
-        const feed = customFeeds.find((f: any) => f.publisher === value);
-        if (feed) {
-          const query = new URLSearchParams();
-          query.append('feeds', JSON.stringify([feed]));
-          
-          const url = `/api/markets/news?${query.toString()}`;
-          const res = await fetch(url, {
-            headers: {
-              'Authorization': `Bearer ${localStorage.getItem('finney_token')}`
-            }
-          });
-          const data = await res.json();
-          
-          if (data.news && data.news.length > 0) {
-            setNews(prev => {
-              const combined = [...prev, ...data.news];
-              const uniqueMap = new Map();
-              for (const item of combined) {
-                uniqueMap.set(item.title, item);
-              }
-              return Array.from(uniqueMap.values());
-            });
-          }
-        }
-      } catch (err) {
-        console.error(`Failed to dynamically fetch news for ${value}`, err);
-      } finally {
-        setLoading(false);
-      }
-    }
   };
 
   let filteredNews = [...news];
@@ -246,7 +204,7 @@ export function MarketNews({
             )}
             {activeLink && (
               <>
-                <Button variant="outline" size="sm" onClick={() => window.open(activeLink, '_blank')} className="h-7 px-2 text-xs" title="Open in new tab">
+                <Button variant="outline" size="sm" onClick={() => { const safe = toSafeHttpUrl(activeLink); if (safe) window.open(safe, '_blank', 'noopener,noreferrer'); }} className="h-7 px-2 text-xs" title="Open in new tab">
                   <ExternalLink className="h-3 w-3" />
                 </Button>
                 <Button variant="ghost" size="sm" onClick={() => setActiveLink(null)} className="h-7 px-2 text-xs">
@@ -297,10 +255,10 @@ export function MarketNews({
               </Button>
             </div>
             <iframe 
-              src={activeLink} 
+              src={toSafeHttpUrl(activeLink) || 'about:blank'} 
               className="w-full flex-1 border-none bg-white"
               title="News Article"
-              sandbox="allow-same-origin allow-scripts allow-popups allow-forms"
+              sandbox="allow-scripts allow-popups allow-forms"
             />
           </div>
         ) : loading && news.length === 0 ? (
@@ -317,26 +275,29 @@ export function MarketNews({
                   ? date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
                   : date.toLocaleDateString([], { month: 'short', day: 'numeric' });
 
+                const safeLink = toSafeHttpUrl(item.link);
                 return (
                   <button
                     key={item.uuid}
-                    onClick={() => setActiveLink(item.link)}
+                    onClick={() => { if (safeLink) setActiveLink(safeLink); }}
                     className="w-full text-left block p-4 hover:bg-muted/50 transition-colors group"
                   >
                     <div className="flex items-center justify-between text-[10px] text-muted-foreground font-medium uppercase tracking-wider mb-1.5">
                       <span className="text-primary/80 font-bold">{item.publisher}</span>
                       <div className="flex items-center gap-2">
                         <span>{timeString}</span>
-                        <a 
-                          href={item.link} 
-                          target="_blank" 
-                          rel="noopener noreferrer"
-                          onClick={(e) => e.stopPropagation()}
-                          className="hover:text-primary transition-colors p-0.5 rounded hover:bg-muted"
-                          title="Open directly in new tab"
-                        >
-                          <ExternalLink className="h-3 w-3" />
-                        </a>
+                        {safeLink && (
+                          <a 
+                            href={safeLink} 
+                            target="_blank" 
+                            rel="noopener noreferrer"
+                            onClick={(e) => e.stopPropagation()}
+                            className="hover:text-primary transition-colors p-0.5 rounded hover:bg-muted"
+                            title="Open directly in new tab"
+                          >
+                            <ExternalLink className="h-3 w-3" />
+                          </a>
+                        )}
                       </div>
                     </div>
                     <div className="text-sm font-semibold leading-snug mb-1.5 line-clamp-2 group-hover:text-primary transition-colors">

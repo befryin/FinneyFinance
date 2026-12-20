@@ -132,12 +132,8 @@ def parse_cds_pdf(pdf_path, filename):
         for box_id, box_name in BOX_NAMES.items():
             values = collect_box_values(main_table, box_id, num_distributions)
             if data['method'] == 'PERCENT':
-                percentage = 0.0
-                for v in values:
-                    if v > 0:
-                        percentage = v / 100.0
-                        break
-                final_value = percentage * total_distribution
+                # Multiply each distribution's percentage by its corresponding per-unit distribution amount
+                final_value = sum((v / 100.0) * d for v, d in zip(values, dist_amounts))
             else:
                 final_value = sum(values)
             

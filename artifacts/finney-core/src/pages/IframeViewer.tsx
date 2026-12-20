@@ -1,6 +1,7 @@
 import { useParams } from 'wouter';
 import { useAppSettings } from '@/hooks/useFinanceData';
 import { DEFAULT_MENU_CONFIG } from '@/lib/defaultMenu';
+import { toSafeHttpUrl } from '@/lib/urlUtils';
 import { Button } from '@/components/ui/button';
 import { ExternalLink } from 'lucide-react';
 
@@ -9,7 +10,6 @@ export default function IframeViewer() {
   const appSettings = useAppSettings();
   const menuConfig = appSettings.data?.menuConfig || DEFAULT_MENU_CONFIG;
 
-  // find custom item in sections
   let customItem: any = null;
   if (Array.isArray(menuConfig)) {
     for (const section of menuConfig) {
@@ -20,28 +20,33 @@ export default function IframeViewer() {
     }
   }
 
-  if (!customItem) {
+  const safeUrl = customItem ? toSafeHttpUrl(customItem.url) : null;
+
+  if (!customItem || !safeUrl) {
     return (
       <div className="flex flex-col items-center justify-center h-[calc(100vh-6rem)] p-4">
-        <h2 className="text-xl font-bold mb-2">Custom page not found</h2>
-        <p className="text-muted-foreground text-sm">The requested custom menu item could not be loaded.</p>
+        <h2 className="text-xl font-bold mb-2">
+          {!customItem ? 'Custom page not found' : 'Invalid or unsafe URL'}
+        </h2>
+        <p className="text-muted-foreground text-sm">
+          {!customItem
+            ? 'The requested custom menu item could not be loaded.'
+            : 'Custom pages must use an explicit http:// or https:// URL.'}
+        </p>
       </div>
     );
   }
 
   const handleOpenNewTab = () => {
-    if (customItem.url) {
-      window.open(customItem.url, '_blank', 'noopener,noreferrer');
-    }
+    window.open(safeUrl, '_blank', 'noopener,noreferrer');
   };
 
   return (
     <div className="w-full h-[calc(100vh-4.5rem)] md:h-[calc(100vh-0.5rem)] flex flex-col bg-background">
-      {/* Title bar showing custom page name and URL */}
       <div className="border-b px-4 py-2.5 flex items-center justify-between bg-card text-card-foreground shrink-0 shadow-xs">
         <div className="flex flex-col min-w-0">
           <h1 className="font-semibold text-sm truncate">{customItem.label}</h1>
-          <span className="text-[10px] text-muted-foreground font-mono truncate max-w-xs md:max-w-md">{customItem.url}</span>
+          <span className="text-[10px] text-muted-foreground font-mono truncate max-w-xs md:max-w-md">{safeUrl}</span>
         </div>
         <Button
           variant="outline"
@@ -53,11 +58,10 @@ export default function IframeViewer() {
           <span>Open in New Tab</span>
         </Button>
       </div>
-      
-      {/* Sandbox/Best practice loaded iframe */}
+
       <div className="flex-1 w-full bg-white relative overflow-hidden">
         <iframe
-          src={customItem.url}
+          src={safeUrl}
           className="w-full h-full border-none absolute inset-0"
           title={customItem.label}
           sandbox="allow-scripts allow-popups allow-forms allow-downloads"

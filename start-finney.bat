@@ -23,7 +23,7 @@ if errorlevel 1 (
 REM 2. Create artifacts\finney-api\.env with a random JWT_SECRET if it does not exist
 if not exist "artifacts\finney-api\.env" (
     echo Creating local security configuration ^(artifacts\finney-api\.env^)...
-    powershell -NoProfile -Command "$s = -join ((48..57)+(65..90)+(97..122) | Get-Random -Count 48 | ForEach-Object {[char]$_}); \"PORT=3030`nJWT_SECRET=$s\" | Out-File -Encoding ascii -FilePath 'artifacts\finney-api\.env'"
+    powershell -NoProfile -Command "$b = New-Object byte[] 32; [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); $s = -join ($b | ForEach-Object { $_.ToString('x2') }); \"PORT=3030`nJWT_SECRET=$s\" | Out-File -Encoding ascii -FilePath 'artifacts\finney-api\.env'"
     if errorlevel 1 (
         echo [!] Could not create artifacts\finney-api\.env automatically.
         echo Please create it manually using Notepad ^(see README.md^).

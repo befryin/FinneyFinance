@@ -1,5 +1,6 @@
 import { LedgerTransaction, ExpenseCategory, Account } from './db';
 import Papa from 'papaparse';
+import { sanitizeCsvCell } from './csvUtils';
 
 export interface ExportOptions {
   flipSign?: boolean;
@@ -49,7 +50,7 @@ export function exportCSV(
     for (const key of activeKeys) {
       const config = columnMapping[key];
       if (config) {
-        row[config.header] = config.getValue(t);
+        row[config.header] = sanitizeCsvCell(config.getValue(t));
       }
     }
     return row;

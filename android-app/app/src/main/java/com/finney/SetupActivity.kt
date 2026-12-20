@@ -128,6 +128,15 @@ class SetupActivity : AppCompatActivity() {
         // Clean host input
         val cleanHost = host.removePrefix("http://").removePrefix("https://").removeSuffix("/")
 
+        // Enforce HTTPS for public internet hosts; permit HTTP only for private LAN / loopback servers
+        if (!useSsl && !isPrivateLanOrLocalHost(cleanHost)) {
+            showErrorDialog(
+                "http://$cleanHost",
+                "Cleartext HTTP is only permitted for private LAN or localhost addresses (e.g. 192.168.x.x, 10.x.x.x, 172.16-31.x.x, *.local). Please enable HTTPS (SSL) for public hosts."
+            )
+            return
+        }
+
         val protocol = if (useSsl) "https" else "http"
         val formattedUrl = if (port.isNotEmpty()) {
             "$protocol://$cleanHost:$port"
@@ -166,6 +175,25 @@ class SetupActivity : AppCompatActivity() {
                 showErrorDialog(formattedUrl, errorMessage)
             }
         }
+    }
+
+    private fun isPrivateLanOrLocalHost(host: String): Boolean {
+        val lower = host.trim().lowercase()
+        if (lower == "localhost" || lower == "127.0.0.1" || lower == "10.0.2.2" ||
+            lower.endsWith(".local") || lower.endsWith(".lan") || lower.endsWith(".home") || lower.endsWith(".internal")
+        ) {
+            return true
+        }
+        val parts = lower.split(".")
+        if (parts.size == 4 && parts.all { it.toIntOrNull() in 0..255 }) {
+            val a = parts[0].toInt()
+            val b = parts[1].toInt()
+            if (a == 10 || a == 127) return true
+            if (a == 192 && b == 168) return true
+            if (a == 172 && b in 16..31) return true
+            if (a == 100 && b in 64..127) return true // Tailscale / CGNAT
+        }
+        return false
     }
 
     private fun testUrlConnection(urlString: String): Pair<Boolean, String> {

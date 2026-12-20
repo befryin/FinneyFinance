@@ -5,7 +5,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useRefreshTimer } from '../hooks/useRefreshTimer';
 import { db } from '@/lib/db';
 import { formatCurrency, formatPercent } from '@/lib/csvUtils';
-import { calculateDollarGainLoss, buildXirrFlows, calculateMWRR, isInternalTransfer, valueHolding, calculateAccountCash, convertCurrency } from '@workspace/finance-logic';
+import { calculateDollarGainLoss, buildXirrFlows, calculateMWRR, isInternalTransfer, valueHolding, calculateAccountCash, convertCurrency, normalizeAssetAllocations } from '@workspace/finance-logic';
 import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer, Legend } from 'recharts';
 import { TrendingUp, TrendingDown, RefreshCw, Calendar, ArrowRightLeft, Eye, EyeOff, Hash, AlertTriangle, ChevronDown, Clock } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -255,20 +255,15 @@ export default function Dashboard() {
     const categoriesMap = new Map((assetCategories || []).map(c => [c.id, c.name]));
     
     for (const h of holdingDetails) {
-      if (h.sec?.assetAllocations) {
-         try {
-           const parsed = JSON.parse(h.sec.assetAllocations);
-           for (const alloc of parsed) {
-             const catName = categoriesMap.get(alloc.categoryId) || alloc.categoryId;
-             allocationMap.set(catName, (allocationMap.get(catName) || 0) + (h.marketValue * alloc.weight));
-           }
-         } catch {
-           const cls = h.sec?.assetClass || 'Other';
-           allocationMap.set(cls, (allocationMap.get(cls) || 0) + h.marketValue);
-         }
+      const parsed = normalizeAssetAllocations(h.sec?.assetAllocations);
+      if (parsed.length > 0) {
+        for (const alloc of parsed) {
+          const catName = categoriesMap.get(alloc.categoryId) || alloc.categoryId;
+          allocationMap.set(catName, (allocationMap.get(catName) || 0) + (h.marketValue * alloc.weight));
+        }
       } else {
-         const cls = h.sec?.assetClass || 'Other';
-         allocationMap.set(cls, (allocationMap.get(cls) || 0) + h.marketValue);
+        const cls = h.sec?.assetClass || 'Other';
+        allocationMap.set(cls, (allocationMap.get(cls) || 0) + h.marketValue);
       }
     }
     const data = Array.from(allocationMap.entries()).map(([name, value]) => ({ name, value }));

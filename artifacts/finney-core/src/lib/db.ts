@@ -204,83 +204,102 @@ export interface AutoCategoryRule {
 
 import { apiFetch } from './api';
 
-class TableProxy {
-  constructor(public tableName: string) {}
-  
-  async toArray() {
-    return apiFetch(`/db/${this.tableName}`);
+type WritePayload<T> = {
+  [K in keyof T]?: T[K] extends string ? string | null : T[K] | null;
+} & Record<string, any>;
+
+class TableClient<T extends Record<string, any> = Record<string, any>> {
+  constructor(public readonly tableName: string) {}
+
+  async toArray(): Promise<T[]> {
+    return apiFetch<T[]>(`/db/${this.tableName}`);
   }
-  async add(item: any) {
+  async add(item: WritePayload<T>) {
     return apiFetch(`/db/${this.tableName}`, { method: 'POST', body: JSON.stringify(item) });
   }
-  async update(id: string, changes: any) {
+  async update(id: string, changes: WritePayload<T>) {
     return apiFetch(`/db/${this.tableName}/${id}`, { method: 'PATCH', body: JSON.stringify(changes) });
   }
   async delete(id: string) {
     return apiFetch(`/db/${this.tableName}/${id}`, { method: 'DELETE' });
   }
-  async bulkPut(items: any[]) {
+  async bulkPut(items: Array<WritePayload<T>>) {
     return apiFetch(`/db/${this.tableName}/bulk`, { method: 'PUT', body: JSON.stringify(items) });
   }
-  async bulkAdd(items: any[]) {
+  async bulkAdd(items: Array<WritePayload<T>>) {
     return apiFetch(`/db/${this.tableName}/bulk`, { method: 'POST', body: JSON.stringify(items) });
   }
   async clear() {
     return apiFetch(`/db/${this.tableName}`, { method: 'DELETE' });
   }
-  async count() {
-    const data = await apiFetch(`/db/${this.tableName}`);
+  async count(): Promise<number> {
+    const data = await apiFetch<T[]>(`/db/${this.tableName}`);
     return data.length;
   }
-  where(field: string) {
+  where<K extends keyof T & string>(field: K) {
     return {
-      equals: (value: any) => ({
-        toArray: () => apiFetch(`/db/${this.tableName}?${field}=${encodeURIComponent(value)}`),
-        delete: () => apiFetch(`/db/${this.tableName}?${field}=${encodeURIComponent(value)}`, { method: 'DELETE' }),
-        first: async () => {
-          const res = await apiFetch(`/db/${this.tableName}?${field}=${encodeURIComponent(value)}`);
+      equals: (value: string | number | boolean) => ({
+        toArray: () => apiFetch<T[]>(`/db/${this.tableName}?${field}=${encodeURIComponent(String(value))}`),
+        delete: () => apiFetch(`/db/${this.tableName}?${field}=${encodeURIComponent(String(value))}`, { method: 'DELETE' }),
+        first: async (): Promise<T | null> => {
+          const res = await apiFetch<T[]>(`/db/${this.tableName}?${field}=${encodeURIComponent(String(value))}`);
           return res[0] || null;
-        }
+        },
       }),
-      anyOf: (values: any[]) => ({
-        toArray: () => apiFetch(`/db/${this.tableName}?${field}_in=${encodeURIComponent(values.join(','))}`),
-        delete: () => apiFetch(`/db/${this.tableName}?${field}_in=${encodeURIComponent(values.join(','))}`, { method: 'DELETE' })
+      anyOf: (values: Array<string | number>) => ({
+        toArray: () => apiFetch<T[]>(`/db/${this.tableName}?${field}_in=${encodeURIComponent(values.join(','))}`),
+        delete: () => apiFetch(`/db/${this.tableName}?${field}_in=${encodeURIComponent(values.join(','))}`, { method: 'DELETE' }),
       }),
-      noneOf: (values: any[]) => ({
-        // Just mock this out as empty array for now since it's rarely used (distributionImports 'noneOf' was seen in db.ts mock)
-        toArray: () => Promise.resolve([])
-      })
+      noneOf: (_values: Array<string | number>) => ({
+        toArray: async (): Promise<T[]> => [],
+      }),
     };
   }
-  orderBy(field: string) {
+  orderBy<K extends keyof T & string>(field: K) {
     return {
-      toArray: () => apiFetch(`/db/${this.tableName}?sort=${field}`),
+      toArray: () => apiFetch<T[]>(`/db/${this.tableName}?sort=${field}`),
       reverse: () => ({
-        toArray: () => apiFetch(`/db/${this.tableName}?sort=-${field}`),
+        toArray: () => apiFetch<T[]>(`/db/${this.tableName}?sort=-${field}`),
         limit: (n: number) => ({
-          toArray: () => apiFetch(`/db/${this.tableName}?sort=-${field}&limit=${n}`)
-        })
-      })
+          toArray: () => apiFetch<T[]>(`/db/${this.tableName}?sort=-${field}&limit=${n}`),
+        }),
+      }),
     };
   }
-  filter(predicate: (v: any) => boolean) {
+  filter(predicate: (v: T) => boolean) {
     return {
-      toArray: async () => {
-        const data = await apiFetch(`/db/${this.tableName}`);
+      toArray: async (): Promise<T[]> => {
+        const data = await apiFetch<T[]>(`/db/${this.tableName}`);
         return data.filter(predicate);
-      }
+      },
     };
   }
 }
 
-export const db: any = new Proxy({}, {
-  get(target, prop: string) {
-    if (prop === 'transaction') {
-      return (mode: string, ...args: any[]) => args[args.length - 1]();
-    }
-    if (prop === 'contributions') {
-      return new TableProxy('contributionRecords');
-    }
-    return new TableProxy(prop);
-  }
-});
+export interface AssetCategory {
+  id: string;
+  name: string;
+  color: string;
+}
+
+export const db = {
+  portfolios: new TableClient<Portfolio>('portfolios'),
+  accounts: new TableClient<Account>('accounts'),
+  assetCategories: new TableClient<AssetCategory>('assetCategories'),
+  securities: new TableClient<Security>('securities'),
+  transactions: new TableClient<Transaction>('transactions'),
+  holdings: new TableClient<Holding>('holdings'),
+  contributionRecords: new TableClient<ContributionRecord>('contributionRecords'),
+  contributions: new TableClient<ContributionRecord>('contributionRecords'),
+  priceCache: new TableClient<PriceCache>('priceCache'),
+  distributionImports: new TableClient<DistributionImport>('distributionImports'),
+  cdsTaxBreakdowns: new TableClient<CdsTaxBreakdown>('cdsTaxBreakdowns'),
+  expenseCategories: new TableClient<ExpenseCategory>('expenseCategories'),
+  ledgerTransactions: new TableClient<LedgerTransaction>('ledgerTransactions'),
+  ledgerSplits: new TableClient<LedgerSplit>('ledgerSplits'),
+  ledgerRecurringTransactions: new TableClient<LedgerRecurringTransaction>('ledgerRecurringTransactions'),
+  autoCategoryRules: new TableClient<AutoCategoryRule>('autoCategoryRules'),
+  appSettings: new TableClient<Record<string, any>>('appSettings'),
+  transactionTypes: new TableClient<Record<string, any>>('transactionTypes'),
+  transaction: (_mode: string, ...args: any[]) => args[args.length - 1](),
+} as const;

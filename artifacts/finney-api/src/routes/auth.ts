@@ -5,9 +5,31 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import crypto from "crypto";
 import { requireAuth, AuthRequest } from "../middlewares/auth";
-import { JWT_SECRET } from "../lib/config";
+import { JWT_SECRET, setSessionCookie, clearSessionCookie } from "../lib/config";
 
 const router = Router();
+
+// Precomputed valid bcrypt hash (cost 10) for constant-time comparison when user does not exist
+const DUMMY_BCRYPT_HASH =
+  "$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy";
+
+function signSessionToken(user: {
+  id: string;
+  username: string;
+  role: string;
+  tokenVersion: number;
+}): string {
+  return jwt.sign(
+    {
+      id: user.id,
+      username: user.username,
+      role: user.role,
+      tv: user.tokenVersion,
+    },
+    JWT_SECRET,
+    { algorithm: "HS256", expiresIn: "7d" },
+  );
+}
 
 router.post("/register", async (req, res) => {
   const { username, password } = req.body || {};
@@ -67,24 +89,25 @@ router.post("/register", async (req, res) => {
             username: cleanUsername,
             passwordHash,
             role,
+            tokenVersion: 0,
             createdAt,
           })
           .run();
 
-        return { id, username: cleanUsername, role };
+        return { id, username: cleanUsername, role, tokenVersion: 0 };
       },
       { behavior: "immediate" },
     );
 
-    const token = jwt.sign(
-      { id: newUser.id, username: newUser.username, role: newUser.role },
-      JWT_SECRET,
-      { expiresIn: "7d" },
-    );
+    const token = signSessionToken(newUser);
+    setSessionCookie(res, req, token);
 
     res.json({
-      token,
-      user: newUser,
+      user: {
+        id: newUser.id,
+        username: newUser.username,
+        role: newUser.role,
+      },
     });
   } catch (err: any) {
     if (err.message === "REGISTRATION_CLOSED") {
@@ -115,6 +138,8 @@ router.post("/login", async (req, res) => {
 
   const user = db.select().from(users).where(eq(users.username, username.trim())).get();
   if (!user) {
+    // Perform dummy bcrypt comparison to mitigate username enumeration via timing
+    await bcrypt.compare(password, DUMMY_BCRYPT_HASH);
     res.status(401).json({ error: "Invalid credentials" });
     return;
   }
@@ -125,20 +150,26 @@ router.post("/login", async (req, res) => {
     return;
   }
 
-  const token = jwt.sign(
-    { id: user.id, username: user.username, role: user.role },
-    JWT_SECRET,
-    { expiresIn: "7d" }
-  );
+  const token = signSessionToken({
+    id: user.id,
+    username: user.username,
+    role: user.role,
+    tokenVersion: user.tokenVersion ?? 0,
+  });
+  setSessionCookie(res, req, token);
 
   res.json({
-    token,
     user: {
       id: user.id,
       username: user.username,
       role: user.role,
     },
   });
+});
+
+router.post("/logout", (req, res) => {
+  clearSessionCookie(res, req);
+  res.json({ success: true });
 });
 
 router.get("/me", requireAuth, async (req: AuthRequest, res) => {
@@ -170,7 +201,21 @@ router.post("/change-password", requireAuth, async (req: AuthRequest, res) => {
   }
 
   const hash = await bcrypt.hash(newPassword, 10);
-  db.update(users).set({ passwordHash: hash }).where(eq(users.id, req.user!.id)).run();
+  const nextVersion = (user.tokenVersion ?? 0) + 1;
+  db.update(users)
+    .set({ passwordHash: hash, tokenVersion: nextVersion })
+    .where(eq(users.id, req.user!.id))
+    .run();
+
+  // Issue a fresh HttpOnly cookie for the current caller while revoking all other sessions
+  const freshToken = signSessionToken({
+    id: user.id,
+    username: user.username,
+    role: user.role,
+    tokenVersion: nextVersion,
+  });
+  setSessionCookie(res, req, freshToken);
+
   res.json({ success: true });
 });
 

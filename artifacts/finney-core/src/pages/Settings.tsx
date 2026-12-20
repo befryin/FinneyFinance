@@ -21,6 +21,8 @@ import { TransactionTypesSettings } from '@/components/TransactionTypesSettings'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { EditSecurityDialog } from '@/components/EditSecurityDialog';
 import { apiFetch } from '@/lib/api';
+import { toSafeHttpUrl } from '@/lib/urlUtils';
+import { normalizeAssetAllocations } from '@workspace/finance-logic';
 import { Badge } from '@/components/ui/badge';
 import { SearchableSelect } from '@/components/SearchableSelect';
 import { AuditTrailModal } from '@/components/AuditTrailModal';
@@ -354,30 +356,26 @@ function HoldingsBreakdownSettings() {
   // Helper to format allocations visually
   const renderAllocations = (sec: any) => {
     if (!sec.assetAllocations) return <span className="text-muted-foreground text-xs italic">Unallocated</span>;
-    try {
-      const parsed = JSON.parse(sec.assetAllocations) as { categoryId: string, weight: number }[];
-      if (parsed.length === 0) return <span className="text-muted-foreground text-xs italic">Unallocated</span>;
-      
-      const catColorMap = new Map(assetCategories.map(c => [c.id, c.color]));
-      const catNameMap = new Map(assetCategories.map(c => [c.id, c.name]));
-      
-      return (
-        <div className="flex flex-wrap gap-1 max-w-[240px]">
-          {parsed.map(p => {
-            const color = catColorMap.get(p.categoryId) || '#6b7280';
-            const name = catNameMap.get(p.categoryId) || p.categoryId;
-            return (
-              <Badge key={p.categoryId} variant="outline" className="text-[10px] px-1.5 py-0.5 border-0 flex items-center gap-1 font-medium bg-muted/40">
-                <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: color }} />
-                <span>{name}: {(p.weight * 100).toFixed(0)}%</span>
-              </Badge>
-            );
-          })}
-        </div>
-      );
-    } catch {
-      return <span className="text-destructive text-xs">Error parsing allocations</span>;
-    }
+    const parsed = normalizeAssetAllocations(sec.assetAllocations);
+    if (parsed.length === 0) return <span className="text-muted-foreground text-xs italic">Unallocated</span>;
+
+    const catColorMap = new Map(assetCategories.map(c => [c.id, c.color]));
+    const catNameMap = new Map(assetCategories.map(c => [c.id, c.name]));
+
+    return (
+      <div className="flex flex-wrap gap-1 max-w-[240px]">
+        {parsed.map(p => {
+          const color = catColorMap.get(p.categoryId) || '#6b7280';
+          const name = catNameMap.get(p.categoryId) || p.categoryId;
+          return (
+            <Badge key={p.categoryId} variant="outline" className="text-[10px] px-1.5 py-0.5 border-0 flex items-center gap-1 font-medium bg-muted/40">
+              <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: color }} />
+              <span>{name}: {(p.weight * 100).toFixed(0)}%</span>
+            </Badge>
+          );
+        })}
+      </div>
+    );
   };
 
   return (
@@ -430,8 +428,8 @@ function HoldingsBreakdownSettings() {
                           placeholder="https://..."
                           className="h-7 text-xs px-2"
                         />
-                        {sec.homepageUrl && (
-                          <a href={sec.homepageUrl} target="_blank" rel="noreferrer" className="text-muted-foreground hover:text-primary">
+                        {toSafeHttpUrl(sec.homepageUrl) && (
+                          <a href={toSafeHttpUrl(sec.homepageUrl)!} target="_blank" rel="noopener noreferrer" className="text-muted-foreground hover:text-primary">
                             <Link2 className="h-3.5 w-3.5" />
                           </a>
                         )}
@@ -445,8 +443,8 @@ function HoldingsBreakdownSettings() {
                           placeholder="https://..."
                           className="h-7 text-xs px-2"
                         />
-                        {sec.portfolioInfoUrl && (
-                          <a href={sec.portfolioInfoUrl} target="_blank" rel="noreferrer" className="text-muted-foreground hover:text-primary">
+                        {toSafeHttpUrl(sec.portfolioInfoUrl) && (
+                          <a href={toSafeHttpUrl(sec.portfolioInfoUrl)!} target="_blank" rel="noopener noreferrer" className="text-muted-foreground hover:text-primary">
                             <Globe className="h-3.5 w-3.5" />
                           </a>
                         )}
@@ -499,13 +497,19 @@ function HoldingsBreakdownSettings() {
           onOpenChange={(open) => !open && setSelectedSec(null)} 
           security={selectedSec}
           onSave={async (updatedSec) => {
-            await apiFetch(`/db/securities/${updatedSec.id}`, {
-              method: 'PATCH',
+            const data = await apiFetch(`/finance/securities/${updatedSec.id}/update-security-info`, {
+              method: 'POST',
               body: JSON.stringify(updatedSec)
             });
             queryClient.invalidateQueries({ queryKey: ['securities'] });
+            queryClient.invalidateQueries({ queryKey: ['transactions'] });
+            queryClient.invalidateQueries({ queryKey: ['holdings'] });
             setSelectedSec(null);
-            toast({ title: `Saved custom allocations for ${updatedSec.symbol}` });
+            toast({
+              title: data?.merged
+                ? `Merged security into ${data.security?.symbol || updatedSec.symbol}`
+                : `Saved security info & allocations for ${updatedSec.symbol}`
+            });
           }}
         />
       </CardContent>
@@ -736,7 +740,8 @@ export default function SettingsPage() {
           method: 'PATCH',
           body: JSON.stringify(newSettings)
         });
-        localStorage.setItem('finney_app_settings', JSON.stringify(newSettings));
+        const { fmpApiKey: _redacted1, ...safeShortcutsSettings } = newSettings;
+        localStorage.setItem('finney_app_settings', JSON.stringify(safeShortcutsSettings));
         queryClient.invalidateQueries({ queryKey: ['appSettings'] });
       } catch (e: any) {
         console.error("Failed to save bottom bar shortcuts to DB:", e);
@@ -760,7 +765,8 @@ export default function SettingsPage() {
         method: 'PATCH',
         body: JSON.stringify(newSettings)
       });
-      localStorage.setItem('finney_app_settings', JSON.stringify(newSettings));
+      const { fmpApiKey: _redacted2, ...safeMenuSettings } = newSettings;
+      localStorage.setItem('finney_app_settings', JSON.stringify(safeMenuSettings));
       queryClient.invalidateQueries({ queryKey: ['appSettings'] });
       toast({ title: 'Menu layout saved' });
     } catch (e: any) {
@@ -825,7 +831,8 @@ export default function SettingsPage() {
         method: 'PATCH',
         body: JSON.stringify(newSettings)
       });
-      localStorage.setItem('finney_app_settings', JSON.stringify(newSettings));
+      const { fmpApiKey: _redacted3, ...safeDefaultSettings } = newSettings;
+      localStorage.setItem('finney_app_settings', JSON.stringify(safeDefaultSettings));
       queryClient.invalidateQueries({ queryKey: ['appSettings'] });
       toast({ title: 'Menu layout restored to defaults' });
     } catch (e: any) {
@@ -836,6 +843,11 @@ export default function SettingsPage() {
   const handleAddMenuItem = () => {
     if (!newMenuItem.label || !newMenuItem.url || !newMenuItem.sectionId) {
       toast({ title: 'Error', description: 'Label, URL, and Section are required', variant: 'destructive' });
+      return;
+    }
+    const safeMenuUrl = toSafeHttpUrl(newMenuItem.url);
+    if (!safeMenuUrl) {
+      toast({ title: 'Invalid URL', description: 'Custom menu URLs must start with http:// or https://', variant: 'destructive' });
       return;
     }
 
@@ -849,10 +861,10 @@ export default function SettingsPage() {
     section.items.push({
       id: newItemId,
       label: newMenuItem.label,
-      path: newMenuItem.openInNewTab ? newMenuItem.url : `/iframe/${newItemId}`,
+      path: newMenuItem.openInNewTab ? safeMenuUrl : `/iframe/${newItemId}`,
       icon: cleanIcon || 'web',
       isCustom: true,
-      url: newMenuItem.url,
+      url: safeMenuUrl,
       openInNewTab: newMenuItem.openInNewTab
     });
 
@@ -913,7 +925,8 @@ export default function SettingsPage() {
         method: 'PATCH',
         body: JSON.stringify(newSettings)
       });
-      localStorage.setItem('finney_app_settings', JSON.stringify(newSettings));
+      const { fmpApiKey: _redacted4, ...safeSavedSettings } = newSettings;
+      localStorage.setItem('finney_app_settings', JSON.stringify(safeSavedSettings));
       if (user) {
         localStorage.removeItem(`finney_${user.id}_default_expense_account_id`);
       }
@@ -1021,13 +1034,20 @@ export default function SettingsPage() {
     const data = {
       portfolios: await db.portfolios.toArray(),
       accounts: await db.accounts.toArray(),
+      assetCategories: await db.assetCategories.toArray(),
       securities: await db.securities.toArray(),
       transactions: await db.transactions.toArray(),
       holdings: await db.holdings.toArray(),
       contributionRecords: await db.contributionRecords.toArray(),
       distributionImports: await db.distributionImports.toArray(),
+      cdsTaxBreakdowns: await db.cdsTaxBreakdowns.toArray(),
+      expenseCategories: await db.expenseCategories.toArray(),
+      ledgerTransactions: await db.ledgerTransactions.toArray(),
+      ledgerSplits: await db.ledgerSplits.toArray(),
+      ledgerRecurringTransactions: await db.ledgerRecurringTransactions.toArray(),
+      autoCategoryRules: await db.autoCategoryRules.toArray(),
       exportedAt: new Date().toISOString(),
-      version: 1,
+      version: 2,
     };
     const json = JSON.stringify(data, null, 2);
     const blob = new Blob([json], { type: 'application/json' });
@@ -1037,7 +1057,7 @@ export default function SettingsPage() {
     a.download = `finney-backup-${new Date().toISOString().split('T')[0]}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    toast({ title: 'Backup exported' });
+    toast({ title: 'Full JSON backup exported (investments & banking ledger)' });
   }
 
   async function importBackup(file: File) {
@@ -1048,13 +1068,20 @@ export default function SettingsPage() {
         toast({ title: 'Invalid backup file', variant: 'destructive' });
         return;
       }
-      await db.portfolios.bulkPut(data.portfolios);
-      await db.accounts.bulkPut(data.accounts);
-      await db.securities.bulkPut(data.securities || []);
-      await db.transactions.bulkPut(data.transactions);
-      await db.holdings.bulkPut(data.holdings || []);
-      await db.contributionRecords.bulkPut(data.contributionRecords || []);
-      await db.distributionImports.bulkPut(data.distributionImports || []);
+      if (data.portfolios?.length) await db.portfolios.bulkPut(data.portfolios);
+      if (data.accounts?.length) await db.accounts.bulkPut(data.accounts);
+      if (data.assetCategories?.length) await db.assetCategories.bulkPut(data.assetCategories);
+      if (data.securities?.length) await db.securities.bulkPut(data.securities);
+      if (data.transactions?.length) await db.transactions.bulkPut(data.transactions);
+      if (data.holdings?.length) await db.holdings.bulkPut(data.holdings);
+      if (data.contributionRecords?.length) await db.contributionRecords.bulkPut(data.contributionRecords);
+      if (data.distributionImports?.length) await db.distributionImports.bulkPut(data.distributionImports);
+      if (data.cdsTaxBreakdowns?.length) await db.cdsTaxBreakdowns.bulkPut(data.cdsTaxBreakdowns);
+      if (data.expenseCategories?.length) await db.expenseCategories.bulkPut(data.expenseCategories);
+      if (data.ledgerTransactions?.length) await db.ledgerTransactions.bulkPut(data.ledgerTransactions);
+      if (data.ledgerSplits?.length) await db.ledgerSplits.bulkPut(data.ledgerSplits);
+      if (data.ledgerRecurringTransactions?.length) await db.ledgerRecurringTransactions.bulkPut(data.ledgerRecurringTransactions);
+      if (data.autoCategoryRules?.length) await db.autoCategoryRules.bulkPut(data.autoCategoryRules);
       await queryClient.invalidateQueries();
       toast({ title: 'Backup restored successfully' });
     } catch {
@@ -2218,19 +2245,21 @@ export default function SettingsPage() {
                 </CardContent>
               </Card>
 
-              <Card className="h-fit">
-                <CardHeader className="pb-2">
-                  <CardTitle className="text-base flex items-center gap-2">
-                    <RefreshCw className="h-4 w-4 text-primary" /> Audit Trail Log
-                  </CardTitle>
-                  <CardDescription className="text-xs">Track edits, creations, and deletions made to transaction data.</CardDescription>
-                </CardHeader>
-                <CardContent>
-                  <Button variant="outline" size="sm" onClick={() => setShowAuditModal(true)} className="w-full">
-                    Open Audit Trail Viewer
-                  </Button>
-                </CardContent>
-              </Card>
+              {user?.role === 'admin' && (
+                <Card className="h-fit">
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-base flex items-center gap-2">
+                      <RefreshCw className="h-4 w-4 text-primary" /> Audit Trail Log
+                    </CardTitle>
+                    <CardDescription className="text-xs">Track edits, creations, and deletions made to transaction data.</CardDescription>
+                  </CardHeader>
+                  <CardContent>
+                    <Button variant="outline" size="sm" onClick={() => setShowAuditModal(true)} className="w-full">
+                      Open Audit Trail Viewer
+                    </Button>
+                  </CardContent>
+                </Card>
+              )}
             </div>
 
             <div className="space-y-5">

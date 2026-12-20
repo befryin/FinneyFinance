@@ -1,39 +1,53 @@
-FROM node:20-bookworm-slim
+# Stage 1: Build API & workspace libraries
+FROM node:20-bookworm-slim AS builder
 
 WORKDIR /app
 
-# Install pnpm and build dependencies
-RUN apt-get update && apt-get install -y python3 python3-pip python-is-python3 make g++ && npm install -g pnpm
-RUN pip3 install pdfplumber pymupdf --break-system-packages
+RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ && rm -rf /var/lib/apt/lists/* && npm install -g pnpm
 
-# Copy package configs for caching
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json tsconfig.json ./
 COPY artifacts/finney-api/package.json ./artifacts/finney-api/
 COPY artifacts/finney-core/package.json ./artifacts/finney-core/
-COPY artifacts/mockup-sandbox/package.json ./artifacts/mockup-sandbox/
-COPY lib/api-client-react/package.json ./lib/api-client-react/
-COPY lib/api-spec/package.json ./lib/api-spec/
-COPY lib/api-zod/package.json ./lib/api-zod/
 COPY lib/db/package.json ./lib/db/
 COPY lib/finance-logic/package.json ./lib/finance-logic/
 COPY scripts/package.json ./scripts/
 
-# Install dependencies
 RUN pnpm install
 
-# Copy repository
-COPY . .
+COPY lib ./lib
+COPY artifacts/finney-api ./artifacts/finney-api
+COPY scripts ./scripts
+
 RUN pnpm --filter @workspace/finney-api... run build
 
-# Create data directory and change ownership of the application directory
-RUN mkdir -p /app/data && chown -R node:node /app
+# Stage 2: Minimal production runtime (no source code, no build compilers, no keystores)
+FROM node:20-bookworm-slim AS runner
 
-# Run as non-root user
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-pip python-is-python3 curl \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY scripts/requirements.txt ./scripts/requirements.txt
+RUN pip3 install --no-cache-dir -r ./scripts/requirements.txt --break-system-packages
+
+COPY --from=builder /app/package.json ./package.json
+COPY --from=builder /app/node_modules ./node_modules
+COPY --from=builder /app/artifacts/finney-api/package.json ./artifacts/finney-api/package.json
+COPY --from=builder /app/artifacts/finney-api/node_modules ./artifacts/finney-api/node_modules
+COPY --from=builder /app/artifacts/finney-api/dist ./artifacts/finney-api/dist
+COPY --from=builder /app/lib/db/drizzle ./lib/db/drizzle
+COPY --from=builder /app/scripts ./scripts
+
+RUN mkdir -p /app/data && chown -R node:node /app/data
+
 USER node
 
 EXPOSE 3030
 ENV PORT=3030
 ENV NODE_ENV=production
 
-# Run the API server
-CMD ["node", "artifacts/finney-api/dist/index.mjs"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+  CMD curl -fsS http://127.0.0.1:3030/api/healthz || exit 1
+
+CMD ["node", "--max-http-header-size=80000", "artifacts/finney-api/dist/index.mjs"]

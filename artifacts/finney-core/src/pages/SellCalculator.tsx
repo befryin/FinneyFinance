@@ -227,9 +227,10 @@ export default function SellCalculator() {
       ? customEligibleDivRate
       : CCPC_PROVINCE_RATES[ccpcProvince]?.personalEligibleDivRate ?? 39.34;
 
-    const persCapGainsRate = province === 'custom'
+    // Use the CCPC's selected province for direct-personal comparison (avoid stale hidden personal province)
+    const persCapGainsRate = ccpcProvince === 'custom'
       ? customRate
-      : PROVINCE_RATES[province]?.rate ?? 53.5;
+      : PROVINCE_RATES[ccpcProvince]?.rate ?? PROVINCE_RATES[province]?.rate ?? 53.53;
 
     return calculateCcpcInvestmentTax({
       capitalGain: calc.capitalGain,
@@ -258,10 +259,11 @@ export default function SellCalculator() {
     existingGrip,
   ]);
 
-  // ── FIFO lot matching for selected security ───────────────────────────────
+  // ── FIFO lot matching scoped strictly to the selected holding's account ───
   const fifoLots = useMemo(() => {
     if (!selected || !transactions) return null;
-    const { openLots } = computeLots(transactions as any, selected.h.securityId, selected.sec!.symbol, typeMap as any);
+    const scopedTxs = transactions.filter((t) => t.accountId === selected.h.accountId);
+    const { openLots } = computeLots(scopedTxs as any, selected.h.securityId, selected.sec!.symbol, typeMap as any);
     return openLots;
   }, [selected, transactions, typeMap]);
 

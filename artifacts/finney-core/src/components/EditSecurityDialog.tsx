@@ -1,4 +1,5 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
+import { normalizeAssetAllocations } from '@workspace/finance-logic';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
@@ -32,9 +33,18 @@ export function EditSecurityDialog({ security, open, onOpenChange, onSave }: { s
 
   const [showMergeConfirm, setShowMergeConfirm] = useState(false);
   const [conflictSec, setConflictSec] = useState<any>(null);
+  const initializedKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (open && security) {
+    if (!open) {
+      initializedKeyRef.current = null;
+      return;
+    }
+    if (security) {
+      const initKey = String(security.id ?? security.symbol ?? '');
+      if (initializedKeyRef.current === initKey) return;
+      initializedKeyRef.current = initKey;
+
       setSymbol(security.symbol || '');
       setName(security.name || '');
       setType(security.type || 'ETF');
@@ -44,16 +54,12 @@ export function EditSecurityDialog({ security, open, onOpenChange, onSave }: { s
       setSummary(security.summary || '');
       setShowMergeConfirm(false);
       setConflictSec(null);
-      
-      if (security.assetAllocations) {
-        try {
-          const parsed = JSON.parse(security.assetAllocations);
-          setAllocations(parsed);
-        } catch {
-          setAllocations([{categoryId: assetCategories[0]?.id || 'Other', weight: 1.0}]);
-        }
+
+      const normalized = normalizeAssetAllocations(security.assetAllocations);
+      if (normalized.length > 0) {
+        setAllocations(normalized);
       } else {
-        setAllocations([{categoryId: assetCategories[0]?.id || 'Other', weight: 1.0}]);
+        setAllocations([{ categoryId: assetCategories[0]?.id || 'Other', weight: 1.0 }]);
       }
     }
   }, [open, security, assetCategories]);
@@ -69,9 +75,9 @@ export function EditSecurityDialog({ security, open, onOpenChange, onSave }: { s
   }, [currency]);
 
   const updateWeight = (index: number, val: number) => {
-    const newAlloc = [...allocations];
-    newAlloc[index].weight = val / 100.0;
-    setAllocations(newAlloc);
+    setAllocations((prev) =>
+      prev.map((item, i) => (i === index ? { ...item, weight: val / 100.0 } : item))
+    );
   };
 
   const removeAlloc = (index: number) => {
@@ -100,11 +106,8 @@ export function EditSecurityDialog({ security, open, onOpenChange, onSave }: { s
         if (res.security.yield !== undefined && res.security.yield !== null) setYld(res.security.yield);
         if (res.security.summary) setSummary(res.security.summary);
         if (res.security.assetAllocations) {
-          try {
-            setAllocations(JSON.parse(res.security.assetAllocations));
-          } catch {
-            // keep current allocations
-          }
+          const normalized = normalizeAssetAllocations(res.security.assetAllocations);
+          if (normalized.length > 0) setAllocations(normalized);
         }
       }
       toast({
@@ -331,9 +334,10 @@ export function EditSecurityDialog({ security, open, onOpenChange, onSave }: { s
                         className="text-sm bg-transparent border-none outline-none font-medium text-foreground w-full cursor-pointer"
                         value={alloc.categoryId}
                         onChange={(e) => {
-                          const newA = [...allocations];
-                          newA[idx].categoryId = e.target.value;
-                          setAllocations(newA);
+                          const nextCat = e.target.value;
+                          setAllocations((prev) =>
+                            prev.map((item, i) => (i === idx ? { ...item, categoryId: nextCat } : item))
+                          );
                         }}
                       >
                         {assetCategories.map(c => (

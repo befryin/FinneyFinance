@@ -36,10 +36,12 @@ import {
   Rows3,
 } from 'lucide-react';
 import { useAccounts, useSecurities } from '@/hooks/useFinanceData';
+import { useAuth } from '@/contexts/AuthContext';
 import { usePrivacy } from '@/contexts/PrivacyContext';
 import { useDensity } from '@/contexts/DensityContext';
 import { useTheme } from 'next-themes';
 import { formatCurrency } from '@/lib/csvUtils';
+import { isBankingAccountType } from '@workspace/finance-logic';
 
 interface CommandPaletteProps {
   open?: boolean;
@@ -54,6 +56,7 @@ export function CommandPalette({
 }: CommandPaletteProps) {
   const [internalOpen, setInternalOpen] = useState(false);
   const [, setLocation] = useLocation();
+  const { user } = useAuth();
   const { isMasked, toggleMasking } = usePrivacy();
   const { density, toggleDensity } = useDensity();
   const { theme, setTheme } = useTheme();
@@ -146,7 +149,7 @@ export function CommandPalette({
             <span>Table Density: {density === 'compact' ? 'Switch to Standard (44px)' : 'Switch to Compact (28px)'}</span>
             <CommandShortcut>⌘⇧D</CommandShortcut>
           </CommandItem>
-          {onOpenAuditTrail && (
+          {onOpenAuditTrail && user?.role === 'admin' && (
             <CommandItem
               onSelect={() => runCommand(() => onOpenAuditTrail())}
             >
@@ -172,7 +175,7 @@ export function CommandPalette({
         {accounts.length > 0 && (
           <CommandGroup heading="🏦 Accounts">
             {accounts.slice(0, 15).map(acc => {
-              const isBanking = ['Checking', 'Savings', 'Credit Card', 'Cash', 'Expenses'].includes(acc.type);
+              const isBanking = isBankingAccountType(acc.type);
               const path = isBanking ? `/ledger?account=${acc.id}` : `/transactions?account=${acc.id}`;
               return (
                 <CommandItem
@@ -187,9 +190,11 @@ export function CommandPalette({
                   </div>
                   {acc.balances && Object.entries(acc.balances).length > 0 && (
                     <span className="text-xs font-mono text-muted-foreground">
-                      {Object.entries(acc.balances)
-                        .map(([ccy, val]) => formatCurrency(val, ccy as 'CAD' | 'USD'))
-                        .join(' / ')}
+                      {isMasked
+                        ? '••••'
+                        : Object.entries(acc.balances)
+                            .map(([ccy, val]) => formatCurrency(val, ccy as 'CAD' | 'USD'))
+                            .join(' / ')}
                     </span>
                   )}
                 </CommandItem>

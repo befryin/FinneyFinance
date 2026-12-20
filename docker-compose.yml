@@ -1,12 +1,12 @@
-version: '3.8'
-
 services:
   finney-api:
     build:
       context: .
       dockerfile: Dockerfile.backend
-    ports:
-      - "3030:3030"
+    # Kept internal to the Docker network (proxied via finney-core Nginx at /api/)
+    # so external clients cannot bypass Nginx headers or spoof X-Forwarded-For directly.
+    expose:
+      - "3030"
     env_file:
       - ./artifacts/finney-api/.env
     dns:
@@ -18,6 +18,16 @@ services:
       - DATABASE_URL=/app/data/finney.db
     volumes:
       - ./data:/app/data
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3030/api/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
     restart: unless-stopped
 
   finney-core:
@@ -25,7 +35,12 @@ services:
       context: .
       dockerfile: Dockerfile.frontend
     ports:
-      - "7575:80"
+      - "7575:8080"
     depends_on:
-      - finney-api
+      finney-api:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     restart: unless-stopped

@@ -120,10 +120,8 @@ export function valueHolding(
         dayChangePct = (price.change / prevPrice) * 100;
       }
     } else if (price.changePct != null && !isNaN(price.changePct)) {
-      dayChangePct =
-        Math.abs(price.changePct) <= 1 && price.changePct !== 0
-          ? price.changePct * 100
-          : price.changePct;
+      // priceCache/Yahoo/Stooq store changePct in percentage points (e.g. 0.42 = +0.42%)
+      dayChangePct = price.changePct;
     }
   }
 

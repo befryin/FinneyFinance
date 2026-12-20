@@ -1,5 +1,6 @@
 import { useState, useCallback, useRef, useEffect, useMemo } from "react";
 import { db, type Transaction } from "@/lib/db";
+import { apiRawFetch } from "@/lib/api";
 import { calculateFuzzySimilarity } from "@workspace/finance-logic";
 import { parseCSV, parseDate, type ColumnMapping } from "@/lib/csvUtils";
 import {
@@ -713,7 +714,7 @@ export default function ImportPage() {
     if (currentKey !== lastInitializedKey) {
       const initialSelected = new Set<number>();
       processedRowsWithDuplicateStatus.forEach((r: ParsedRow) => {
-        if (r.valid) {
+        if (r.valid && !r.isDuplicate) {
           initialSelected.add(r.originalIndex);
         }
       });
@@ -852,12 +853,8 @@ export default function ImportPage() {
     setScanLogs([]);
     setScannedStatements([]);
     try {
-      const response = await fetch(`/api/finance/import-tddi/process`, {
+      const response = await apiRawFetch("/finance/import-tddi/process", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${localStorage.getItem("finney_token")}`,
-        },
         body: JSON.stringify({ directory: pdfDirectory.trim() }),
       });
 
@@ -1142,7 +1139,7 @@ export default function ImportPage() {
       const initialSelected = new Set<number>();
       Object.keys(finalParsed).forEach((accId) => {
         finalParsed[accId].forEach((r) => {
-          if (r.valid) {
+          if (r.valid && !r.isDuplicate) {
             initialSelected.add(r.originalIndex);
           }
         });

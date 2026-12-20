@@ -1,8 +1,5 @@
 import { db, type Holding, type Security, type PriceCache } from './db';
-
-function apiUrl(path: string) {
-  return `/api/${path}`;
-}
+import { apiFetch } from './api';
 
 export type Quote = { symbol: string; price: number; change: number; changePct: number; currency?: string; exchange?: string };
 
@@ -11,14 +8,8 @@ export type SearchResult = { symbol: string; shortname: string; exchange: string
 export async function searchSymbols(query: string): Promise<SearchResult[]> {
   if (!query.trim()) return [];
   try {
-    const res = await fetch(`/api/search?q=${encodeURIComponent(query)}`, {
-      headers: {
-        'Authorization': `Bearer ${localStorage.getItem('finney_token')}`
-      }
-    });
-    if (!res.ok) return [];
-    const data = await res.json();
-    return data.results || [];
+    const data = await apiFetch<{ results?: SearchResult[] }>(`/search?q=${encodeURIComponent(query)}`);
+    return data?.results || [];
   } catch {
     return [];
   }
@@ -27,75 +18,13 @@ export async function searchSymbols(query: string): Promise<SearchResult[]> {
 export async function fetchQuotes(symbols: string[], forceRefresh?: boolean): Promise<Quote[]> {
   if (symbols.length === 0) return [];
   try {
-    const url = apiUrl(`quotes?symbols=${encodeURIComponent(symbols.join(','))}${forceRefresh ? '&refresh=true' : ''}`);
-    const res = await fetch(url, {
-      headers: {
-        'Authorization': `Bearer ${localStorage.getItem('finney_token')}`
-      }
-    });
-    if (!res.ok) throw new Error(`Quote fetch failed: ${res.status}`);
-    const data = await res.json() as { quotes: Quote[] };
-    return data.quotes;
+    const url = `/quotes?symbols=${encodeURIComponent(symbols.join(','))}${forceRefresh ? '&refresh=true' : ''}`;
+    const data = await apiFetch<{ quotes?: Quote[] }>(url);
+    return data?.quotes || [];
   } catch (err) {
-    console.warn('[marketData] API proxy unavailable, falling back to direct Yahoo Finance', err);
-    return fetchQuotesDirect(symbols);
+    console.warn('[marketData] Quote fetch failed', err);
+    return [];
   }
-}
-
-async function fetchChartDirectSingle(sym: string) {
-  try {
-    const r = await fetch(
-      `https://query2.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}?interval=1d&range=1d`,
-    );
-    if (!r.ok) return null;
-    const data = await r.json();
-    const meta = data?.chart?.result?.[0]?.meta;
-    if (!meta || meta.regularMarketPrice == null) return null;
-    const price = meta.regularMarketPrice ?? 0;
-    const prev = meta.chartPreviousClose ?? price;
-    return {
-      price,
-      change: price - prev,
-      changePct: prev ? ((price - prev) / prev) * 100 : 0,
-      currency: meta.currency,
-      exchange: meta.fullExchangeName || meta.exchangeName
-    };
-  } catch {
-    return null;
-  }
-}
-
-async function fetchQuotesDirect(symbols: string[]): Promise<Quote[]> {
-  const results: Quote[] = [];
-  await Promise.allSettled(symbols.map(async (symbol) => {
-    let quote = await fetchChartDirectSingle(symbol);
-
-    if (!quote) {
-      const candidates: string[] = [];
-      const upper = symbol.toUpperCase();
-      if (upper.endsWith('.TO')) {
-        candidates.push(symbol.replace(/\.TO$/i, '.NE'));
-        candidates.push(symbol.replace(/\.TO$/i, '.V'));
-        candidates.push(symbol.replace(/\.TO$/i, ''));
-      } else if (upper.endsWith('.NE')) {
-        candidates.push(symbol.replace(/\.NE$/i, '.TO'));
-      } else if (!symbol.includes('.')) {
-        candidates.push(symbol + '.TO');
-        candidates.push(symbol + '.NE');
-        candidates.push(symbol + '.V');
-      }
-
-      for (const cand of candidates) {
-        quote = await fetchChartDirectSingle(cand);
-        if (quote) break;
-      }
-    }
-
-    if (quote) {
-      results.push({ symbol, ...quote });
-    }
-  }));
-  return results;
 }
 
 export async function fetchPrice(symbol: string): Promise<PriceCache | null> {
@@ -162,17 +91,10 @@ export async function fetchHistoricalPrices(
 ): Promise<HistoricalPrices> {
   if (symbols.length === 0) return {};
   try {
-    const res = await fetch(
-      apiUrl(`history?symbols=${encodeURIComponent(symbols.join(','))}&period=${period}`),
-      {
-        headers: {
-          'Authorization': `Bearer ${localStorage.getItem('finney_token')}`
-        }
-      }
+    const data = await apiFetch<{ prices?: HistoricalPrices }>(
+      `/history?symbols=${encodeURIComponent(symbols.join(','))}&period=${period}`,
     );
-    if (!res.ok) throw new Error(`History fetch failed: ${res.status}`);
-    const data = await res.json() as { prices: HistoricalPrices };
-    return data.prices;
+    return data?.prices || {};
   } catch {
     return {};
   }
@@ -184,17 +106,10 @@ export async function fetchHistoricalPricesForDate(
 ): Promise<HistoricalPrices> {
   if (symbols.length === 0 || !dateIso) return {};
   try {
-    const res = await fetch(
-      apiUrl(`history?symbols=${encodeURIComponent(symbols.join(','))}&date=${encodeURIComponent(dateIso)}`),
-      {
-        headers: {
-          'Authorization': `Bearer ${localStorage.getItem('finney_token')}`
-        }
-      }
+    const data = await apiFetch<{ prices?: HistoricalPrices }>(
+      `/history?symbols=${encodeURIComponent(symbols.join(','))}&date=${encodeURIComponent(dateIso)}`,
     );
-    if (!res.ok) throw new Error(`History date fetch failed: ${res.status}`);
-    const data = await res.json() as { prices: HistoricalPrices };
-    return data.prices;
+    return data?.prices || {};
   } catch {
     return {};
   }

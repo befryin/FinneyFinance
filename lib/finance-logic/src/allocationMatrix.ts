@@ -4,6 +4,7 @@ import {
   valueHolding,
   type ValuationPrice,
 } from "./valuation";
+import { isTaxableAccountType } from "./tax";
 
 export interface MatrixPortfolio {
   id: string;
@@ -309,13 +310,45 @@ const NON_INVESTMENT_ACCOUNT_TYPES = new Set([
   "Expenses",
 ]);
 
-const TAXABLE_ACCOUNT_TYPES = new Set(["Non-Registered", "Margin", "Taxable", "Corporate"]);
+/**
+ * Normalizes a security's `assetAllocations` JSON string or array into canonical 0..1 decimal weights.
+ * Automatically handles both legacy 0..100 percent weights (e.g. from older seeds) and 0..1 decimal weights.
+ */
+export function normalizeAssetAllocations(
+  raw: string | Array<{ categoryId: string; weight: number }> | null | undefined,
+): Array<{ categoryId: string; weight: number }> {
+  if (!raw) return [];
+  let parsed: unknown = raw;
+  if (typeof raw === "string") {
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      return [];
+    }
+  }
+  if (!Array.isArray(parsed) || parsed.length === 0) return [];
 
-export function isTaxableAccountType(type: string | null | undefined): boolean {
-  if (!type) return false;
-  if (TAXABLE_ACCOUNT_TYPES.has(type)) return true;
-  const lower = type.toLowerCase();
-  return lower.includes("non-reg") || lower.includes("taxable") || lower.includes("margin");
+  const valid: Array<{ categoryId: string; weight: number }> = [];
+  let sum = 0;
+  let anyAboveOne = false;
+  for (const item of parsed) {
+    if (!item || typeof item !== "object") continue;
+    const catId = String((item as any).categoryId ?? "").trim();
+    const w = Number((item as any).weight);
+    if (!catId || !Number.isFinite(w) || w <= 0) continue;
+    if (w > 1.0001) anyAboveOne = true;
+    valid.push({ categoryId: catId, weight: w });
+    sum += w;
+  }
+
+  if (valid.length === 0 || sum <= 0) return [];
+
+  // If weights are on a 0..100 scale (any weight > 1 or sum > 1.5), divide by 100
+  const isPercentScale = anyAboveOne || sum > 1.5;
+  return valid.map((e) => ({
+    categoryId: e.categoryId,
+    weight: isPercentScale ? e.weight / 100 : e.weight,
+  }));
 }
 
 function resolveCategoryId(

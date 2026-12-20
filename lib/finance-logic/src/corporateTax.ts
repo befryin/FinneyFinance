@@ -98,15 +98,15 @@ export const CCPC_PROVINCE_RATES: Record<string, CcpcProvincialRate> = {
   },
 };
 
-// CRA statutory rates for RDTOH & Dividend Refunds
-export const RDTOH_ADDITION_RATE = 30.6667 / 100; // 30 2/3% of Taxable Capital Gain (Part I refundable tax)
-export const DIVIDEND_REFUND_RATE = 38.3333 / 100; // 38 1/3% refund per dollar of taxable dividend paid
-export const DIVIDEND_TO_REFUND_FACTOR = 1 / DIVIDEND_REFUND_RATE; // ~$2.6087 dividend per $1 refund
+// Exact CRA statutory fractions for RDTOH & Dividend Refunds (ITA s. 129(1) & s. 129(3))
+export const RDTOH_ADDITION_RATE = 92 / 300; // Exact 30 2/3% of Taxable Capital Gain (Part I refundable tax)
+export const DIVIDEND_REFUND_RATE = 115 / 300; // Exact 38 1/3% refund per dollar of taxable dividend paid
+export const DIVIDEND_TO_REFUND_FACTOR = 300 / 115; // Exact ~$2.60869565 dividend per $1 refund
 
 export interface CcpcTaxInputs {
-  capitalGain: number; // Realized capital gain from sale
+  capitalGain: number; // Realized capital gain (or negative capital loss) from sale
   proceeds: number; // Net proceeds from sale
-  acbRemoved: number; // ACB recovered
+  acbRemoved: number; // ACB recovered inside the corporation
   corporateAiiRate: number; // % (e.g. 50.17)
   personalNonEligibleDivRate: number; // % (e.g. 47.74)
   personalEligibleDivRate: number; // % (e.g. 39.34)
@@ -115,13 +115,15 @@ export interface CcpcTaxInputs {
   existingERdtoh?: number; // Pre-existing Eligible RDTOH balance
   existingGrip?: number; // Pre-existing General Rate Income Pool balance
   distributeImmediately?: boolean; // Whether shareholder takes immediate dividend distribution
+  /** Whether ACB principal is assumed extractable tax-free (e.g. via Shareholder Loan / PUC repayment). Defaults to true for backwards compatibility; when false, ACB remains corporate capital. */
+  extractAcbTaxFree?: boolean;
 }
 
 export interface CcpcTaxResults {
   // Capital Gain Split
   capitalGain: number;
-  cdaAddition: number; // 50% non-taxable portion credited to Capital Dividend Account
-  taxableCapitalGain: number; // 50% taxable portion (AII)
+  cdaAddition: number; // 50% non-taxable portion credited (or debited on loss) to Capital Dividend Account
+  taxableCapitalGain: number; // 50% taxable portion (AII), floored at 0
 
   // Corporate Level Tax
   corporateTaxRate: number;
@@ -137,10 +139,8 @@ export interface CcpcTaxResults {
   existingGrip: number;
 
   // Minimum Dividends Necessary to Release Refundable Tax
-  // (nRDTOH can ONLY be refunded by Non-Eligible dividends)
   minNonEligibleDividendForNewRdtoh: number;
   minNonEligibleDividendForTotalRdtoh: number;
-  // (eRDTOH can be refunded by Eligible dividends up to GRIP)
   maxEligibleDividendFromGrip: number;
   minEligibleDividendForERdtoh: number;
 
@@ -151,24 +151,24 @@ export interface CcpcTaxResults {
 
   // Corporate Retained Scenario (Corporate Deferral)
   corporateCashRetainedBeforeDividends: number; // Net proceeds minus corporate tax
-  corporateCashRetainedAfterRefund: number; // After paying min non-eligible dividend and receiving refund
+  corporateCashRetainedAfterRefund: number; // Cash remaining in corp after paying CDA + min non-eligible div & receiving trade nRDTOH refund
 
-  // Shareholder Flow-Through Scenario (Full Integrated Distribution)
+  // Shareholder Flow-Through Scenario (Trade-Attributable Integration + Separate Existing Pool Info)
   flowThrough: {
-    capitalDividend: number; // Tax-free from CDA
-    capitalDividendTax: number; // $0!
-    nonEligibleDividendPaid: number; // Minimum needed to release nRDTOH
+    capitalDividend: number; // Tax-free from CDA (floored at 0)
+    capitalDividendTax: number; // $0
+    nonEligibleDividendPaid: number; // Minimum needed to release this trade's new nRDTOH
     shareholderNonEligibleDivTax: number;
     shareholderNonEligibleDivNet: number;
-    eligibleDividendPaid: number; // Up to available GRIP to release eRDTOH
+    eligibleDividendPaid: number; // Pre-existing GRIP/eRDTOH release capacity (tracked separately from trade tax)
     shareholderEligibleDivTax: number;
     shareholderEligibleDivNet: number;
-    totalDividendsPaid: number;
-    totalPersonalTax: number;
-    totalCashReceivedByShareholder: number; // Capital dividend + Net taxable dividends + ACB recovery
+    totalDividendsPaid: number; // Trade dividends paid (CDA + non-eligible)
+    totalPersonalTax: number; // Trade-attributable personal tax (non-eligible dividend tax)
+    totalCashReceivedByShareholder: number; // Trade flow-through cash received by shareholder
     netProceedsAfterAllTaxes: number;
-    effectiveCombinedTaxRateOnGain: number; // (Permanent Corp Tax + Personal Tax) / Gain
-    totalTaxPaid: number; // Permanent Corp Tax + Personal Tax
+    effectiveCombinedTaxRateOnGain: number; // (Permanent Corp Tax + Trade Personal Tax) / Gain
+    totalTaxPaid: number; // Permanent Corp Tax + Trade Personal Tax
   };
 
   // Integration Comparison vs Direct Personal Ownership
@@ -176,7 +176,6 @@ export interface CcpcTaxResults {
     personalTaxOwing: number;
     personalNetProceeds: number;
     personalEffectiveTaxRate: number;
-    // Integration Cost (Slippage) or Benefit: Corporate total tax - Personal tax
     integrationCostOrSavings: number; // positive = personal is better, negative = corp is better
     integrationPercentageDifference: number; // % difference relative to gain
   };
@@ -194,78 +193,75 @@ export function calculateCcpcInvestmentTax(inputs: CcpcTaxInputs): CcpcTaxResult
     existingNRdtoh = 0,
     existingERdtoh = 0,
     existingGrip = 0,
+    extractAcbTaxFree = true,
   } = inputs;
 
   const gain = Math.max(0, capitalGain);
 
-  // 1. Capital gain split: 50% non-taxable (CDA), 50% taxable (TCG)
-  const cdaAddition = gain * 0.5;
+  // 1. Capital gain/loss split: 50% non-taxable portion affects CDA (losses reduce CDA under ITA s. 89(1))
+  const cdaAddition = capitalGain * 0.5;
   const taxableCapitalGain = gain * 0.5;
 
   // 2. Corporate Tax on AII
   const corpTaxRateDecimal = corporateAiiRate / 100;
   const corporateTaxPayable = taxableCapitalGain * corpTaxRateDecimal;
 
-  // 3. Refundable Tax (added to nRDTOH: 30 2/3% of TCG)
+  // 3. Refundable Tax (added to nRDTOH: exact 30 2/3% of TCG)
   const refundableTaxAddition = taxableCapitalGain * RDTOH_ADDITION_RATE;
   const permanentCorporateTax = Math.max(0, corporateTaxPayable - refundableTaxAddition);
   const permanentCorporateTaxRate = gain > 0 ? (permanentCorporateTax / gain) * 100 : 0;
 
   // 4. RDTOH Pool tracking
   const newNRdtoh = refundableTaxAddition;
-  const totalNRdtoh = existingNRdtoh + newNRdtoh;
+  const totalNRdtoh = Math.max(0, existingNRdtoh) + newNRdtoh;
 
-  // 5. Minimum Dividends to Release Refundable Tax
-  // Section 129(1): Refund is $38.33 per $100 dividend. So Dividend = Refund / 0.383333
+  // 5. Minimum Dividends to Release Refundable Tax (ITA s. 129(1))
   const minNonEligibleDividendForNewRdtoh = newNRdtoh * DIVIDEND_TO_REFUND_FACTOR;
   const minNonEligibleDividendForTotalRdtoh = totalNRdtoh * DIVIDEND_TO_REFUND_FACTOR;
 
-  // Eligible dividends can only release eRDTOH, and cannot exceed GRIP
-  const minEligibleDividendForERdtoh = existingERdtoh * DIVIDEND_TO_REFUND_FACTOR;
+  // Pre-existing eRDTOH can only be refunded by Eligible dividends up to available GRIP
+  const minEligibleDividendForERdtoh = Math.max(0, existingERdtoh) * DIVIDEND_TO_REFUND_FACTOR;
   const maxEligibleDividendFromGrip = Math.min(minEligibleDividendForERdtoh, Math.max(0, existingGrip));
 
+  const newNRdtohRefund = Math.min(newNRdtoh, minNonEligibleDividendForNewRdtoh * DIVIDEND_REFUND_RATE);
   const potentialNRdtohRefund = Math.min(totalNRdtoh, minNonEligibleDividendForTotalRdtoh * DIVIDEND_REFUND_RATE);
-  const potentialERdtohRefund = Math.min(existingERdtoh, maxEligibleDividendFromGrip * DIVIDEND_REFUND_RATE);
+  const potentialERdtohRefund = Math.min(Math.max(0, existingERdtoh), maxEligibleDividendFromGrip * DIVIDEND_REFUND_RATE);
   const totalPotentialRefund = potentialNRdtohRefund + potentialERdtohRefund;
 
   // 6. Corporate Retained Cash Scenarios
-  // Initial cash left inside corp after trade proceeds and upfront corporate tax
   const corporateCashRetainedBeforeDividends = Math.max(0, proceeds - corporateTaxPayable);
 
-  // 7. Full Flow-Through Integration Analysis
-  // Step A: Tax-free Capital Dividend from CDA
-  const capitalDividend = cdaAddition;
+  // 7. Full Flow-Through Integration Analysis (strictly isolated to THIS trade's tax/RDTOH)
+  const capitalDividend = Math.max(0, cdaAddition);
   const capitalDividendTax = 0;
 
-  // Step B: Pay Non-Eligible Dividend to release new nRDTOH (or total nRDTOH)
   const nonEligibleDividendPaid = minNonEligibleDividendForNewRdtoh;
   const persNonEligRateDecimal = personalNonEligibleDivRate / 100;
   const shareholderNonEligibleDivTax = nonEligibleDividendPaid * persNonEligRateDecimal;
   const shareholderNonEligibleDivNet = nonEligibleDividendPaid - shareholderNonEligibleDivTax;
 
-  // Step C: Pay Eligible Dividend if eRDTOH and GRIP exist
+  // Pre-existing eRDTOH/GRIP pool release metrics (reported separately without distorting trade effective rate)
   const eligibleDividendPaid = maxEligibleDividendFromGrip;
   const persEligRateDecimal = personalEligibleDivRate / 100;
   const shareholderEligibleDivTax = eligibleDividendPaid * persEligRateDecimal;
   const shareholderEligibleDivNet = eligibleDividendPaid - shareholderEligibleDivTax;
 
-  const totalDividendsPaid = capitalDividend + nonEligibleDividendPaid + eligibleDividendPaid;
-  const totalPersonalTax = shareholderNonEligibleDivTax + shareholderEligibleDivTax;
+  // Trade-attributable dividends & taxes
+  const totalDividendsPaid = capitalDividend + nonEligibleDividendPaid;
+  const totalPersonalTax = shareholderNonEligibleDivTax;
 
-  // Net cash received by shareholder:
-  // Recovery of original capital (ACB) + Tax-Free CDA + Net taxable dividends
-  const totalCashReceivedByShareholder = acbRemoved + capitalDividend + shareholderNonEligibleDivNet + shareholderEligibleDivNet;
+  // Net trade cash received by shareholder (ACB only counted as personal cash when extractAcbTaxFree is true)
+  const acbCashToShareholder = extractAcbTaxFree ? acbRemoved : 0;
+  const totalCashReceivedByShareholder = acbCashToShareholder + capitalDividend + shareholderNonEligibleDivNet;
   const netProceedsAfterAllTaxes = totalCashReceivedByShareholder;
 
-  // Total tax paid across both corporate & personal:
-  // Corporate permanent tax + personal dividend taxes
   const totalTaxPaid = permanentCorporateTax + totalPersonalTax;
   const effectiveCombinedTaxRateOnGain = gain > 0 ? (totalTaxPaid / gain) * 100 : 0;
 
-  // Cash retained inside corp if min non-eligible dividend is paid and refund received
+  // Cash remaining inside corp after paying this trade's CDA + min non-eligible dividend and collecting the trade nRDTOH refund
   const corporateCashRetainedAfterRefund = Math.max(
     0,
-    corporateCashRetainedBeforeDividends - nonEligibleDividendPaid + potentialNRdtohRefund
+    corporateCashRetainedBeforeDividends - capitalDividend - nonEligibleDividendPaid + newNRdtohRefund,
   );
 
   // 8. Direct Personal Ownership Comparison
@@ -275,7 +271,7 @@ export function calculateCcpcInvestmentTax(inputs: CcpcTaxInputs): CcpcTaxResult
   const personalNetProceeds = proceeds - personalTaxOwing;
   const personalEffectiveTaxRate = gain > 0 ? (personalTaxOwing / gain) * 100 : 0;
 
-  const integrationCostOrSavings = totalTaxPaid - personalTaxOwing; // positive = corp has integration drag, negative = corp saves
+  const integrationCostOrSavings = totalTaxPaid - personalTaxOwing;
   const integrationPercentageDifference = gain > 0 ? (integrationCostOrSavings / gain) * 100 : 0;
 
   return {

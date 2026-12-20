@@ -7,6 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { TrendingUp, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+import { apiFetch } from '@/lib/api';
 import { convertCurrency } from '@workspace/finance-logic';
 
 type SeriesPoint = { date: string; close: number };
@@ -39,16 +40,41 @@ const BENCH_LABELS: Record<string, string> = {
   '^GSPC': 'S&P 500',
 };
 
-function closestClose(series: SeriesPoint[], dateStr: string): number | null {
-  if (!series || series.length === 0) return null;
-  const target = new Date(dateStr).getTime();
-  let best = series[0]!;
+type IndexedPoint = { ms: number; close: number };
+
+function indexSeries(series: SeriesPoint[] | undefined): IndexedPoint[] {
+  if (!series || series.length === 0) return [];
+  const indexed: IndexedPoint[] = [];
   for (const p of series) {
-    if (Math.abs(new Date(p.date).getTime() - target) < Math.abs(new Date(best.date).getTime() - target)) {
-      best = p;
+    const ms = new Date(p.date).getTime();
+    if (Number.isFinite(ms)) {
+      indexed.push({ ms, close: p.close });
     }
   }
-  return best.close;
+  indexed.sort((a, b) => a.ms - b.ms);
+  return indexed;
+}
+
+/** O(log n) binary search for closest close price to targetMs */
+function closestCloseIndexed(indexed: IndexedPoint[], targetMs: number): number | null {
+  const n = indexed.length;
+  if (n === 0 || !Number.isFinite(targetMs)) return null;
+  if (targetMs <= indexed[0]!.ms) return indexed[0]!.close;
+  if (targetMs >= indexed[n - 1]!.ms) return indexed[n - 1]!.close;
+
+  let lo = 0;
+  let hi = n - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (indexed[mid]!.ms < targetMs) lo = mid + 1;
+    else hi = mid;
+  }
+  const curr = indexed[lo]!;
+  const prev = lo > 0 ? indexed[lo - 1]! : null;
+  if (prev && Math.abs(prev.ms - targetMs) <= Math.abs(curr.ms - targetMs)) {
+    return prev.close;
+  }
+  return curr.close;
 }
 
 function getIntervalForPeriod(p: PeriodKey): '1d' | '1wk' | '1mo' {
@@ -77,21 +103,11 @@ export function BenchmarkChart({ positions, cashTotal, allocationData, homeCurre
       setLoading(true);
       try {
         const interval = getIntervalForPeriod(period);
-        const res = await fetch(
-          `/api/chart?symbols=${encodeURIComponent(allSymbols.join(','))}&period=${period}&interval=${interval}`,
-          { 
-            signal: ctrl.signal,
-            headers: {
-              'Authorization': `Bearer ${localStorage.getItem('finney_token')}`
-            }
-          },
+        const data = await apiFetch<ChartApiResponse>(
+          `/chart?symbols=${encodeURIComponent(allSymbols.join(','))}&period=${period}&interval=${interval}`,
+          { signal: ctrl.signal },
         );
-        if (!res.ok) {
-          setLoading(false);
-          return;
-        }
-        const data = await res.json() as ChartApiResponse;
-        const series = data.series || {};
+        const series = data?.series || {};
 
         // Use TSX or S&P dates as baseline; fall back to any available benchmark series
         const baseSeries = series['^GSPTSE'] ?? series['^GSPC'] ?? series['SPY'] ?? Object.values(series)[0] ?? [];
@@ -100,14 +116,21 @@ export function BenchmarkChart({ positions, cashTotal, allocationData, homeCurre
           return;
         }
         const dates = baseSeries.map(d => d.date);
+        const dateMsList = dates.map(d => new Date(d).getTime());
+
+        // Pre-index all series once for O(D * log N) binary search instead of O(D^2) scans
+        const indexedSeries: Record<string, IndexedPoint[]> = {};
+        for (const [sym, pts] of Object.entries(series)) {
+          indexedSeries[sym] = indexSeries(pts);
+        }
 
         // Portfolio value at each date (FX-converted to homeCurrency)
-        const fxSeries = series['USDCAD=X'] ?? [];
-        const portValues = dates.map(date => {
-          const fxRate = closestClose(fxSeries, date) ?? fallbackFxRate;
+        const fxIndexed = indexedSeries['USDCAD=X'] ?? [];
+        const portValues = dateMsList.map(targetMs => {
+          const fxRate = closestCloseIndexed(fxIndexed, targetMs) ?? fallbackFxRate;
           let v = cashTotal;
           for (const pos of positions) {
-            const c = closestClose(series[pos.symbol] ?? [], date);
+            const c = closestCloseIndexed(indexedSeries[pos.symbol] ?? [], targetMs);
             if (c !== null) {
               const posCcy = pos.currency || (pos.symbol.endsWith('.TO') || pos.symbol.endsWith('.V') || pos.symbol.endsWith('.NE') ? 'CAD' : 'USD');
               v += convertCurrency(pos.shares * c, posCcy, homeCurrency, fxRate);
@@ -136,42 +159,48 @@ export function BenchmarkChart({ positions, cashTotal, allocationData, homeCurre
         const W_crypto = totalVal > 0 ? (categoryValues['crypto'] || 0) / totalVal : 0;
         const W_flat = Math.max(0, 1.0 - (W_can + W_us + W_int + W_em + W_fi + W_re + W_crypto));
 
-        const firstPort = portValues[0] ?? 1;
-        const firstTsx = closestClose(series['^GSPTSE'] ?? [], dates[0]!) ?? 1;
-        const firstSp = closestClose(series['^GSPC'] ?? [], dates[0]!) ?? 1;
-        const firstVxus = closestClose(series['VXUS'] ?? [], dates[0]!) ?? 1;
-        const firstBnd = closestClose(series['BND'] ?? [], dates[0]!) ?? 1;
-        const firstVnq = closestClose(series['VNQ'] ?? [], dates[0]!) ?? 1;
-        const firstBtc = closestClose(series['BTC-USD'] ?? [], dates[0]!) ?? 1;
-        const firstVwo = closestClose(series['VWO'] ?? [], dates[0]!) ?? 1;
+        const firstMs = dateMsList[0]!;
+        const rawFirstPort = portValues.find(v => v > 0) ?? 0;
+        const firstPort = rawFirstPort > 0 ? rawFirstPort : 1;
+        const firstTsx = closestCloseIndexed(indexedSeries['^GSPTSE'] ?? [], firstMs) || 1;
+        const firstSp = closestCloseIndexed(indexedSeries['^GSPC'] ?? [], firstMs) || 1;
+        const firstVxus = closestCloseIndexed(indexedSeries['VXUS'] ?? [], firstMs) || 1;
+        const firstBnd = closestCloseIndexed(indexedSeries['BND'] ?? [], firstMs) || 1;
+        const firstVnq = closestCloseIndexed(indexedSeries['VNQ'] ?? [], firstMs) || 1;
+        const firstBtc = closestCloseIndexed(indexedSeries['BTC-USD'] ?? [], firstMs) || 1;
+        const firstVwo = closestCloseIndexed(indexedSeries['VWO'] ?? [], firstMs) || 1;
+
+        const isShortDailyPeriod = period === '1mo' || period === '3mo';
 
         const rows = dates.map((date, i) => {
-          const row: Record<string, number | string> = { date: date.slice(0, 7) };
-          const tsx = closestClose(series['^GSPTSE'] ?? [], date);
-          const sp = closestClose(series['^GSPC'] ?? [], date);
+          const targetMs = dateMsList[i]!;
+          const labelDate = isShortDailyPeriod ? date.slice(5, 10) : date.slice(0, 7);
+          const row: Record<string, number | string> = { date: labelDate };
+          const tsx = closestCloseIndexed(indexedSeries['^GSPTSE'] ?? [], targetMs);
+          const sp = closestCloseIndexed(indexedSeries['^GSPC'] ?? [], targetMs);
           const port = portValues[i]!;
 
           if (tsx !== null) row['TSX Composite'] = parseFloat(((tsx / firstTsx) * 100).toFixed(2));
           if (sp !== null) row['S&P 500'] = parseFloat(((sp / firstSp) * 100).toFixed(2));
-          row['Portfolio'] = parseFloat(((port / firstPort) * 100).toFixed(2));
+          if (rawFirstPort > 0) {
+            row['Portfolio'] = parseFloat(((port / firstPort) * 100).toFixed(2));
+          }
 
           // Calculate Custom Benchmark normalized value
           if (allocationData) {
-            const tsxVal = closestClose(series['^GSPTSE'] ?? [], date);
-            const spVal = closestClose(series['^GSPC'] ?? [], date);
-            const vxusVal = closestClose(series['VXUS'] ?? [], date);
-            const bndVal = closestClose(series['BND'] ?? [], date);
-            const vnqVal = closestClose(series['VNQ'] ?? [], date);
-            const btcVal = closestClose(series['BTC-USD'] ?? [], date);
-            const vwoVal = closestClose(series['VWO'] ?? [], date);
+            const vxusVal = closestCloseIndexed(indexedSeries['VXUS'] ?? [], targetMs);
+            const bndVal = closestCloseIndexed(indexedSeries['BND'] ?? [], targetMs);
+            const vnqVal = closestCloseIndexed(indexedSeries['VNQ'] ?? [], targetMs);
+            const btcVal = closestCloseIndexed(indexedSeries['BTC-USD'] ?? [], targetMs);
+            const vwoVal = closestCloseIndexed(indexedSeries['VWO'] ?? [], targetMs);
 
-            const tsxNorm = tsxVal !== null ? (tsxVal / (firstTsx || 1)) * 100 : 100;
-            const spNorm = spVal !== null ? (spVal / (firstSp || 1)) * 100 : 100;
-            const vxusNorm = vxusVal !== null ? (vxusVal / (firstVxus || 1)) * 100 : 100;
-            const bndNorm = bndVal !== null ? (bndVal / (firstBnd || 1)) * 100 : 100;
-            const vnqNorm = vnqVal !== null ? (vnqVal / (firstVnq || 1)) * 100 : 100;
-            const btcNorm = btcVal !== null ? (btcVal / (firstBtc || 1)) * 100 : 100;
-            const vwoNorm = vwoVal !== null ? (vwoVal / (firstVwo || 1)) * 100 : 100;
+            const tsxNorm = tsx !== null ? (tsx / firstTsx) * 100 : 100;
+            const spNorm = sp !== null ? (sp / firstSp) * 100 : 100;
+            const vxusNorm = vxusVal !== null ? (vxusVal / firstVxus) * 100 : 100;
+            const bndNorm = bndVal !== null ? (bndVal / firstBnd) * 100 : 100;
+            const vnqNorm = vnqVal !== null ? (vnqVal / firstVnq) * 100 : 100;
+            const btcNorm = btcVal !== null ? (btcVal / firstBtc) * 100 : 100;
+            const vwoNorm = vwoVal !== null ? (vwoVal / firstVwo) * 100 : 100;
 
             const customBench = (
               W_can * tsxNorm +

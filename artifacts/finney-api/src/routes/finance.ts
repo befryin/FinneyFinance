@@ -20,7 +20,7 @@ import {
   ledgerRecurringTransactions,
   contributionRecords,
 } from "@workspace/db";
-import { eq, inArray, and, gt, ne, or } from "drizzle-orm";
+import { eq, inArray, and, gt, ne, or, like } from "drizzle-orm";
 import { requireAuth, AuthRequest } from "../middlewares/auth";
 import {
   calculateHoldings,
@@ -29,7 +29,12 @@ import {
 } from "@workspace/finance-logic";
 import fs from "fs";
 import path from "path";
+import crypto from "crypto";
+import { fileURLToPath } from "url";
+import { spawn, spawnSync } from "child_process";
+import readline from "readline";
 import { logger } from "../lib/logger";
+import { recalculateAccountHoldingsSync } from "../lib/holdingsSync";
 
 const router = Router();
 router.use(requireAuth);
@@ -46,14 +51,86 @@ const ALLOWED_IMPORT_ROOT = path.resolve(
 
 function resolveAllowedImportDirectory(inputDir: unknown): string | null {
   if (!inputDir || typeof inputDir !== "string") return null;
-  const resolved = path.resolve(inputDir.trim());
+  const resolvedRoot = fs.existsSync(ALLOWED_IMPORT_ROOT)
+    ? fs.realpathSync(ALLOWED_IMPORT_ROOT)
+    : ALLOWED_IMPORT_ROOT;
+  const candidate = path.resolve(inputDir.trim());
+  const normalized = fs.existsSync(candidate) ? fs.realpathSync(candidate) : candidate;
   if (
-    resolved === ALLOWED_IMPORT_ROOT ||
-    resolved.startsWith(ALLOWED_IMPORT_ROOT + path.sep)
+    normalized === resolvedRoot ||
+    normalized.startsWith(resolvedRoot + path.sep)
   ) {
-    return resolved;
+    return normalized;
   }
   return null;
+}
+
+function resolvePythonScriptPath(scriptFilename: string): string {
+  const currentDir =
+    typeof __dirname !== "undefined"
+      ? __dirname
+      : path.dirname(fileURLToPath(import.meta.url));
+  const candidates = [
+    path.resolve(process.cwd(), "scripts", scriptFilename),
+    path.resolve(process.cwd(), "../../scripts", scriptFilename),
+    path.resolve(currentDir, "../../../../scripts", scriptFilename),
+    path.resolve(currentDir, "../../../scripts", scriptFilename),
+  ];
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p;
+  }
+  return candidates[0]!;
+}
+
+let cachedPythonBin: string | null = null;
+function getPythonBinary(): string {
+  if (cachedPythonBin) return cachedPythonBin;
+  const candidates = [process.env.PYTHON_BIN, "python3", "python"].filter(
+    (b): b is string => Boolean(b),
+  );
+  for (const bin of candidates) {
+    try {
+      const check = spawnSync(bin, ["--version"], { stdio: "ignore", timeout: 3000 });
+      if (check.status === 0) {
+        cachedPythonBin = bin;
+        return bin;
+      }
+    } catch {
+      // try next
+    }
+  }
+  return "python3";
+}
+
+async function canMutateGlobalSecurity(
+  req: AuthRequest,
+  securityId: string,
+): Promise<boolean> {
+  if (req.user?.role === "admin") return true;
+  if (!req.user?.id) return false;
+  const editableList = await getAllowedAccountIds(req.user.id, true);
+  if (editableList.length === 0) return false;
+  const editableSet = new Set(editableList);
+
+  const [txAccts, holdingAccts] = await Promise.all([
+    db
+      .selectDistinct({ accountId: transactions.accountId })
+      .from(transactions)
+      .where(eq(transactions.securityId, securityId)),
+    db
+      .selectDistinct({ accountId: holdings.accountId })
+      .from(holdings)
+      .where(eq(holdings.securityId, securityId)),
+  ]);
+
+  const referencingAccounts = new Set<string>();
+  for (const r of txAccts) if (r.accountId) referencingAccounts.add(r.accountId);
+  for (const r of holdingAccts) if (r.accountId) referencingAccounts.add(r.accountId);
+
+  for (const accId of referencingAccounts) {
+    if (!editableSet.has(accId)) return false;
+  }
+  return true;
 }
 
 function validateFmpBaseUrl(rawUrl?: string | null): string {
@@ -488,68 +565,81 @@ router.get(
 router.post(
   "/accounts/:accountId/transactions",
   async (req: AuthRequest, res) => {
-    const { accountId } = req.params;
-    const canEdit = await checkAccountAccess(req, accountId as string, "edit");
+    const accountId = req.params.accountId as string;
+    const canEdit = await checkAccountAccess(req, accountId, "edit");
     if (!canEdit) {
       res.status(403).json({ error: "Forbidden" });
       return;
     }
-    const tx = req.body;
-    await db.insert(transactions).values({
-      id: tx.id || crypto.randomUUID(),
-      accountId: accountId as string,
-      ...tx,
-    });
-    res.json({ success: true });
+
+    const body = req.body;
+    if (!body || typeof body !== "object") {
+      res.status(400).json({ error: "Invalid transaction payload" });
+      return;
+    }
+
+    if (
+      typeof body.date !== "string" ||
+      !body.date.trim() ||
+      typeof body.type !== "string" ||
+      !body.type.trim() ||
+      typeof body.amount !== "number" ||
+      !Number.isFinite(body.amount) ||
+      typeof body.currency !== "string" ||
+      !body.currency.trim()
+    ) {
+      res.status(400).json({ error: "date, type, finite amount, and currency are required" });
+      return;
+    }
+
+    if (body.transferAccountId) {
+      const canEditTarget = await checkAccountAccess(req, String(body.transferAccountId), "edit");
+      if (!canEditTarget) {
+        res.status(403).json({ error: "Forbidden: no edit permission for transfer target account" });
+        return;
+      }
+    }
+
+    const txId =
+      typeof body.id === "string" && body.id.trim() ? body.id.trim() : crypto.randomUUID();
+
+    // Explicitly whitelist columns and ALWAYS bind accountId from the authorized URL param
+    const safeRow = {
+      id: txId,
+      accountId,
+      date: body.date,
+      type: body.type,
+      amount: body.amount,
+      currency: body.currency,
+      targetCurrency: typeof body.targetCurrency === "string" ? body.targetCurrency : null,
+      targetAmount: typeof body.targetAmount === "number" && Number.isFinite(body.targetAmount) ? body.targetAmount : null,
+      securityId: typeof body.securityId === "string" ? body.securityId : null,
+      shares: typeof body.shares === "number" && Number.isFinite(body.shares) ? body.shares : null,
+      pricePerShare: typeof body.pricePerShare === "number" && Number.isFinite(body.pricePerShare) ? body.pricePerShare : null,
+      commission: typeof body.commission === "number" && Number.isFinite(body.commission) ? body.commission : null,
+      exchangeRate: typeof body.exchangeRate === "number" && Number.isFinite(body.exchangeRate) ? body.exchangeRate : 1.0,
+      categoryId: typeof body.categoryId === "string" ? body.categoryId : null,
+      description: typeof body.description === "string" ? body.description : null,
+      isManual: Boolean(body.isManual),
+      splitRatio: typeof body.splitRatio === "number" && Number.isFinite(body.splitRatio) ? body.splitRatio : null,
+      transferAccountId: typeof body.transferAccountId === "string" ? body.transferAccountId : null,
+      transferTransactionId: typeof body.transferTransactionId === "string" ? body.transferTransactionId : null,
+      status: typeof body.status === "string" ? body.status : "cleared",
+    };
+
+    db.transaction(
+      (txClient) => {
+        txClient.insert(transactions).values(safeRow).run();
+        recalculateAccountHoldingsSync(accountId, txClient);
+      },
+      { behavior: "immediate" },
+    );
+
+    res.json({ success: true, id: txId });
   },
 );
 
-export function recalculateAccountHoldingsSync(
-  accountId: string,
-  txClient?: any,
-) {
-  const runRecalc = (client: any) => {
-    const txs = client
-      .select()
-      .from(transactions)
-      .where(eq(transactions.accountId, accountId))
-      .all();
-    const allTxTypes = client.select().from(transactionTypes).all();
-    const txTypeMap = new Map<string, (typeof allTxTypes)[0]>();
-    for (const t of allTxTypes) {
-      txTypeMap.set(t.name.toLowerCase(), t);
-    }
-
-    const newHoldings = calculateHoldings(
-      txs as any,
-      accountId,
-      txTypeMap as any,
-    );
-
-    client.delete(holdings).where(eq(holdings.accountId, accountId)).run();
-
-    if (newHoldings.length > 0) {
-      client
-        .insert(holdings)
-        .values(
-          newHoldings.map((h: any) => ({
-            id: crypto.randomUUID(),
-            accountId: h.accountId,
-            securityId: h.securityId,
-            shares: h.shares,
-            averageCost: h.averageCost,
-          })),
-        )
-        .run();
-    }
-  };
-
-  if (txClient) {
-    runRecalc(txClient);
-  } else {
-    db.transaction((tx) => runRecalc(tx), { behavior: "immediate" });
-  }
-}
+export { recalculateAccountHoldingsSync };
 
 export async function recalculateAccountHoldings(
   accountId: string,
@@ -909,7 +999,7 @@ export async function fetchAndSaveFmpData(id: string): Promise<any> {
 
   // 1. Fetch Profile Data
   const profileUrl = `${baseUrl}/stable/profile?symbol=${cleanSymbol}&apikey=${apiKey}`;
-  const profileRes = await fetch(profileUrl, { headers });
+  const profileRes = await fetch(profileUrl, { headers, signal: AbortSignal.timeout(12000) });
   if (!profileRes.ok) {
     let errorDetails = "";
     try {
@@ -955,7 +1045,7 @@ export async function fetchAndSaveFmpData(id: string): Promise<any> {
     // Fetch Sector Weightings
     try {
       const sectorUrl = `${baseUrl}/stable/etf/sector-weightings?symbol=${cleanSymbol}&apikey=${apiKey}`;
-      const res = await fetch(sectorUrl, { headers });
+      const res = await fetch(sectorUrl, { headers, signal: AbortSignal.timeout(12000) });
       if (res.ok) {
         const data = (await res.json()) as any;
         if (data && data["Error Message"]) {
@@ -977,7 +1067,7 @@ export async function fetchAndSaveFmpData(id: string): Promise<any> {
     // Fetch Country Weightings
     try {
       const countryUrl = `${baseUrl}/stable/etf/country-weightings?symbol=${cleanSymbol}&apikey=${apiKey}`;
-      const res = await fetch(countryUrl, { headers });
+      const res = await fetch(countryUrl, { headers, signal: AbortSignal.timeout(12000) });
       if (res.ok) {
         const data = (await res.json()) as any;
         if (data && data["Error Message"]) {
@@ -999,7 +1089,7 @@ export async function fetchAndSaveFmpData(id: string): Promise<any> {
     // Fetch Holdings
     try {
       const holdingsUrl = `${baseUrl}/stable/etf/holdings?symbol=${cleanSymbol}&apikey=${apiKey}`;
-      const res = await fetch(holdingsUrl, { headers });
+      const res = await fetch(holdingsUrl, { headers, signal: AbortSignal.timeout(12000) });
       if (res.ok) {
         const data = (await res.json()) as any;
         if (data && data["Error Message"]) {
@@ -1021,10 +1111,10 @@ export async function fetchAndSaveFmpData(id: string): Promise<any> {
     // Fetch ETF Info (for Expense Ratio / MER)
     try {
       const infoUrl1 = `${baseUrl}/stable/etf/info?symbol=${cleanSymbol}&apikey=${apiKey}`;
-      let infoRes = await fetch(infoUrl1, { headers });
+      let infoRes = await fetch(infoUrl1, { headers, signal: AbortSignal.timeout(12000) });
       if (!infoRes.ok) {
         const infoUrl2 = `${baseUrl}/api/v4/etf-info?symbol=${cleanSymbol}&apikey=${apiKey}`;
-        infoRes = await fetch(infoUrl2, { headers });
+        infoRes = await fetch(infoUrl2, { headers, signal: AbortSignal.timeout(12000) });
       }
       if (infoRes.ok) {
         const infoData = (await infoRes.json()) as any;
@@ -1319,6 +1409,10 @@ router.post(
   "/securities/:id/update-allocation",
   async (req: AuthRequest, res) => {
     const id = req.params.id as string;
+    if (!(await canMutateGlobalSecurity(req, id))) {
+      res.status(403).json({ error: "Forbidden: insufficient permissions to modify this security" });
+      return;
+    }
     try {
       const sec = await db
         .select()
@@ -1384,11 +1478,8 @@ router.post(
 
 // POST /securities/merge
 router.post("/securities/merge", async (req: AuthRequest, res) => {
-  if (
-    req.user?.role !== "admin" &&
-    !(req.user?.id && (await userHasAnyEditPermission(req.user.id)))
-  ) {
-    res.status(403).json({ error: "Edit permission required" });
+  if (req.user?.role !== "admin") {
+    res.status(403).json({ error: "Admin access required to merge global securities" });
     return;
   }
 
@@ -1491,11 +1582,8 @@ router.post("/securities/merge", async (req: AuthRequest, res) => {
 
 // POST /categories/merge
 router.post("/categories/merge", async (req: AuthRequest, res) => {
-  if (
-    req.user?.role !== "admin" &&
-    !(req.user?.id && (await userHasAnyEditPermission(req.user.id)))
-  ) {
-    res.status(403).json({ error: "Edit permission required" });
+  if (req.user?.role !== "admin") {
+    res.status(403).json({ error: "Admin access required to merge global categories" });
     return;
   }
 
@@ -1680,15 +1768,11 @@ router.post("/categories/merge", async (req: AuthRequest, res) => {
 router.post(
   "/securities/:id/update-security-info",
   async (req: AuthRequest, res) => {
-    if (
-      req.user?.role !== "admin" &&
-      !(req.user?.id && (await userHasAnyEditPermission(req.user.id)))
-    ) {
-      res.status(403).json({ error: "Edit permission required" });
+    const id = req.params.id as string;
+    if (!(await canMutateGlobalSecurity(req, id))) {
+      res.status(403).json({ error: "Forbidden: insufficient permissions to modify this security" });
       return;
     }
-
-    const id = req.params.id as string;
     const {
       symbol,
       name,
@@ -1883,6 +1967,7 @@ router.get("/securities/:id/fmp-raw-data", async (req: AuthRequest, res) => {
         apikey: apiKey,
         "User-Agent": "Finney/1.0",
       },
+      signal: AbortSignal.timeout(12000),
     });
     if (!fmpRes.ok) {
       if (endpoint === "info") {
@@ -1892,6 +1977,7 @@ router.get("/securities/:id/fmp-raw-data", async (req: AuthRequest, res) => {
             apikey: apiKey,
             "User-Agent": "Finney/1.0",
           },
+          signal: AbortSignal.timeout(12000),
         });
         if (fallbackRes.ok) {
           const data = (await fallbackRes.json()) as any;
@@ -1940,8 +2026,8 @@ router.get("/securities/:id/fmp-raw-data", async (req: AuthRequest, res) => {
   }
 });
 
-// POST /finance/test-fmp-connection
-router.post("/finance/test-fmp-connection", async (req: AuthRequest, res) => {
+// POST /test-fmp-connection (mounted under /api/finance)
+router.post("/test-fmp-connection", async (req: AuthRequest, res) => {
   if (req.user?.role !== "admin") {
     res.status(403).json({ error: "Only admins can test FMP connection" });
     return;
@@ -1974,6 +2060,7 @@ router.post("/finance/test-fmp-connection", async (req: AuthRequest, res) => {
         apikey: apiKey,
         "User-Agent": "Finney/1.0",
       },
+      signal: AbortSignal.timeout(12000),
     });
 
     let body: any = null;
@@ -2044,6 +2131,10 @@ router.post(
   "/securities/:id/refresh-profile-cache",
   async (req: AuthRequest, res) => {
     const id = req.params.id as string;
+    if (!(await canMutateGlobalSecurity(req, id))) {
+      res.status(403).json({ error: "Forbidden: insufficient permissions to modify this security" });
+      return;
+    }
     try {
       await fetchAndSaveFmpData(id);
       res.json({ success: true });
@@ -2067,6 +2158,10 @@ router.post(
   "/securities/:id/refresh-fmp-data",
   async (req: AuthRequest, res) => {
     const id = req.params.id as string;
+    if (!(await canMutateGlobalSecurity(req, id))) {
+      res.status(403).json({ error: "Forbidden: insufficient permissions to modify this security" });
+      return;
+    }
     try {
       await fetchAndSaveFmpData(id);
       res.json({ success: true });
@@ -2124,6 +2219,10 @@ router.post(
   "/securities/:id/refresh-yahoo-data",
   async (req: AuthRequest, res) => {
     const id = req.params.id as string;
+    if (!(await canMutateGlobalSecurity(req, id))) {
+      res.status(403).json({ error: "Forbidden: insufficient permissions to modify this security" });
+      return;
+    }
     const { symbol } = req.body || {};
     try {
       const updatedSec = await fetchAndSaveYahooData(id, symbol);
@@ -2591,84 +2690,28 @@ router.post(
       `Starting CDS PDF parse process for account ${accountId} in dir ${directory}`,
     );
 
-    // Spawn the python process
-    const { spawn } = require("child_process");
-    const readline = require("readline");
-    const scriptPath = path.join(process.cwd(), "scripts", "extract_cds.py");
+    // Spawn the python process cleanly with error/disconnect handling and sequential async line consumption
+    const scriptPath = resolvePythonScriptPath("extract_cds.py");
+    const pyProcess = spawn(getPythonBinary(), [scriptPath, directory]);
 
-    const pyProcess = spawn("python", [scriptPath, directory]);
-
-    const rl = readline.createInterface({
-      input: pyProcess.stdout,
-      terminal: false,
+    let clientDisconnected = false;
+    req.on("close", () => {
+      clientDisconnected = true;
+      if (!pyProcess.killed) {
+        pyProcess.kill("SIGTERM");
+      }
     });
 
-    rl.on("line", async (line: string) => {
-      try {
-        const data = JSON.parse(line);
-        res.write(JSON.stringify(data) + "\n");
-
-        // Save parsed data to DB on "completed" status
-        if (data.status === "completed") {
-          const {
-            ticker,
-            year,
-            method,
-            totalDistribution,
-            filename,
-            pdfPath,
-            boxes,
-          } = data;
-          const cleanTicker = ticker.trim().toUpperCase();
-
-          // Map box values
-          const boxColumns = [
-            21, 23, 24, 25, 26, 29, 30, 31, 33, 34, 37, 38, 39, 42, 49, 50, 51,
-          ];
-          const boxData: any = {};
-          for (const num of boxColumns) {
-            boxData[`box${num}`] = boxes[num.toString()] || 0.0;
-          }
-
-          // Check if already exists in DB
-          const existing = await db
-            .select()
-            .from(cdsTaxBreakdowns)
-            .where(
-              and(
-                eq(cdsTaxBreakdowns.ticker, cleanTicker),
-                eq(cdsTaxBreakdowns.year, parseInt(year)),
-                eq(cdsTaxBreakdowns.filename, filename),
-              ),
-            );
-
-          if (existing.length > 0) {
-            await db
-              .update(cdsTaxBreakdowns)
-              .set({
-                method,
-                totalDistribution: parseFloat(totalDistribution) || 0.0,
-                ...boxData,
-                pdfPath,
-                fetchedAt: new Date().toISOString(),
-              })
-              .where(eq(cdsTaxBreakdowns.id, existing[0].id));
-          } else {
-            await db.insert(cdsTaxBreakdowns).values({
-              id: crypto.randomUUID(),
-              ticker: cleanTicker,
-              year: parseInt(year),
-              method,
-              totalDistribution: parseFloat(totalDistribution) || 0.0,
-              ...boxData,
-              filename,
-              pdfPath,
-              fetchedAt: new Date().toISOString(),
-            });
-          }
-        }
-      } catch (err: any) {
-        logger.error(`Error processing streamed CDS log line: ${err.message}`);
+    pyProcess.on("error", (err: any) => {
+      logger.error({ err }, "Failed to spawn CDS Python process");
+      if (!res.writableEnded) {
+        res.write(
+          JSON.stringify({
+            status: "error",
+            error: `Failed to launch Python parser: ${err.message}`,
+          }) + "\n",
+        );
+        res.end();
       }
     });
 
@@ -2676,10 +2719,83 @@ router.post(
       logger.error(`CDS Python Stderr: ${data.toString()}`);
     });
 
-    pyProcess.on("close", (code: number) => {
-      logger.info(`CDS Python process exited with code ${code}`);
-      res.end();
+    const rl = readline.createInterface({
+      input: pyProcess.stdout,
+      terminal: false,
     });
+
+    try {
+      for await (const line of rl) {
+        if (clientDisconnected || res.writableEnded) break;
+        try {
+          const data = JSON.parse(line);
+          res.write(JSON.stringify(data) + "\n");
+
+          if (data.status === "completed") {
+            const {
+              ticker,
+              year,
+              method,
+              totalDistribution,
+              filename,
+              pdfPath,
+              boxes,
+            } = data;
+            const cleanTicker = ticker.trim().toUpperCase();
+
+            const boxColumns = [
+              21, 23, 24, 25, 26, 29, 30, 31, 33, 34, 37, 38, 39, 42, 49, 50, 51,
+            ];
+            const boxData: any = {};
+            for (const num of boxColumns) {
+              boxData[`box${num}`] = boxes[num.toString()] || 0.0;
+            }
+
+            const existing = await db
+              .select()
+              .from(cdsTaxBreakdowns)
+              .where(
+                and(
+                  eq(cdsTaxBreakdowns.ticker, cleanTicker),
+                  eq(cdsTaxBreakdowns.year, parseInt(year)),
+                  eq(cdsTaxBreakdowns.filename, filename),
+                ),
+              );
+
+            if (existing.length > 0) {
+              await db
+                .update(cdsTaxBreakdowns)
+                .set({
+                  method,
+                  totalDistribution: parseFloat(totalDistribution) || 0.0,
+                  ...boxData,
+                  pdfPath,
+                  fetchedAt: new Date().toISOString(),
+                })
+                .where(eq(cdsTaxBreakdowns.id, existing[0].id));
+            } else {
+              await db.insert(cdsTaxBreakdowns).values({
+                id: crypto.randomUUID(),
+                ticker: cleanTicker,
+                year: parseInt(year),
+                method,
+                totalDistribution: parseFloat(totalDistribution) || 0.0,
+                ...boxData,
+                filename,
+                pdfPath,
+                fetchedAt: new Date().toISOString(),
+              });
+            }
+          }
+        } catch (err: any) {
+          logger.error(`Error processing streamed CDS log line: ${err.message}`);
+        }
+      }
+    } finally {
+      if (!res.writableEnded) {
+        res.end();
+      }
+    }
   },
 );
 
@@ -2780,29 +2896,61 @@ router.post(
       const matchedHolding = calculatedHoldings.find(
         (h) => h.securityId === matchedSec!.id,
       );
-      const sharesHeld = matchedHolding ? matchedHolding.shares : 0;
+      let sharesHeld = matchedHolding ? matchedHolding.shares : 0;
+
+      // If sold before Dec 31, check whether the user held units during the tax year
+      // (e.g. received quarterly distributions prior to selling)
+      if (sharesHeld <= 0) {
+        const yearStart = `${year}-01-01`;
+        const txsInYear = txsBeforeYearEnd.filter(
+          (t) => t.date.split("T")[0]! >= yearStart,
+        );
+        const distDates = txsInYear
+          .filter((t) =>
+            ["dividend", "distribution", "reinvested dividend"].includes(
+              (t.type || "").toLowerCase(),
+            ),
+          )
+          .map((t) => t.date.split("T")[0]!)
+          .sort();
+        if (distDates.length > 0) {
+          // Average share count across distribution dates in the tax year
+          let sumShares = 0;
+          for (const dDate of distDates) {
+            const hAtDate = calculateHoldings(
+              txsBeforeYearEnd.filter((t) => t.date.split("T")[0]! <= dDate) as any,
+              accountId,
+              txTypeMap as any,
+            ).find((h) => h.securityId === matchedSec!.id);
+            sumShares += hAtDate?.shares || 0;
+          }
+          sharesHeld = sumShares / distDates.length;
+        }
+      }
 
       if (sharesHeld <= 0) {
         res
           .status(400)
           .json({
-            error: `No shares of ${ticker} were held in this account on ${targetDate}.`,
+            error: `No shares of ${ticker} were held in this account during ${year}.`,
           });
         return;
       }
 
-      // 4. Calculate box values
+      // 4. Calculate box values (box42 = ROC per unit; box21 = capital gains per unit,
+      // only treated as non-cash reinvested CG when explicitly requested or when no cash distribution covered it)
       const rocPerUnit = breakdown.box42 || 0.0;
-      const cgPerUnit = breakdown.box21 || 0.0;
+      const cgPerUnit = req.body.applyBox21AsReinvested === false ? 0.0 : (breakdown.box21 || 0.0);
 
       const rocAmount = sharesHeld * rocPerUnit;
       const cgAmount = sharesHeld * cgPerUnit;
+      const secCurrency = matchedSec.currency || "CAD";
 
       const createdTxs: { type: string; amount: number }[] = [];
 
       db.transaction(
         (txClient) => {
-          // Delete previous adjustment transactions to prevent duplicates
+          // Delete ONLY previous CDS-tagged adjustment transactions to preserve manual Dec 31 entries
           txClient
             .delete(transactions)
             .where(
@@ -2810,6 +2958,7 @@ router.post(
                 eq(transactions.accountId, accountId),
                 eq(transactions.securityId, matchedSec.id),
                 eq(transactions.date, targetDate),
+                like(transactions.description, "[CDS T3/T5 Adjustment]%"),
                 inArray(transactions.type, [
                   "Return of Capital",
                   "Reinvested Capital Gain",
@@ -2829,7 +2978,7 @@ router.post(
                 date: targetDate,
                 type: "Return of Capital",
                 amount: parseFloat(rocAmount.toFixed(4)),
-                currency: "CAD",
+                currency: secCurrency,
                 isManual: true,
                 description: `[CDS T3/T5 Adjustment] Return of Capital (Box 42) for ${cleanTicker} (${sharesHeld.toFixed(4)} shares @ $${rocPerUnit.toFixed(6)}/unit)`,
               })
@@ -2848,7 +2997,7 @@ router.post(
                 date: targetDate,
                 type: "Reinvested Capital Gain",
                 amount: parseFloat(cgAmount.toFixed(4)),
-                currency: "CAD",
+                currency: secCurrency,
                 isManual: true,
                 description: `[CDS T3/T5 Adjustment] Reinvested Capital Gain (Box 21) for ${cleanTicker} (${sharesHeld.toFixed(4)} shares @ $${cgPerUnit.toFixed(6)}/unit)`,
               })
@@ -2880,11 +3029,8 @@ router.post(
 );
 
 router.post("/import-tddi/process", async (req: AuthRequest, res) => {
-  if (
-    req.user?.role !== "admin" &&
-    !(req.user?.id && (await userHasAnyEditPermission(req.user.id)))
-  ) {
-    res.status(403).json({ error: "Edit permission required" });
+  if (req.user?.role !== "admin") {
+    res.status(403).json({ error: "Admin access required for server-side PDF import" });
     return;
   }
 
@@ -2908,29 +3054,49 @@ router.post("/import-tddi/process", async (req: AuthRequest, res) => {
 
   logger.info(`Starting TD Statement PDF parse process in dir ${resolvedDir}`);
 
-  const { spawn } = require("child_process");
-  const readline = require("readline");
-  const scriptPath = path.join(process.cwd(), "scripts", "parse_tddi.py");
+  const scriptPath = resolvePythonScriptPath("parse_tddi.py");
+  const pyProcess = spawn(getPythonBinary(), [scriptPath, resolvedDir]);
 
-  const pyProcess = spawn("python", [scriptPath, resolvedDir]);
-
-  const rl = readline.createInterface({
-    input: pyProcess.stdout,
-    terminal: false,
+  let clientDisconnected = false;
+  req.on("close", () => {
+    clientDisconnected = true;
+    if (!pyProcess.killed) {
+      pyProcess.kill("SIGTERM");
+    }
   });
 
-  rl.on("line", (line: string) => {
-    res.write(line + "\n");
+  pyProcess.on("error", (err: any) => {
+    logger.error({ err }, "Failed to spawn TDDI Python process");
+    if (!res.writableEnded) {
+      res.write(
+        JSON.stringify({
+          status: "error",
+          error: `Failed to launch Python parser: ${err.message}`,
+        }) + "\n",
+      );
+      res.end();
+    }
   });
 
   pyProcess.stderr.on("data", (data: any) => {
     logger.error(`TDDI Parser Python Stderr: ${data.toString()}`);
   });
 
-  pyProcess.on("close", (code: number) => {
-    logger.info(`TDDI Parser Python process exited with code ${code}`);
-    res.end();
+  const rl = readline.createInterface({
+    input: pyProcess.stdout,
+    terminal: false,
   });
+
+  try {
+    for await (const line of rl) {
+      if (clientDisconnected || res.writableEnded) break;
+      res.write(line + "\n");
+    }
+  } finally {
+    if (!res.writableEnded) {
+      res.end();
+    }
+  }
 });
 
 export default router;

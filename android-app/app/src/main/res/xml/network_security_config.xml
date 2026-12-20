@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Self-hosted Finney servers frequently run on private RFC1918 LAN IPs (e.g. 192.168.x.x:7575).
+         Android network-security-config does not support CIDR IP wildcards, so cleartext LAN restriction
+         is enforced in SetupActivity.kt while keeping system trust anchors strict here. -->
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

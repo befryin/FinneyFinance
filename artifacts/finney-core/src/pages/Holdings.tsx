@@ -8,6 +8,7 @@ import {
   getRequiredHistoricalSymbols,
   isInternalTransfer,
   toLocalIsoDate,
+  normalizeAssetAllocations,
 } from '@workspace/finance-logic';
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import QueryErrorState from '@/components/QueryErrorState';
@@ -18,6 +19,8 @@ import { usePrivacy } from '@/contexts/PrivacyContext';
 import { MetricCardSkeleton, TableSkeleton } from '@/components/skeletons/FintechSkeletons';
 import { useQueryClient } from '@tanstack/react-query';
 import { db } from '@/lib/db';
+import { apiFetch } from '@/lib/api';
+import { toSafeHttpUrl } from '@/lib/urlUtils';
 import { formatCurrency, formatPercent, formatNumber } from '@/lib/csvUtils';
 import { refreshAllPrices, fetchHistoricalPrices } from '@/lib/marketData';
 import { RefreshCw, TrendingUp, TrendingDown, Link2, Info, Globe, ChevronUp, ChevronDown, ChevronRight, ArrowUpDown } from 'lucide-react';
@@ -899,18 +902,10 @@ export default function Holdings() {
 
     for (const r of rows) {
       const mv = r.homeMarketValue || 0;
-      if (r.sec?.assetAllocations) {
-        try {
-          const allocs = JSON.parse(r.sec.assetAllocations) as { categoryId: string, weight: number }[];
-          if (allocs.length > 0) {
-            for (const a of allocs) {
-              breakdown[a.categoryId] = (breakdown[a.categoryId] || 0) + mv * a.weight;
-            }
-          } else {
-            breakdown[otherCatId] = (breakdown[otherCatId] || 0) + mv;
-          }
-        } catch {
-          breakdown[otherCatId] = (breakdown[otherCatId] || 0) + mv;
+      const allocs = normalizeAssetAllocations(r.sec?.assetAllocations);
+      if (allocs.length > 0) {
+        for (const a of allocs) {
+          breakdown[a.categoryId] = (breakdown[a.categoryId] || 0) + mv * a.weight;
         }
       } else {
         breakdown[otherCatId] = (breakdown[otherCatId] || 0) + mv;
@@ -934,32 +929,28 @@ export default function Holdings() {
 
   const renderAssetClassBadges = (sec: any) => {
     if (!sec || !sec.assetAllocations) return <span className="text-muted-foreground text-[10px]">—</span>;
-    try {
-      const parsed = JSON.parse(sec.assetAllocations) as { categoryId: string, weight: number }[];
-      if (parsed.length === 0) return <span className="text-muted-foreground text-[10px]">—</span>;
-      const catColorMap = new Map(assetCategories.map(c => [c.id, c.color]));
-      const catNameMap = new Map(assetCategories.map(c => [c.id, c.name]));
-      return (
-        <div className="flex flex-wrap gap-1 max-w-[150px]">
-          {parsed.map((p, idx) => {
-            const name = catNameMap.get(p.categoryId) || 'Other';
-            const color = catColorMap.get(p.categoryId) || '#6b7280';
-            return (
-              <Badge
-                key={idx}
-                variant="outline"
-                className="text-[9px] px-1 py-0 h-4 border-none text-white font-semibold"
-                style={{ backgroundColor: color }}
-              >
-                {name.split(' ')[0]} {(p.weight * 100).toFixed(0)}%
-              </Badge>
-            );
-          })}
-        </div>
-      );
-    } catch {
-      return <span className="text-destructive text-[10px]">Error</span>;
-    }
+    const parsed = normalizeAssetAllocations(sec.assetAllocations);
+    if (parsed.length === 0) return <span className="text-muted-foreground text-[10px]">—</span>;
+    const catColorMap = new Map(assetCategories.map(c => [c.id, c.color]));
+    const catNameMap = new Map(assetCategories.map(c => [c.id, c.name]));
+    return (
+      <div className="flex flex-wrap gap-1 max-w-[150px]">
+        {parsed.map((p, idx) => {
+          const name = catNameMap.get(p.categoryId) || 'Other';
+          const color = catColorMap.get(p.categoryId) || '#6b7280';
+          return (
+            <Badge
+              key={idx}
+              variant="outline"
+              className="text-[9px] px-1 py-0 h-4 border-none text-white font-semibold"
+              style={{ backgroundColor: color }}
+            >
+              {name.split(' ')[0]} {(p.weight * 100).toFixed(0)}%
+            </Badge>
+          );
+        })}
+      </div>
+    );
   };
 
   async function handleRefresh() {
@@ -1001,12 +992,7 @@ export default function Holdings() {
     setLoadingNews(true);
     try {
       const cleanSymbol = symbol.split('.')[0]; // remove .TO or .V for Google News
-      const res = await fetch(`/api/markets/news/${encodeURIComponent(cleanSymbol)}`, {
-        headers: {
-          'Authorization': `Bearer ${localStorage.getItem('finney_token')}`
-        }
-      });
-      const data = await res.json();
+      const data = await apiFetch<{ news?: any[] }>(`/markets/news/${encodeURIComponent(cleanSymbol)}`);
       setSymbolNews(data.news || []);
     } catch (err) {
       console.error('Failed to fetch symbol news', err);
@@ -1022,15 +1008,7 @@ export default function Holdings() {
     }
     setLoadingRawData(true);
     try {
-      const res = await fetch(`/api/finance/securities/${secId}/fmp-raw-data?endpoint=${endpoint}`, {
-        headers: {
-          'Authorization': `Bearer ${localStorage.getItem('finney_token')}`
-        }
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data.error || `API returned HTTP ${res.status}`);
-      }
+      const data = await apiFetch(`/finance/securities/${secId}/fmp-raw-data?endpoint=${encodeURIComponent(endpoint)}`);
       setRawFmpData(data);
     } catch (e: any) {
       toast({
@@ -1047,15 +1025,7 @@ export default function Holdings() {
   const fetchRawYahooData = async (secId: string) => {
     setLoadingYahooData(true);
     try {
-      const res = await fetch(`/api/finance/securities/${secId}/yahoo-raw-data`, {
-        headers: {
-          'Authorization': `Bearer ${localStorage.getItem('finney_token')}`
-        }
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data.error || `API returned HTTP ${res.status}`);
-      }
+      const data = await apiFetch(`/finance/securities/${secId}/yahoo-raw-data`);
       setRawYahooData(data);
     } catch (e: any) {
       toast({
@@ -1089,16 +1059,9 @@ export default function Holdings() {
     const endpoint = activeSource === 'yahoo' ? 'refresh-yahoo-data' : 'refresh-fmp-data';
     const sourceLabel = activeSource === 'yahoo' ? 'Yahoo Finance' : 'FMP';
     try {
-      const response = await fetch(`/api/finance/securities/${secId}/${endpoint}`, {
+      await apiFetch(`/finance/securities/${secId}/${endpoint}`, {
         method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${localStorage.getItem('finney_token')}`
-        }
       });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        throw new Error(data.error || 'Server returned an error');
-      }
       toast({ title: `Successfully refreshed ${sourceLabel} data!` });
       
       // Invalidate queries to reload metadata
@@ -1186,19 +1149,10 @@ export default function Holdings() {
         assetAllocations: JSON.stringify(mappedAllocs),
       };
 
-      const res = await fetch(`/api/finance/securities/${secId}/update-security-info`, {
+      await apiFetch(`/finance/securities/${secId}/update-security-info`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${localStorage.getItem('finney_token')}`
-        },
         body: JSON.stringify(updatedSec)
       });
-
-      if (!res.ok) {
-        const err = await res.json();
-        throw new Error(err.error || 'Failed to update security');
-      }
 
       toast({ title: 'Security allocation updated from Yahoo!' });
 
@@ -1256,18 +1210,10 @@ export default function Holdings() {
         fetchedAt: new Date().toISOString()
       };
 
-      const res = await fetch('/api/db/priceCache/bulk', {
+      await apiFetch('/db/priceCache/bulk', {
         method: 'PUT',
-        headers: { 
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${localStorage.getItem('finney_token')}`
-        },
         body: JSON.stringify([cacheEntry])
       });
-
-      if (!res.ok) {
-        throw new Error(`Server returned HTTP ${res.status}`);
-      }
 
       toast({ title: `Price for ${symbol} updated to ${formatCurrency(priceNum, (currency || 'USD') as any)}` });
       setManualPriceDialog(prev => ({ ...prev, open: false }));
@@ -2009,9 +1955,9 @@ export default function Holdings() {
                       const sec = securityMap.get(h.securityId);
                       openSecurityPanel(h.sec?.symbol || '', h.sec?.name || '', sec ? mapExchangeToGoogle(sec.exchange) : undefined);
                     }}>
-                      {h.sec?.homepageUrl ? (
+                      {toSafeHttpUrl(h.sec?.homepageUrl) ? (
                         <a 
-                          href={h.sec.homepageUrl} 
+                          href={toSafeHttpUrl(h.sec?.homepageUrl)!} 
                           target="_blank" 
                           rel="noopener noreferrer" 
                           onClick={(e) => e.stopPropagation()}
@@ -2223,9 +2169,9 @@ export default function Holdings() {
                             const sec = securityMap.get(h.securityId);
                             openSecurityPanel(h.sec?.symbol || '', h.sec?.name || '', sec ? mapExchangeToGoogle(sec.exchange) : undefined);
                           }}>
-                            {h.sec?.homepageUrl ? (
+                            {toSafeHttpUrl(h.sec?.homepageUrl) ? (
                               <a 
-                                href={h.sec.homepageUrl} 
+                                href={toSafeHttpUrl(h.sec?.homepageUrl)!} 
                                 target="_blank" 
                                 rel="noopener noreferrer" 
                                 onClick={(e) => e.stopPropagation()}
@@ -2494,9 +2440,10 @@ export default function Holdings() {
                   <div className="h-[450px] w-full rounded-xl border shadow-sm bg-card overflow-hidden">
                     {selectedSecurity?.symbol && (
                       <iframe 
-                        src={`${appSettings.tradingViewWidgetUrl || 'https://s.tradingview.com/widgetembed/'}?symbol=${selectedSecurity.symbol.split('.')[0]}&interval=D&hidesidetoolbar=1&symboledit=1&saveimage=1&toolbarbg=f1f3f6&studies=%5B%5D&theme=light&style=1&timezone=Etc%2FUTC`}
+                        src={toSafeHttpUrl(`${appSettings.tradingViewWidgetUrl || 'https://s.tradingview.com/widgetembed/'}?symbol=${encodeURIComponent(selectedSecurity.symbol.split('.')[0])}&interval=D&hidesidetoolbar=1&symboledit=1&saveimage=1&toolbarbg=f1f3f6&studies=%5B%5D&theme=light&style=1&timezone=Etc%2FUTC`) || 'about:blank'}
                         className="w-full h-full border-0"
                         title={`${selectedSecurity.symbol} Chart`}
+                        sandbox="allow-scripts allow-popups"
                       />
                     )}
                   </div>
@@ -2508,7 +2455,7 @@ export default function Holdings() {
                   const selectedSec = securities.find(s => s.symbol === selectedSecurity?.symbol);
                   if (!selectedSec) return <div className="text-xs text-muted-foreground">Security not found.</div>;
                   
-                  const profileUrl = selectedSec.portfolioInfoUrl || selectedSec.homepageUrl;
+                  const profileUrl = toSafeHttpUrl(selectedSec.portfolioInfoUrl || selectedSec.homepageUrl);
                   const isEtf = selectedSec.type === 'ETF';
 
                   let displayMer = selectedSec.mer;
@@ -2579,7 +2526,7 @@ export default function Holdings() {
                             <a 
                               href={profileUrl} 
                               target="_blank" 
-                              rel="noreferrer"
+                              rel="noopener noreferrer"
                               className="text-[10px] h-7 bg-primary text-primary-foreground hover:bg-primary/95 px-2.5 rounded-md transition-colors flex items-center gap-1 font-semibold"
                             >
                               Open Live Page <ExternalLink className="h-3 w-3 ml-0.5" />
@@ -2942,19 +2889,10 @@ export default function Holdings() {
         onOpenChange={setEditSecurityOpen} 
         security={selectedSecurity ? securities.find(s => s.symbol === selectedSecurity.symbol) : null}
         onSave={async (updatedSec) => {
-          const res = await fetch(`/api/finance/securities/${updatedSec.id}/update-security-info`, {
+          const data = await apiFetch(`/finance/securities/${updatedSec.id}/update-security-info`, {
             method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': `Bearer ${localStorage.getItem('finney_token')}`
-            },
             body: JSON.stringify(updatedSec)
           });
-          if (!res.ok) {
-            const err = await res.json();
-            throw new Error(err.error || 'Failed to save changes');
-          }
-          const data = await res.json();
           toast({ title: 'Security updated successfully!' });
           
           // Invalidate queries to reload metadata

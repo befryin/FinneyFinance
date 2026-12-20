@@ -3,6 +3,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { formatCurrency, formatPercent } from '@/lib/csvUtils';
 import { TrendingUp, TrendingDown } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { apiFetch } from '@/lib/api';
 
 export type MarketData = {
   symbol: string;
@@ -37,29 +38,29 @@ export function MarketOverview({ refreshTrigger = 0 }: { refreshTrigger?: number
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    async function fetchMarkets() {
+    let cancelled = false;
+    async function fetchMarkets(forceRefresh: boolean) {
       try {
-        // Only force-bypass server cache when user manually triggers refresh
-        const url = refreshTrigger > 0
-          ? '/api/markets/overview?refresh=true'
-          : '/api/markets/overview';
-        const res = await fetch(url, {
-          headers: {
-            'Authorization': `Bearer ${localStorage.getItem('finney_token')}`
-          }
-        });
-        const data = await res.json();
-        setMarkets(data.markets || []);
+        const url = forceRefresh
+          ? '/markets/overview?refresh=true'
+          : '/markets/overview';
+        const data = await apiFetch<{ markets?: MarketData[] }>(url);
+        if (!cancelled) {
+          setMarkets(data.markets || []);
+        }
       } catch (err) {
         console.error('Failed to fetch market overview', err);
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     }
-    fetchMarkets();
-    // Auto-refresh every 2 minutes (aligns with server cache TTL)
-    const interval = setInterval(fetchMarkets, 2 * 60 * 1000);
-    return () => clearInterval(interval);
+    fetchMarkets(refreshTrigger > 0);
+    // Auto-refresh every 2 minutes without forcing cache bypass
+    const interval = setInterval(() => fetchMarkets(false), 2 * 60 * 1000);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
   }, [refreshTrigger]);
 
   if (loading && markets.length === 0) {

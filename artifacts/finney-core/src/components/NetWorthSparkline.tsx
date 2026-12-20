@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useMemo } from "react";
 import { ResponsiveContainer, AreaChart, Area, YAxis, Tooltip } from "recharts";
 import { formatCurrency } from "@/lib/csvUtils";
 import { cn } from "@/lib/utils";
+import { apiFetch } from "@/lib/api";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import {
   Briefcase,
@@ -210,19 +211,12 @@ export function NetWorthSparkline({
 
     setLoading(true);
 
-    fetch(
-      `/api/chart?symbols=${encodeURIComponent(symbolsToFetch.join(","))}&period=${period}&interval=${interval}`,
-      {
-        signal: ctrl.signal,
-        headers: {
-          Authorization: `Bearer ${localStorage.getItem("finney_token")}`,
-        },
-      },
+    apiFetch<ChartApiResponse>(
+      `/chart?symbols=${encodeURIComponent(symbolsToFetch.join(","))}&period=${period}&interval=${interval}`,
+      { signal: ctrl.signal },
     )
-      .then(async (res) => {
-        if (!res.ok) throw new Error("Chart fetch failed");
-        const data = (await res.json()) as ChartApiResponse;
-        const series = data.series || {};
+      .then((data) => {
+        const series = data?.series || {};
 
         // Collect all timestamps
         const allTimestampsSet = new Set<number>();

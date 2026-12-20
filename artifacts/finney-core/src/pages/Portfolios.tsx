@@ -1,6 +1,6 @@
-import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useAppSettings, useAccountPermissions, usePortfolioPermissions, useFxRate } from '../hooks/useFinanceData';
+import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useAppSettings, useAccountPermissions, usePortfolioPermissions, useFxRate, useAccountDataPresence } from '../hooks/useFinanceData';
 import { valueHolding, calculateAccountCash } from '@workspace/finance-logic';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, useLocation } from 'wouter';
 import { useAuth } from '../contexts/AuthContext';
@@ -143,34 +143,22 @@ export default function Portfolios() {
     return perm?.permissionLevel === 'edit';
   };
 
-  const [dataPresence, setDataPresence] = useState<Record<string, boolean>>({});
+  const { data: serverPresence } = useAccountDataPresence();
 
-  useEffect(() => {
-    if (!accounts || accounts.length === 0) return;
-    let cancelled = false;
-    apiFetch('/finance/accounts/data-presence')
-      .then((serverPresence: Record<string, boolean>) => {
-        if (cancelled) return;
-        const presence: Record<string, boolean> = {};
-        for (const acc of accounts) {
-          const hasNonZeroBalance = Boolean(
-            acc.balances && Object.values(acc.balances).some((b) => b !== 0)
-          );
-          presence[`account-${acc.id}`] = Boolean(serverPresence?.[acc.id]) || hasNonZeroBalance;
-        }
-        for (const port of portfolios) {
-          const portAccounts = accounts.filter((a) => a.portfolioId === port.id);
-          presence[`portfolio-${port.id}`] = portAccounts.some((a) => presence[`account-${a.id}`]);
-        }
-        setDataPresence(presence);
-      })
-      .catch(() => {
-        // Ignore transient fetch errors
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [accounts, portfolios, holdings]);
+  const dataPresence = useMemo(() => {
+    const presence: Record<string, boolean> = {};
+    for (const acc of accounts) {
+      const hasNonZeroBalance = Boolean(
+        acc.balances && Object.values(acc.balances).some((b) => b !== 0)
+      );
+      presence[`account-${acc.id}`] = Boolean(serverPresence?.[acc.id]) || hasNonZeroBalance;
+    }
+    for (const port of portfolios) {
+      const portAccounts = accounts.filter((a) => a.portfolioId === port.id);
+      presence[`portfolio-${port.id}`] = portAccounts.some((a) => presence[`account-${a.id}`]);
+    }
+    return presence;
+  }, [accounts, portfolios, serverPresence]);
 
   const accountHasData = async (accountId: string): Promise<boolean> => {
     if (`account-${accountId}` in dataPresence) {

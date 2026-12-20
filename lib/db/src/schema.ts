@@ -5,6 +5,7 @@ export const users = sqliteTable("users", {
   username: text("username").notNull().unique(),
   passwordHash: text("password_hash").notNull(),
   role: text("role").notNull(), // 'admin' or 'standard'
+  tokenVersion: integer("token_version").notNull().default(0),
   createdAt: text("created_at").notNull(),
 });
 
@@ -113,15 +114,25 @@ export const contributionRecords = sqliteTable("contribution_records", {
   id: text("id").primaryKey(),
   accountId: text("account_id").notNull(),
   year: integer("year").notNull(),
+  type: text("type").notNull().default("RRSP"),
   amount: real("amount").notNull(),
+  date: text("date").notNull().default(""),
+  beneficiary: text("beneficiary"),
 });
 
 export const distributionImports = sqliteTable("distribution_imports", {
   id: text("id").primaryKey(),
-  portfolioId: text("portfolio_id").notNull(),
-  year: integer("year").notNull(),
-  month: integer("month").notNull(),
-  amount: real("amount").notNull(),
+  symbol: text("symbol").notNull().default(""),
+  exDate: text("ex_date").notNull().default(""),
+  payDate: text("pay_date"),
+  totalAmount: real("total_amount").notNull().default(0),
+  breakdown: text("breakdown"), // JSON string of { dividend, capitalGain, returnOfCapital, foreignIncome, otherIncome }
+  status: text("status").notNull().default("pending"),
+  importedAt: text("imported_at").notNull().default(""),
+  portfolioId: text("portfolio_id"),
+  year: integer("year"),
+  month: integer("month"),
+  amount: real("amount"),
 });
 
 export const expenseCategories = sqliteTable("expense_categories", {

@@ -745,7 +745,10 @@ export function evaluateTransactionPair(
   dateToleranceDays: number = 3,
   amountTolerance: number = 0.01,
 ): { isMatch: boolean; similarity: number; reasons: string[] } {
-  // 1. Amount check (absolute magnitude comparison)
+  // 1. Amount sign & magnitude check (never treat a +$100 refund as duplicate of a -$100 charge)
+  if ((t1.amount > 0 && t2.amount < 0) || (t1.amount < 0 && t2.amount > 0)) {
+    return { isMatch: false, similarity: 0, reasons: [] };
+  }
   const a1 = Math.abs(t1.amount);
   const a2 = Math.abs(t2.amount);
   const amountDiff = Math.abs(a1 - a2);

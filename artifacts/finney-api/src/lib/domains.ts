@@ -1,42 +1,13 @@
 import { db, appSettings } from "@workspace/db";
 import { eq } from "drizzle-orm";
 
-export function isPrivateOrLocalHost(hostname: string): boolean {
-  const host = hostname.trim().toLowerCase().replace(/^\[|\]$/g, "");
-  if (
-    !host ||
-    host === "localhost" ||
-    host === "127.0.0.1" ||
-    host === "::1" ||
-    host === "::" ||
-    host === "0.0.0.0" ||
-    host.endsWith(".local") ||
-    host.endsWith(".internal") ||
-    host === "metadata.google.internal"
-  ) {
-    return true;
-  }
-  // Check IPv4 and IPv4-mapped IPv6 private and link-local ranges
-  const normalizedIpv4 = host.startsWith("::ffff:") ? host.slice(7) : host;
-  if (
-    normalizedIpv4.startsWith("10.") ||
-    normalizedIpv4.startsWith("127.") ||
-    normalizedIpv4.startsWith("169.254.") ||
-    normalizedIpv4.startsWith("192.168.") ||
-    /^172\.(1[6-9]|2[0-9]|3[0-1])\./.test(normalizedIpv4)
-  ) {
-    return true;
-  }
-  // Check IPv6 unique-local (fc00::/7) and link-local (fe80::/10)
-  if (
-    host.startsWith("fc") ||
-    host.startsWith("fd") ||
-    host.startsWith("fe80:")
-  ) {
-    return true;
-  }
-  return false;
-}
+export {
+  isPrivateIpAddress,
+  isPrivateOrLocalHost,
+  assertSafeExternalUrl,
+  safeFetch,
+  type SafeFetchOptions,
+} from "./ssrf";
 
 export function getRootDomain(hostname: string): string {
   const trimmed = hostname.trim().toLowerCase();
@@ -93,8 +64,8 @@ export function computeAllowedDomains(settings: any): string {
     // 2. Add hosts from custom RSS feeds JSON array
     if (settings.rssFeeds) {
       try {
-        const feeds = typeof settings.rssFeeds === "string" 
-          ? JSON.parse(settings.rssFeeds) 
+        const feeds = typeof settings.rssFeeds === "string"
+          ? JSON.parse(settings.rssFeeds)
           : settings.rssFeeds;
         if (Array.isArray(feeds)) {
           for (const feed of feeds) {
@@ -134,7 +105,6 @@ export function computeAllowedDomains(settings: any): string {
 
     // 4. Add hosts from custom allowedDomains string
     if (settings.allowedDomains) {
-      // Split by comma, whitespace, semi-colon or newline
       const domains = settings.allowedDomains.split(/[,;\s\n]+/);
       for (const dom of domains) {
         const trimmed = dom.trim().toLowerCase();
@@ -153,7 +123,6 @@ export async function syncAllowedDomainsInDb() {
     const [settings] = await db.select().from(appSettings).limit(1);
     if (settings) {
       const computed = computeAllowedDomains(settings);
-      // Only update if they differ (to prevent redundant writes/logs)
       if (settings.allowedDomains !== computed) {
         await db.update(appSettings)
           .set({ allowedDomains: computed })

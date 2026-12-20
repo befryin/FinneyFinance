@@ -1,28 +1,12 @@
 import { Router, type IRouter } from "express";
 import { requireAuth } from "../middlewares/auth";
 import { db, appSettings } from "@workspace/db";
-import { computeAllowedDomains, isPrivateOrLocalHost } from "../lib/domains";
+import { computeAllowedDomains, safeFetch } from "../lib/domains";
 import { logger } from "../lib/logger";
 
 const router: IRouter = Router();
 const MAX_PROXY_BYTES = 15 * 1024 * 1024; // 15 MB cap
 const PROXY_TIMEOUT_MS = 15000;
-
-function isDomainAllowed(targetUrl: URL, allowedSet: Set<string>): boolean {
-  if (targetUrl.protocol !== "http:" && targetUrl.protocol !== "https:") {
-    return false;
-  }
-  const host = targetUrl.hostname.toLowerCase();
-  if (!host || isPrivateOrLocalHost(host)) {
-    return false;
-  }
-  for (const allowedDomain of allowedSet) {
-    if (host === allowedDomain || host.endsWith("." + allowedDomain)) {
-      return true;
-    }
-  }
-  return false;
-}
 
 router.get("/proxy-file", requireAuth, async (req, res) => {
   const target = req.query["url"] as string | undefined;
@@ -33,7 +17,6 @@ router.get("/proxy-file", requireAuth, async (req, res) => {
   try {
     const targetUrl = new URL(target);
 
-    // Fetch appSettings to build dynamically allowed domains list
     const [settings] = await db.select().from(appSettings).limit(1);
     const allowedSet = new Set<string>();
 
@@ -48,51 +31,37 @@ router.get("/proxy-file", requireAuth, async (req, res) => {
       }
     }
 
-    if (!isDomainAllowed(targetUrl, allowedSet)) {
+    if (allowedSet.size === 0) {
       res.status(403).json({
-        error: `Access to '${targetUrl.hostname}' is restricted for security. ` +
-               `If you are configuring a custom ETF data source, news publisher, or RSS feed, ` +
-               `you must authorize its domain by adding it to the 'Proxy Allowed Domains' list ` +
-               `in Settings -> App Settings.`
+        error: "No proxy allowed domains are configured. Configure them in Settings -> App Settings.",
       });
       return;
     }
 
-    // Follow redirects manually with re-validation on each hop to prevent SSRF redirect bypass
-    let currentUrl = targetUrl;
-    let r: Response | null = null;
-    const maxRedirects = 3;
-
-    for (let i = 0; i <= maxRedirects; i++) {
-      if (!isDomainAllowed(currentUrl, allowedSet)) {
+    let r: Response;
+    try {
+      r = await safeFetch(targetUrl.toString(), {
+        headers: { "user-agent": "Mozilla/5.0 (compatible; FinneyBot/1.0)" },
+        maxRedirects: 3,
+        timeoutMs: PROXY_TIMEOUT_MS,
+        allowedDomains: allowedSet,
+      });
+    } catch (safeErr: any) {
+      const msg = safeErr?.message || "Blocked host";
+      if (
+        msg.includes("Blocked") ||
+        msg.includes("allowed domains") ||
+        msg.includes("private IP") ||
+        msg.includes("Unsupported URL protocol")
+      ) {
         res.status(403).json({
-          error: `Redirect to unauthorized or private host '${currentUrl.hostname}' was blocked for security.`
+          error:
+            `Access to '${targetUrl.hostname}' is restricted for security (${msg}). ` +
+            `Authorize external domains in Settings -> App Settings.`,
         });
         return;
       }
-
-      const hopResp = await fetch(currentUrl.toString(), {
-        headers: { "user-agent": "Mozilla/5.0 (compatible; FinneyBot/1.0)" },
-        redirect: "manual",
-        signal: AbortSignal.timeout(PROXY_TIMEOUT_MS),
-      });
-
-      if ([301, 302, 303, 307, 308].includes(hopResp.status)) {
-        const location = hopResp.headers.get("location");
-        if (!location) {
-          res.status(502).json({ error: "Redirect without Location header" });
-          return;
-        }
-        currentUrl = new URL(location, currentUrl);
-        continue;
-      }
-
-      r = hopResp;
-      break;
-    }
-
-    if (!r) {
-      res.status(502).json({ error: "Too many redirects" });
+      res.status(502).json({ error: msg });
       return;
     }
 
@@ -110,11 +79,11 @@ router.get("/proxy-file", requireAuth, async (req, res) => {
       }
     }
 
-    // Copy content-type header
     const contentType = r.headers.get("content-type");
     if (contentType) {
       res.setHeader("Content-Type", contentType);
     }
+    res.setHeader("Content-Disposition", "attachment");
 
     if (!r.body) {
       const arrayBuffer = await r.arrayBuffer();

@@ -1,6 +1,8 @@
-import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useCdsTaxBreakdowns } from '../hooks/useFinanceData';
+import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useCdsTaxBreakdowns, useTransactionTypes } from '../hooks/useFinanceData';
+import { calculateHoldings } from '@workspace/finance-logic';
 import { useState, useMemo } from 'react';
 import { db, type DistributionImport, type CdsTaxBreakdown } from '@/lib/db';
+import { apiFetch, apiRawFetch } from '@/lib/api';
 import { parseCSV } from '@/lib/csvUtils';
 import * as XLSX from 'xlsx';
 import { formatCurrency } from '@/lib/csvUtils';
@@ -76,11 +78,15 @@ export default function Distributions() {
   const holdingsQuery = useHoldings();
   const securitiesQuery = useSecurities();
   const cdsTaxBreakdownsQuery = useCdsTaxBreakdowns();
+  const allTransactionsQuery = useTransactions('all');
+  const txTypesQuery = useTransactionTypes();
 
   const accountsList = accountsQuery.data || [];
   const holdingsList = holdingsQuery.data || [];
   const securitiesList = securitiesQuery.data || [];
   const cdsList = cdsTaxBreakdownsQuery.data || [];
+  const allTxList = allTransactionsQuery.data || [];
+  const allTxTypes = txTypesQuery.data || [];
 
   // Set default selected account on load
   useMemo(() => {
@@ -109,12 +115,8 @@ export default function Distributions() {
     setIsProcessing(true);
     setLogs([]);
     try {
-      const response = await fetch(`/api/finance/accounts/${selectedAccountId}/process-cds`, {
+      const response = await apiRawFetch(`/finance/accounts/${selectedAccountId}/process-cds`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${localStorage.getItem('finney_token')}`
-        },
         body: JSON.stringify({ pdfDirectory: pdfDirectory.trim() }),
       });
 
@@ -176,16 +178,10 @@ export default function Distributions() {
     if (!selectedAccountId) return;
     setApplyingTicker(ticker);
     try {
-      const res = await fetch(`/api/finance/accounts/${selectedAccountId}/apply-cds-ledger`, {
+      const data = await apiFetch(`/finance/accounts/${selectedAccountId}/apply-cds-ledger`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${localStorage.getItem('finney_token')}`
-        },
         body: JSON.stringify({ ticker, year }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to apply adjustments');
 
       toast({
         title: 'Ledger updated successfully',
@@ -230,29 +226,90 @@ export default function Distributions() {
   }, [approved]);
 
   async function approve(item: DistributionImport, silent = false) {
-    await db.distributionImports.update(item.id, { status: 'approved' });
-    const sec = await db.securities.where('ticker').equals(item.symbol.toUpperCase()).first();
-    const accounts = await db.accounts.toArray();
-    const holding = sec ? await db.holdings.where('securityId').equals(sec.id).first() : null;
-    const accountId = holding?.accountId || accounts[0]?.id;
-    if (accountId && sec) {
-      const baseTx = { accountId, securityId: sec.id, date: item.exDate, currency: 'CAD' as const, approved: true, createdAt: new Date().toISOString() };
-      const txs = [];
-      if (item.breakdown.dividend) txs.push({ ...baseTx, id: crypto.randomUUID(), type: 'Dividend' as const, amount: item.breakdown.dividend, distributionClassification: 'Dividend' as const, notes: 'Distribution: Dividend' });
-      if (item.breakdown.returnOfCapital) txs.push({ ...baseTx, id: crypto.randomUUID(), type: 'Return of Capital' as const, amount: item.breakdown.returnOfCapital, notes: 'Distribution: ROC' });
-      if (item.breakdown.capitalGain) txs.push({ ...baseTx, id: crypto.randomUUID(), type: 'Capital Gain Distribution' as const, amount: item.breakdown.capitalGain, notes: 'Distribution: Reinvested Capital Gain' });
-      if (item.breakdown.foreignIncome) txs.push({ ...baseTx, id: crypto.randomUUID(), type: 'Distribution' as const, amount: item.breakdown.foreignIncome, distributionClassification: 'Foreign Income' as const, notes: 'Distribution: Foreign Income' });
-      if (item.breakdown.otherIncome) txs.push({ ...baseTx, id: crypto.randomUUID(), type: 'Distribution' as const, amount: item.breakdown.otherIncome, distributionClassification: 'Other Income' as const, notes: 'Distribution: Other Income' });
-      
-      // If there are no breakdown parts, just add a generic distribution for total amount
-      if (txs.length === 0 && item.totalAmount > 0) {
-        txs.push({ ...baseTx, id: crypto.randomUUID(), type: 'Distribution' as const, amount: item.totalAmount, notes: 'Distribution' });
+    const cleanSym = item.symbol.trim().toUpperCase();
+    // Match by exact symbol first, then Canadian suffix/base symbol fallback (fixes broken where('ticker'))
+    let sec = securitiesList.find(s => s.symbol.toUpperCase() === cleanSym) || null;
+    if (!sec) {
+      sec = await db.securities.where('symbol').equals(cleanSym).first();
+    }
+    if (!sec) {
+      sec = securitiesList.find(s => s.symbol.split('.')[0].toUpperCase() === cleanSym.split('.')[0]) || null;
+    }
+
+    if (!sec) {
+      if (!silent) {
+        toast({ title: `Security ${item.symbol} not found`, description: 'Add the security first before approving its distribution.', variant: 'destructive' });
       }
-      
+      return;
+    }
+
+    const txTypeMap = new Map(allTxTypes.map(t => [t.name.toLowerCase(), t]));
+    const exDateKey = (item.exDate || '').slice(0, 10);
+
+    // Find every account holding shares of this security on the ex-date and multiply per-unit rates by ex-date shares
+    const txs: any[] = [];
+    const accountsWithShares: Array<{ accountId: string; shares: number; currency: string }> = [];
+
+    for (const acct of accountsList) {
+      const acctSecTxs = allTxList.filter(
+        t => t.accountId === acct.id && t.securityId === sec!.id && (!exDateKey || (t.date || '').slice(0, 10) <= exDateKey),
+      );
+      if (acctSecTxs.length === 0) continue;
+      const hList = calculateHoldings(acctSecTxs as any, acct.id, txTypeMap as any);
+      const matchH = hList.find(h => h.securityId === sec!.id);
+      if (matchH && matchH.shares > 0.0001) {
+        accountsWithShares.push({ accountId: acct.id, shares: matchH.shares, currency: sec.currency || acct.currency || 'CAD' });
+      }
+    }
+
+    // Fallback to current holdings table if historical ex-date transactions are missing
+    if (accountsWithShares.length === 0) {
+      const currentHoldings = holdingsList.filter(h => h.securityId === sec!.id && Number(h.shares) > 0.0001);
+      for (const h of currentHoldings) {
+        const acct = accountsList.find(a => a.id === h.accountId);
+        accountsWithShares.push({ accountId: h.accountId, shares: Number(h.shares), currency: sec.currency || acct?.currency || 'CAD' });
+      }
+    }
+
+    const bd = item.breakdown || {};
+    for (const target of accountsWithShares) {
+      const baseTx = {
+        accountId: target.accountId,
+        securityId: sec.id,
+        date: item.exDate,
+        currency: target.currency,
+        approved: true,
+        isManual: false,
+        createdAt: new Date().toISOString(),
+      };
+      const mult = (perUnit: number) => Math.round(perUnit * target.shares * 10000) / 10000;
+
+      if (bd.dividend) txs.push({ ...baseTx, id: crypto.randomUUID(), type: 'Dividend' as const, amount: mult(bd.dividend), description: `Distribution: Dividend (${target.shares.toFixed(4)} sh @ ${bd.dividend}/u)` });
+      if (bd.returnOfCapital) txs.push({ ...baseTx, id: crypto.randomUUID(), type: 'Return of Capital' as const, amount: mult(bd.returnOfCapital), description: `Distribution: ROC (${target.shares.toFixed(4)} sh @ ${bd.returnOfCapital}/u)` });
+      if (bd.capitalGain) txs.push({ ...baseTx, id: crypto.randomUUID(), type: 'Capital Gain Distribution' as const, amount: mult(bd.capitalGain), description: `Distribution: Capital Gain (${target.shares.toFixed(4)} sh @ ${bd.capitalGain}/u)` });
+      if (bd.foreignIncome) txs.push({ ...baseTx, id: crypto.randomUUID(), type: 'Distribution' as const, amount: mult(bd.foreignIncome), description: `Distribution: Foreign Income (${target.shares.toFixed(4)} sh @ ${bd.foreignIncome}/u)` });
+      if (bd.otherIncome) txs.push({ ...baseTx, id: crypto.randomUUID(), type: 'Distribution' as const, amount: mult(bd.otherIncome), description: `Distribution: Other Income (${target.shares.toFixed(4)} sh @ ${bd.otherIncome}/u)` });
+
+      if (txs.length === 0 && item.totalAmount > 0) {
+        txs.push({ ...baseTx, id: crypto.randomUUID(), type: 'Distribution' as const, amount: mult(item.totalAmount), description: `Distribution (${target.shares.toFixed(4)} sh @ ${item.totalAmount}/u)` });
+      }
+    }
+
+    if (txs.length > 0) {
       await db.transactions.bulkAdd(txs);
     }
+    await db.distributionImports.update(item.id, { status: 'approved' });
+    queryClient.invalidateQueries({ queryKey: ['distributionImports'] });
+    queryClient.invalidateQueries({ queryKey: ['transactions'] });
+    queryClient.invalidateQueries({ queryKey: ['holdings'] });
+
     if (!silent) {
-      toast({ title: `Approved distribution for ${item.symbol}` });
+      toast({
+        title: `Approved distribution for ${item.symbol}`,
+        description: accountsWithShares.length > 0
+          ? `Posted ${txs.length} transaction(s) across ${accountsWithShares.length} account(s).`
+          : 'Marked approved (no shares held on ex-date).',
+      });
     }
   }
 
@@ -378,11 +435,7 @@ export default function Distributions() {
     setFetching(true);
     setFetchedPreview([]);
     try {
-      const res = await fetch(`/api/proxy-file?url=${encodeURIComponent(url)}`, {
-        headers: {
-          'Authorization': `Bearer ${localStorage.getItem('finney_token')}`
-        }
-      });
+      const res = await apiRawFetch(`/proxy-file?url=${encodeURIComponent(url)}`);
       if (!res.ok) throw new Error(`Failed to fetch file (HTTP ${res.status})`);
       const blob = await res.blob();
       const file = new File([blob], "downloaded.xlsx", { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });

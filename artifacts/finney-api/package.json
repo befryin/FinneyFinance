@@ -7,10 +7,10 @@
     "dev": "export NODE_ENV=development && pnpm run build && pnpm run start",
     "build": "node ./build.mjs",
     "start": "node --max-http-header-size=80000 --enable-source-maps ./dist/index.mjs",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --import ../../lib/finance-logic/test/ts-loader.mjs test/security.test.mjs"
   },
   "dependencies": {
-    "@workspace/api-zod": "workspace:*",
     "@workspace/db": "workspace:*",
     "@workspace/finance-logic": "workspace:*",
     "bcryptjs": "^3.0.3",

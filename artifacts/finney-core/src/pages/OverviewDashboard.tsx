@@ -437,6 +437,15 @@ export default function OverviewDashboard() {
   const assetCategories = assetCategoriesQuery.data || [];
   const ledgerTx = ledgerTxQuery.data || [];
   const ledgerSplits = ledgerSplitsQuery.data || [];
+  const splitsByTxId = useMemo(() => {
+    const map = new Map<string, typeof ledgerSplits>();
+    for (const s of ledgerSplits) {
+      const list = map.get(s.transactionId);
+      if (list) list.push(s);
+      else map.set(s.transactionId, [s]);
+    }
+    return map;
+  }, [ledgerSplits]);
   const investmentTransactions = allTransactionsQuery.data || [];
 
   const [location] = useLocation();
@@ -885,6 +894,7 @@ export default function OverviewDashboard() {
     }
 
     const catMap = new Map((categories || []).map((c) => [c.id, c]));
+    const accountCurrencyLookup = new Map((accounts || []).map((a) => [a.id, a.currency || "CAD"]));
 
     let totalExpenses = 0;
     let totalIncome = 0;
@@ -941,7 +951,8 @@ export default function OverviewDashboard() {
     });
 
     for (const t of validInvTxs) {
-      totalIncome += t.amount;
+      const txCcy = (t.currency || accountCurrencyLookup.get(t.accountId) || "CAD").toUpperCase();
+      totalIncome += convertCurrency(t.amount || 0, txCcy, homeCurrency, usdCadRate || 1);
     }
 
     const expMap = new Map<string, number>();
@@ -989,7 +1000,7 @@ export default function OverviewDashboard() {
       if (t.transferAccountId) continue;
 
       if (t.isSplit && ledgerSplits) {
-        const txSplits = ledgerSplits.filter((s) => s.transactionId === t.id);
+        const txSplits = splitsByTxId.get(t.id) || [];
         for (const s of txSplits) {
           const cat = catMap.get(s.categoryId);
           if (cat?.type === "Transfer") continue;
@@ -1266,6 +1277,7 @@ export default function OverviewDashboard() {
     }
 
     const catMap = new Map((categories || []).map((c) => [c.id, c]));
+    const accountCurrencyLookup = new Map((accounts || []).map((a) => [a.id, a.currency || "CAD"]));
 
     let storedIncomeAccounts: string[] = [];
     try {
@@ -1384,7 +1396,7 @@ export default function OverviewDashboard() {
 
         let txExpenseAmount = 0;
         if (t.isSplit && ledgerSplits) {
-          const txSplits = ledgerSplits.filter((s) => s.transactionId === t.id);
+          const txSplits = splitsByTxId.get(t.id) || [];
           for (const s of txSplits) {
             const cat = catMap.get(s.categoryId);
             if (cat?.type === "Transfer") continue;
@@ -1431,7 +1443,7 @@ export default function OverviewDashboard() {
 
         let txIncomeAmount = 0;
         if (t.isSplit && ledgerSplits) {
-          const txSplits = ledgerSplits.filter((s) => s.transactionId === t.id);
+          const txSplits = splitsByTxId.get(t.id) || [];
           for (const s of txSplits) {
             const cat = catMap.get(s.categoryId);
             if (cat?.type === "Transfer") continue;

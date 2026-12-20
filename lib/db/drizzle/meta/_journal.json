@@ -15,6 +15,13 @@
       "when": 1782220360661,
       "tag": "0001_keen_captain_marvel",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1782300000000,
+      "tag": "0002_security_and_tax_schema",
+      "breakpoints": true
     }
   ]
 }

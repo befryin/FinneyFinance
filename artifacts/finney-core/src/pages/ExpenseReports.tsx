@@ -110,6 +110,15 @@ export default function ExpenseReports() {
   const categories = useCategories().data || [];
   const transactions = useLedgerTransactions().data || [];
   const splits = useLedgerSplits().data || [];
+  const splitsByTxId = useMemo(() => {
+    const map = new Map<string, typeof splits>();
+    for (const s of splits) {
+      const list = map.get(s.transactionId);
+      if (list) list.push(s);
+      else map.set(s.transactionId, [s]);
+    }
+    return map;
+  }, [splits]);
   const investmentTxs = useTransactions('all').data || [];
 
   const { user } = useAuth();
@@ -206,9 +215,8 @@ export default function ExpenseReports() {
       return true;
     };
 
-    const getAccountName = (id: string) => {
-      return allAccounts.find(a => a.id === id)?.name || 'Unknown Account';
-    };
+    const accountNameMap = new Map(allAccounts.map(a => [a.id, a.name]));
+    const getAccountName = (id: string) => accountNameMap.get(id) || 'Unknown Account';
 
     // 1. Process ledger transactions for EXPENSES (uses account-filtered txs)
     for (const t of txs) {
@@ -218,7 +226,7 @@ export default function ExpenseReports() {
       }
 
       if (t.isSplit && splits) {
-        const txSplits = splits.filter(s => s.transactionId === t.id);
+        const txSplits = splitsByTxId.get(t.id) || [];
         for (const s of txSplits) {
           const cat = catMap.get(s.categoryId);
           if (cat?.type === 'Transfer') {
@@ -307,7 +315,7 @@ export default function ExpenseReports() {
       if (t.transferAccountId) continue;
 
       if (t.isSplit && splits) {
-        const txSplits = splits.filter(s => s.transactionId === t.id);
+        const txSplits = splitsByTxId.get(t.id) || [];
         for (const s of txSplits) {
           const cat = catMap.get(s.categoryId);
           if (cat?.type === 'Transfer') continue;
@@ -547,7 +555,7 @@ export default function ExpenseReports() {
 
         let txExpenseAmount = 0;
         if (t.isSplit && splits) {
-          const txSplits = splits.filter(s => s.transactionId === t.id);
+          const txSplits = splitsByTxId.get(t.id) || [];
           for (const s of txSplits) {
             const cat = catMap.get(s.categoryId);
             if (cat?.type === 'Transfer') continue;
@@ -592,7 +600,7 @@ export default function ExpenseReports() {
 
         let txIncomeAmount = 0;
         if (t.isSplit && splits) {
-          const txSplits = splits.filter(s => s.transactionId === t.id);
+          const txSplits = splitsByTxId.get(t.id) || [];
           for (const s of txSplits) {
             const cat = catMap.get(s.categoryId);
             if (cat?.type === 'Transfer') continue;

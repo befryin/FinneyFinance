@@ -36,6 +36,7 @@ async function getYahooCookie(): Promise<string> {
           "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
         Accept: "*/*",
       },
+      signal: AbortSignal.timeout(8000),
     });
     const setCookie = fcRes.headers.get("set-cookie");
     if (setCookie) {
@@ -72,7 +73,7 @@ async function fetchSeries(
       if (cookie) {
         headers["Cookie"] = cookie;
       }
-      const r = await fetch(url, { headers });
+      const r = await fetch(url, { headers, signal: AbortSignal.timeout(10000) });
       if (!r.ok) continue;
       const j = (await r.json()) as ChartResp;
       const result = j.chart?.result?.[0];

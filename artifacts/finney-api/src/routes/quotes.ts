@@ -1,8 +1,10 @@
 import { Router, type IRouter } from "express";
 import { db, appSettings, priceCache } from "@workspace/db";
 import { desc, inArray } from "drizzle-orm";
+import { safeFetch } from "../lib/domains";
 
 const router: IRouter = Router();
+const QUOTE_TIMEOUT_MS = 10000;
 
 type YahooResult = {
   symbol: string;
@@ -22,7 +24,11 @@ async function fetchChartSingle(sym: string, baseUrl: string) {
     const finalUrl = baseUrl.includes('query2.finance.yahoo.com/v8/finance') ? 
       `${baseUrl.replace('/chart/', '/chart')}/${encodeURIComponent(sym)}?interval=1d&range=1d` : url;
     
-    const r = await fetch(finalUrl, { headers: { "user-agent": "Mozilla/5.0 (compatible; FinneyBot/1.0)" } });
+    const r = await safeFetch(finalUrl, {
+      headers: { "user-agent": "Mozilla/5.0 (compatible; FinneyBot/1.0)" },
+      timeoutMs: QUOTE_TIMEOUT_MS,
+      maxRedirects: 2,
+    });
     if (!r.ok) return null;
     const data: any = await r.json();
     const meta = data?.chart?.result?.[0]?.meta;
@@ -88,7 +94,10 @@ async function fetchStooq(symbols: string[], baseUrl: string) {
         const finalUrl = baseUrl.includes('stooq.com/q/l') ? 
           `${baseUrl.replace('stooq.com/q/l/', 'stooq.com/q/l')}?s=${encodeURIComponent(stooqSym)}&f=sd2t2ohlcv&h&e=csv` : url;
 
-        const r = await fetch(finalUrl);
+        const r = await safeFetch(finalUrl, {
+          timeoutMs: QUOTE_TIMEOUT_MS,
+          maxRedirects: 2,
+        });
         if (!r.ok) return;
         const t = await r.text();
         const lines = t.trim().split("\n");
@@ -237,8 +246,10 @@ router.get("/search", async (req, res) => {
     const searchUrlBase = yUrl.replace('/v8/finance/chart', '/v1/finance/search').replace(/\/$/, '');
     const url = `${searchUrlBase}?q=${encodeURIComponent(q.trim())}`;
     
-    const r = await fetch(url, {
+    const r = await safeFetch(url, {
       headers: { "user-agent": "Mozilla/5.0 (compatible; FinneyBot/1.0)" },
+      timeoutMs: QUOTE_TIMEOUT_MS,
+      maxRedirects: 2,
     });
     if (!r.ok) throw new Error(`Yahoo ${r.status}`);
     const data: any = await r.json();

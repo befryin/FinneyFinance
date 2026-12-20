@@ -1,4 +1,5 @@
-import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports } from '../hooks/useFinanceData';
+import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useTransactions, useContributions, useCategories, useLedgerTransactions, useLedgerSplits, useRules, useDistributionImports, useFxRate } from '../hooks/useFinanceData';
+import { convertCurrency } from '@workspace/finance-logic';
 import { useFormDraft } from '../hooks/useFormDraft';
 import { useState, useMemo } from 'react';
 import { db, type ContributionRecord, type Account } from '@/lib/db';
@@ -29,7 +30,8 @@ function ContribTab({ type, accounts }: { type: 'RRSP' | 'TFSA' | 'RESP'; accoun
 
   const allContributions = useContributions().data || [];
   const { data: allTransactions } = useTransactions('all');
-  const eligibleAccounts = accounts.filter(a => a.type === type);
+  const { usdCadRate } = useFxRate();
+  const eligibleAccounts = useMemo(() => accounts.filter(a => a.type === type), [accounts, type]);
   const eligibleAccountIds = useMemo(() => new Set(eligibleAccounts.map(a => a.id)), [eligibleAccounts]);
 
   const [filterAccount, setFilterAccount] = useState<string>('all');
@@ -42,11 +44,15 @@ function ContribTab({ type, accounts }: { type: 'RRSP' | 'TFSA' | 'RESP'; accoun
       .filter(t => t.type === 'Contribution' && eligibleAccountIds.has(t.accountId))
       .map(t => {
         const acct = eligibleAccounts.find(a => a.id === t.accountId);
+        const txCcy = (t.currency || acct?.currency || 'CAD').toUpperCase();
+        const txFx = Number((t as any).exchangeRate);
+        const effectiveRate = Number.isFinite(txFx) && txFx > 0 && Math.abs(txFx - 1) > 1e-6 ? txFx : usdCadRate;
+        const amountCad = convertCurrency(Math.abs(t.amount || 0), txCcy, 'CAD', effectiveRate);
         return {
           id: `tx-${t.id}`,
           accountId: t.accountId,
-          year: parseInt(t.date.substring(0, 4)) || new Date(t.date).getFullYear(),
-          amount: t.amount,
+          year: t.taxYear || parseInt(t.date.substring(0, 4)) || new Date(t.date).getFullYear(),
+          amount: amountCad,
           date: t.date.split('T')[0],
           beneficiary: acct?.beneficiary || '',
           type: type as any,
@@ -55,7 +61,7 @@ function ContribTab({ type, accounts }: { type: 'RRSP' | 'TFSA' | 'RESP'; accoun
       });
 
     return [...manualRecords, ...txRecords].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-  }, [allContributions, allTransactions, eligibleAccountIds, type, eligibleAccounts]);
+  }, [allContributions, allTransactions, eligibleAccountIds, type, eligibleAccounts, usdCadRate]);
 
   const uniqueAccounts = useMemo(() => {
     return eligibleAccounts.filter(a => mergedRecords.some(r => r.accountId === a.id));
@@ -98,9 +104,13 @@ function ContribTab({ type, accounts }: { type: 'RRSP' | 'TFSA' | 'RESP'; accoun
   const currentYearTotal = byYear.get(currentYear) || 0;
   const totalAllYears = Array.from(byYear.values()).reduce((s, v) => s + v, 0);
 
-  // Room limits
-  const roomLimits: Record<string, number> = { TFSA: 7000, RESP: 50000 };
-  const roomLabel = roomLimits[type] ? `${formatCurrency(roomLimits[type])}/yr limit` : '';
+  // Room limits (CRA: TFSA annual limit $7,000; RESP lifetime limit $50,000 per beneficiary)
+  const roomLabel =
+    type === 'TFSA'
+      ? `${formatCurrency(7000)}/yr limit`
+      : type === 'RESP'
+        ? `${formatCurrency(50000)} lifetime limit per beneficiary`
+        : '';
 
   function openNew() {
     const defaultAccount = eligibleAccounts[0];

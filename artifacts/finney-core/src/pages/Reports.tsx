@@ -16,6 +16,8 @@ import {
   valueHolding,
   calculateAccountCash,
   convertCurrency,
+  normalizeAssetAllocations,
+  partitionTransactionsByTaxPool,
 } from '@workspace/finance-logic';
 import {
   PieChart, Pie, Cell, Tooltip, Legend, ResponsiveContainer,
@@ -100,7 +102,11 @@ export default function Reports() {
       let baseCommission = t.commission;
       const txCurrency = t.currency || acctMap.get(t.accountId)?.currency || 'CAD';
       if (txCurrency !== homeCurrency) {
-        const rate = usdCadRate || 1;
+        // Prefer transaction-date historical exchangeRate when explicitly recorded; fall back to spot FX
+        const txRate = Number((t as any).exchangeRate);
+        const rate = Number.isFinite(txRate) && txRate > 0 && Math.abs(txRate - 1) > 1e-6
+          ? txRate
+          : (usdCadRate || 1);
         if (homeCurrency === 'CAD' && txCurrency === 'USD') {
           baseAmount *= rate;
           if (basePrice != null) basePrice *= rate;
@@ -119,11 +125,11 @@ export default function Reports() {
   }, [transactions, accounts, homeCurrency, usdCadRate]);
 
   const allTxTypes = useTransactionTypes().data || [];
-  const typeMap = new Map(allTxTypes.map(t => [t.name.toLowerCase(), t]));
+  const typeMap = useMemo(() => new Map(allTxTypes.map(t => [t.name.toLowerCase(), t])), [allTxTypes]);
 
-  const priceMap = new Map((prices || []).map(p => [p.symbol, p]));
-  const securityMap = new Map((securities || []).map(s => [s.id, s]));
-  const accountMap = new Map((accounts || []).map(a => [a.id, a]));
+  const priceMap = useMemo(() => new Map((prices || []).map(p => [p.symbol, p])), [prices]);
+  const securityMap = useMemo(() => new Map((securities || []).map(s => [s.id, s])), [securities]);
+  const accountMap = useMemo(() => new Map((accounts || []).map(a => [a.id, a])), [accounts]);
   const secMap = securityMap;
   const acctMap = accountMap;
 
@@ -215,20 +221,15 @@ export default function Reports() {
   const categoriesMap = new Map((assetCategories || []).map(c => [c.id, c.name]));
   
   for (const h of holdingDetails) {
-    if (h.sec?.assetAllocations) {
-       try {
-         const parsed = JSON.parse(h.sec.assetAllocations);
-         for (const alloc of parsed) {
-           const catName = categoriesMap.get(alloc.categoryId) || alloc.categoryId;
-           allocationByAsset.set(catName, (allocationByAsset.get(catName) || 0) + (h.baseMarket * alloc.weight));
-         }
-       } catch {
-         const cls = h.sec?.assetClass || 'Other';
-         allocationByAsset.set(cls, (allocationByAsset.get(cls) || 0) + h.baseMarket);
-       }
+    const parsed = normalizeAssetAllocations(h.sec?.assetAllocations);
+    if (parsed.length > 0) {
+      for (const alloc of parsed) {
+        const catName = categoriesMap.get(alloc.categoryId) || alloc.categoryId;
+        allocationByAsset.set(catName, (allocationByAsset.get(catName) || 0) + (h.baseMarket * alloc.weight));
+      }
     } else {
-       const cls = h.sec?.assetClass || 'Other';
-       allocationByAsset.set(cls, (allocationByAsset.get(cls) || 0) + h.baseMarket);
+      const cls = h.sec?.assetClass || 'Other';
+      allocationByAsset.set(cls, (allocationByAsset.get(cls) || 0) + h.baseMarket);
     }
   }
   const assetData = Array.from(allocationByAsset.entries()).map(([name, value]) => ({ name, value }));
@@ -506,7 +507,7 @@ export default function Reports() {
   const incomeByTypeData = Array.from(incomeByType.entries()).map(([name, value]) => ({ name, value }));
   const totalIncome = incomeTxs.reduce((s, t) => s + t.baseAmount, 0);
 
-  // ── ACB Capital Gains (average cost, per-sell) ────────────────────────────
+  // ── ACB Capital Gains (CRA ITA s. 47 pooled per tax entity; excludes registered accounts) ──
   const realizedRows = useMemo(() => {
     const allTx = (normalizedTransactions || [])
       .filter(t => filteredAccountIds.has(t.accountId))
@@ -520,13 +521,23 @@ export default function Reports() {
     const secs = securityFilter === 'all'
       ? (securities || [])
       : (securities || []).filter(s => s.id === securityFilter);
+
+    const pools = partitionTransactionsByTaxPool(allTx as any, filteredAccounts);
     const rows = [];
-    for (const sec of secs) {
-      const secRows = calculateRealizedGainsPerSell(allTx as any, sec.id, sec.symbol, typeMap as any);
-      rows.push(...secRows);
+    for (const pool of pools.values()) {
+      for (const sec of secs) {
+        const secRows = calculateRealizedGainsPerSell(
+          pool.transactions as any,
+          sec.id,
+          sec.symbol,
+          typeMap as any,
+          { applySuperficialLoss: true, reportingCurrency: homeCurrency },
+        );
+        rows.push(...secRows);
+      }
     }
     return rows.sort((a, b) => b.date.localeCompare(a.date));
-  }, [normalizedTransactions, securities, typeMap, filteredAccountIds, securityFilter]);
+  }, [normalizedTransactions, filteredAccounts, securities, typeMap, filteredAccountIds, securityFilter, homeCurrency]);
 
   const years = useMemo(() => {
     const filteredTxs = (normalizedTransactions || []).filter(t => 
@@ -575,7 +586,7 @@ export default function Reports() {
     return map;
   }, [filteredGains]);
 
-  // ── FIFO Tax Lots ─────────────────────────────────────────────────────────
+  // ── FIFO Tax Lots (partitioned by CRA tax pool; excludes registered accounts) ─
   const { openLots, disposals } = useMemo(() => {
     const allTx = (normalizedTransactions || [])
       .filter(t => filteredAccountIds.has(t.accountId))
@@ -589,8 +600,17 @@ export default function Reports() {
     const secs = securityFilter === 'all'
       ? (securities || [])
       : (securities || []).filter(s => s.id === securityFilter);
-    return computeAllLots(allTx as any, secs, typeMap as any);
-  }, [normalizedTransactions, securities, typeMap, filteredAccountIds, securityFilter]);
+
+    const pools = partitionTransactionsByTaxPool(allTx as any, filteredAccounts);
+    const combinedOpenLots: ReturnType<typeof computeAllLots>['openLots'] = [];
+    const combinedDisposals: ReturnType<typeof computeAllLots>['disposals'] = [];
+    for (const pool of pools.values()) {
+      const res = computeAllLots(pool.transactions as any, secs, typeMap as any);
+      combinedOpenLots.push(...res.openLots);
+      combinedDisposals.push(...res.disposals);
+    }
+    return { openLots: combinedOpenLots, disposals: combinedDisposals };
+  }, [normalizedTransactions, filteredAccounts, securities, typeMap, filteredAccountIds, securityFilter]);
 
   // Filter to selected portfolio's accounts
   const filteredOpenLots = openLots.filter(l => filteredAccountIds.has(l.accountId));

@@ -27,8 +27,15 @@ import {
   getChronologicalOrder,
   sortTransactionsChronologically,
   findDuplicateTransactions,
+  isBankingAccountType,
   type TransactionDuplicateGroup,
 } from "@workspace/finance-logic";
+
+const EMPTY_ACCOUNTS: any[] = [];
+const EMPTY_SECURITIES: any[] = [];
+const EMPTY_TXS: any[] = [];
+const EMPTY_TX_TYPES: any[] = [];
+const EMPTY_ASSET_CATS: any[] = [];
 import { Link, useLocation } from "wouter";
 import { useAuth } from "../contexts/AuthContext";
 import {
@@ -264,24 +271,17 @@ export default function Transactions() {
     return hasEditAccess(accountId, user, accountPermissions);
   };
 
-  const accounts = accountsQuery.data || [];
-  const investmentAccounts = accounts.filter(
-    (a) =>
-      ![
-        "Checking",
-        "Savings",
-        "Credit Card",
-        "Cash",
-        "Line of Credit",
-        "Expenses",
-      ].includes(a.type as string),
+  const accounts = accountsQuery.data ?? EMPTY_ACCOUNTS;
+  const investmentAccounts = useMemo(
+    () => accounts.filter((a) => !isBankingAccountType(a.type as string)),
+    [accounts],
   );
-  const securities = securitiesQuery.data || [];
-  const allTx = allTxQuery.data || [];
-  const txTypes = txTypesQuery.data || [];
-  const assetCategories = assetCategoriesQuery.data || [];
-  const typeMap = new Map(txTypes.map((t) => [t.name.toLowerCase(), t]));
-  const dynamicTxTypes = txTypes.map((t) => t.name).sort();
+  const securities = securitiesQuery.data ?? EMPTY_SECURITIES;
+  const allTx = allTxQuery.data ?? EMPTY_TXS;
+  const txTypes = txTypesQuery.data ?? EMPTY_TX_TYPES;
+  const assetCategories = assetCategoriesQuery.data ?? EMPTY_ASSET_CATS;
+  const typeMap = useMemo(() => new Map(txTypes.map((t) => [t.name.toLowerCase(), t])), [txTypes]);
+  const dynamicTxTypes = useMemo(() => txTypes.map((t) => t.name).sort(), [txTypes]);
 
   const investmentAccountOptions = useMemo(() => {
     return investmentAccounts
@@ -1140,9 +1140,15 @@ export default function Transactions() {
           }
         }
 
+        const transferAmount = Math.abs(Number(form.amount) || 0);
+        const transferCommission = form.commission ? Math.abs(Number(form.commission)) : null;
+        const firstIsOutgoing = form.type === "Transfer Out";
+
         const firstTx = {
           id: firstId,
           ...data,
+          amount: transferAmount,
+          commission: firstIsOutgoing ? transferCommission : null,
           transferAccountId: form.transferAccountId,
           transferTransactionId: linkId,
           createdAt: originalTx?.createdAt || new Date().toISOString(),
@@ -1154,10 +1160,10 @@ export default function Transactions() {
           securityId: form.securityId || null,
           date: form.date,
           type: form.type === "Transfer In" ? "Transfer Out" : "Transfer In",
-          shares: form.shares ? Number(form.shares) : null,
-          pricePerShare: form.price ? Number(form.price) : null,
-          amount: -Number(form.amount),
-          commission: form.commission ? Number(form.commission) : null,
+          shares: form.shares ? Math.abs(Number(form.shares)) : null,
+          pricePerShare: form.price ? Math.abs(Number(form.price)) : null,
+          amount: transferAmount,
+          commission: firstIsOutgoing ? null : transferCommission,
           currency: form.currency,
           targetCurrency: null,
           targetAmount: null,

@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import QueryErrorState from '@/components/QueryErrorState';
 import { usePortfolios, useAccounts, useHoldings, useSecurities, usePrices, useAssetCategories, useAppSettings, useFxRate } from '../hooks/useFinanceData';
-import { valueHolding } from '@workspace/finance-logic';
+import { valueHolding, normalizeAssetAllocations } from '@workspace/finance-logic';
 import { db, type Security } from '@/lib/db';
 import { formatCurrency } from '@/lib/csvUtils';
 import { apiFetch } from '../lib/api';
@@ -230,23 +230,16 @@ export default function TargetAllocation() {
 
       totalHoldingsVal += holdingVal;
 
-      if (sec?.assetAllocations) {
-        try {
-          const allocs = JSON.parse(sec.assetAllocations);
-          let sumWeight = 0;
-          allocs.forEach((a: any) => {
-            const weight = Number(a.weight) || 0;
-            sumWeight += weight;
-            catVals[a.categoryId] = (catVals[a.categoryId] || 0) + (holdingVal * weight);
-          });
-          if (sumWeight < 0.99) {
-            const rem = 1.0 - sumWeight;
-            catVals[fallbackOther] = (catVals[fallbackOther] || 0) + (holdingVal * rem);
-          }
-        } catch {
-          const cls = sec.assetClass || 'Other';
-          const catId = assetCategories.find(c => c.name.toLowerCase() === cls.toLowerCase())?.id || fallbackOther;
-          catVals[catId] = (catVals[catId] || 0) + holdingVal;
+      const allocs = normalizeAssetAllocations(sec?.assetAllocations);
+      if (allocs.length > 0) {
+        let sumWeight = 0;
+        allocs.forEach((a) => {
+          sumWeight += a.weight;
+          catVals[a.categoryId] = (catVals[a.categoryId] || 0) + (holdingVal * a.weight);
+        });
+        if (sumWeight < 0.99) {
+          const rem = 1.0 - sumWeight;
+          catVals[fallbackOther] = (catVals[fallbackOther] || 0) + (holdingVal * rem);
         }
       } else {
         const cls = sec?.assetClass || 'Other';
@@ -305,23 +298,16 @@ export default function TargetAllocation() {
       }
 
       // Distribute to allocations
-      if (sec.assetAllocations) {
-        try {
-          const allocs = JSON.parse(sec.assetAllocations);
-          let sumWeight = 0;
-          allocs.forEach((a: any) => {
-            const weight = Number(a.weight) || 0;
-            sumWeight += weight;
-            projected[a.categoryId] = (projected[a.categoryId] || 0) + (adjValueInHomeCurrency * weight * sign);
-          });
-          if (sumWeight < 0.99) {
-            const rem = 1.0 - sumWeight;
-            projected[otherCatId] = (projected[otherCatId] || 0) + (adjValueInHomeCurrency * rem * sign);
-          }
-        } catch {
-          const cls = sec.assetClass || 'Other';
-          const catId = assetCategories.find(c => c.name.toLowerCase() === cls.toLowerCase())?.id || otherCatId;
-          projected[catId] = (projected[catId] || 0) + (adjValueInHomeCurrency * sign);
+      const allocs = normalizeAssetAllocations(sec.assetAllocations);
+      if (allocs.length > 0) {
+        let sumWeight = 0;
+        allocs.forEach((a) => {
+          sumWeight += a.weight;
+          projected[a.categoryId] = (projected[a.categoryId] || 0) + (adjValueInHomeCurrency * a.weight * sign);
+        });
+        if (sumWeight < 0.99) {
+          const rem = 1.0 - sumWeight;
+          projected[otherCatId] = (projected[otherCatId] || 0) + (adjValueInHomeCurrency * rem * sign);
         }
       } else {
         const cls = sec.assetClass || 'Other';
@@ -368,15 +354,8 @@ export default function TargetAllocation() {
 
       totalInflowHome += amountInHome;
 
-      // Extract asset allocations for this security
-      let allocWeights: Array<{ categoryId: string; weight: number }> = [];
-      if (sec?.assetAllocations) {
-        try {
-          allocWeights = JSON.parse(sec.assetAllocations);
-        } catch {
-          allocWeights = [];
-        }
-      }
+      // Extract normalized asset allocations for this security
+      let allocWeights = normalizeAssetAllocations(sec?.assetAllocations);
 
       if (allocWeights.length === 0) {
         const cls = sec?.assetClass || 'Other';

@@ -2,6 +2,7 @@ import { Link, useLocation } from 'wouter';
 import { ChevronRight, ChevronLeft, LogOut, Menu, X, Home, Search, Plus, PieChart, Landmark, Tag, Briefcase, ClipboardList, TrendingUp, BarChart, Cog, History, Eye, EyeOff, Sun, Moon, Rows3, Smartphone } from 'lucide-react';
 import React, { useState, Fragment } from 'react';
 import { cn } from '@/lib/utils';
+import { toSafeHttpUrl } from '@/lib/urlUtils';
 import { APP_NAME } from '@/config';
 import { useAuth } from '@/contexts/AuthContext';
 import { useAppSettings } from '../hooks/useFinanceData';
@@ -66,7 +67,9 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           {items.map((item) => {
             const isExternal = !!item.openInNewTab;
             const linkHref = item.isCustom && !item.openInNewTab ? `/iframe/${item.id}` : item.path;
-            const active = linkHref === '/' ? location === '/' : location.startsWith(linkHref);
+            const active = linkHref === '/'
+              ? location === '/'
+              : location === linkHref || location.startsWith(`${linkHref}/`);
 
             let accentColor = "bg-blue-500";
             let activeIconColor = "text-blue-500";
@@ -102,9 +105,11 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             };
 
             if (isExternal) {
+              const safeExternalHref = toSafeHttpUrl(item.url || item.path);
+              if (!safeExternalHref) return null;
               const link = (
                 <a
-                  href={item.url || item.path}
+                  href={safeExternalHref}
                   target="_blank"
                   rel="noopener noreferrer"
                   onClick={onItemClick}
@@ -158,7 +163,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           </button>
           <Link href="/" className="flex items-center gap-2 cursor-pointer hover:opacity-90 transition-opacity">
             <div className="w-8 h-8 rounded-lg overflow-hidden border border-sidebar-border/50 bg-background flex items-center justify-center">
-              <img src="/logo.png" alt="Finney" className="w-full h-full object-cover scale-[1.35]" />
+              <img src={`${import.meta.env.BASE_URL}logo.png`} alt="Finney" className="w-full h-full object-cover scale-[1.35]" />
             </div>
             <span className="text-sidebar-foreground font-extrabold text-xl tracking-tight">{APP_NAME}</span>
           </Link>
@@ -239,7 +244,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             <div className="p-4 border-b border-sidebar-border/50 h-[72px] flex items-center justify-between">
               <Link href="/" onClick={() => setIsMobileOpen(false)} className="flex items-center gap-2 cursor-pointer hover:opacity-90 transition-opacity">
                 <div className="w-9 h-9 rounded-xl overflow-hidden shadow bg-background flex items-center justify-center">
-                  <img src="/logo.png" alt="Finney" className="w-full h-full object-cover scale-[1.35]" />
+                  <img src={`${import.meta.env.BASE_URL}logo.png`} alt="Finney" className="w-full h-full object-cover scale-[1.35]" />
                 </div>
                 <span className="text-sidebar-foreground font-extrabold text-[22px] tracking-tight">{APP_NAME}</span>
               </Link>
@@ -283,16 +288,18 @@ export default function Layout({ children }: { children: React.ReactNode }) {
                 {theme === 'dark' ? <Sun className="h-4 w-4 text-amber-400 shrink-0" /> : <Moon className="h-4 w-4 text-blue-400 shrink-0" />}
                 <span>{theme === 'dark' ? 'Light Mode' : 'Dark Mode'}</span>
               </button>
-              <button
-                onClick={() => {
-                  setIsAuditOpen(true);
-                  setIsMobileOpen(false);
-                }}
-                className="flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-300 text-sidebar-foreground/60 hover:text-sidebar-foreground hover:bg-sidebar-accent/30"
-              >
-                <History className="h-4 w-4 shrink-0" />
-                <span>Activity & Audit</span>
-              </button>
+              {user?.role === 'admin' && (
+                <button
+                  onClick={() => {
+                    setIsAuditOpen(true);
+                    setIsMobileOpen(false);
+                  }}
+                  className="flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-300 text-sidebar-foreground/60 hover:text-sidebar-foreground hover:bg-sidebar-accent/30"
+                >
+                  <History className="h-4 w-4 shrink-0" />
+                  <span>Activity & Audit</span>
+                </button>
+              )}
               <button
                 onClick={() => {
                   logout();
@@ -318,7 +325,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           <div className="flex items-center gap-2 w-full">
             <Link href="/" className="flex items-center gap-2 cursor-pointer hover:opacity-90 transition-opacity">
               <div className="w-[52px] h-[52px] rounded-xl shrink-0 overflow-hidden shadow-lg border-2 border-sidebar-border/50 bg-background flex items-center justify-center">
-                <img src="/logo.png" alt="Finney" className="w-full h-full object-cover scale-[1.35]" />
+                <img src={`${import.meta.env.BASE_URL}logo.png`} alt="Finney" className="w-full h-full object-cover scale-[1.35]" />
               </div>
               {!isSidebarCollapsed && (
                 <div className="whitespace-nowrap overflow-hidden transition-all duration-300 ml-1">
@@ -409,13 +416,15 @@ export default function Layout({ children }: { children: React.ReactNode }) {
                     <span>{theme === 'dark' ? 'Light Mode' : 'Dark Mode'}</span>
                   </div>
                 </button>
-                <button
-                  onClick={() => setIsAuditOpen(true)}
-                  className="flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-300 text-sidebar-foreground/60 hover:text-sidebar-foreground hover:bg-sidebar-accent/50 cursor-pointer"
-                >
-                  <History className="h-4 w-4 shrink-0" />
-                  <span>Activity & Audit</span>
-                </button>
+                {user?.role === 'admin' && (
+                  <button
+                    onClick={() => setIsAuditOpen(true)}
+                    className="flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-300 text-sidebar-foreground/60 hover:text-sidebar-foreground hover:bg-sidebar-accent/50 cursor-pointer"
+                  >
+                    <History className="h-4 w-4 shrink-0" />
+                    <span>Activity & Audit</span>
+                  </button>
+                )}
               </div>
               <button
                 onClick={() => logout()}
@@ -507,15 +516,17 @@ export default function Layout({ children }: { children: React.ReactNode }) {
               {theme === 'dark' ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4 text-blue-400" />}
             </button>
 
-            {/* Audit Trail Modal Trigger */}
-            <button
-              onClick={() => setIsAuditOpen(true)}
-              className="h-8 w-8 flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors border border-border/50 hover:border-border cursor-pointer shadow-2xs"
-              title="Activity & Audit Trail"
-              aria-label="Open Audit Trail"
-            >
-              <History className="h-4 w-4" />
-            </button>
+            {/* Audit Trail Modal Trigger (Admin only) */}
+            {user?.role === 'admin' && (
+              <button
+                onClick={() => setIsAuditOpen(true)}
+                className="h-8 w-8 flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors border border-border/50 hover:border-border cursor-pointer shadow-2xs"
+                title="Activity & Audit Trail"
+                aria-label="Open Audit Trail"
+              >
+                <History className="h-4 w-4" />
+              </button>
+            )}
           </div>
         </header>
 

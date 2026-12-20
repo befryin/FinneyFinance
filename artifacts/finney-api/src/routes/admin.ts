@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { db, users, accountPermissions, portfolioPermissions } from "@workspace/db";
-import { eq, and } from "drizzle-orm";
+import { eq, and, sql } from "drizzle-orm";
 import bcrypt from "bcryptjs";
 import { requireAuth, requireAdmin, AuthRequest } from "../middlewares/auth";
 import crypto from "crypto";
@@ -158,7 +158,13 @@ router.put("/users/:id/password", async (req, res) => {
     return;
   }
   const hash = await bcrypt.hash(password, 10);
-  db.update(users).set({ passwordHash: hash }).where(eq(users.id, req.params.id as string)).run();
+  db.update(users)
+    .set({
+      passwordHash: hash,
+      tokenVersion: sql`${users.tokenVersion} + 1`,
+    })
+    .where(eq(users.id, req.params.id as string))
+    .run();
   res.json({ success: true });
 });
 

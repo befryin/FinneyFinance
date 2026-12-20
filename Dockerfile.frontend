@@ -1,37 +1,30 @@
+# Stage 1: Build static SPA bundle
 FROM node:20-bookworm-slim AS builder
 
 WORKDIR /app
 
-# Install pnpm and build dependencies
-RUN apt-get update && apt-get install -y python3 make g++ && npm install -g pnpm
+RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ && rm -rf /var/lib/apt/lists/* && npm install -g pnpm
 
-# Copy package configs for caching
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json tsconfig.json ./
 COPY artifacts/finney-api/package.json ./artifacts/finney-api/
 COPY artifacts/finney-core/package.json ./artifacts/finney-core/
-COPY artifacts/mockup-sandbox/package.json ./artifacts/mockup-sandbox/
-COPY lib/api-client-react/package.json ./lib/api-client-react/
-COPY lib/api-spec/package.json ./lib/api-spec/
-COPY lib/api-zod/package.json ./lib/api-zod/
 COPY lib/db/package.json ./lib/db/
 COPY lib/finance-logic/package.json ./lib/finance-logic/
 COPY scripts/package.json ./scripts/
 
-# Install dependencies
 RUN pnpm install
 
-# Copy repository
-COPY . .
+COPY lib ./lib
+COPY artifacts/finney-core ./artifacts/finney-core
+
 RUN pnpm --filter @workspace/finney-core... run build
 
-# Stage 2: Serve with Nginx
-FROM nginx:alpine
+# Stage 2: Serve with unprivileged Nginx (non-root user)
+FROM nginxinc/nginx-unprivileged:alpine
 
 COPY --from=builder /app/artifacts/finney-core/dist/public /usr/share/nginx/html
-
-# Copy custom Nginx configuration
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 
-EXPOSE 80
+EXPOSE 8080
 
 CMD ["nginx", "-g", "daemon off;"]

@@ -73,6 +73,16 @@ export function useAccounts() {
   });
 }
 
+export function useAccountDataPresence() {
+  const { user } = useAuth();
+  return useQuery({
+    queryKey: ["accountDataPresence"],
+    queryFn: () => apiFetch("/finance/accounts/data-presence") as Promise<Record<string, boolean>>,
+    enabled: !!user,
+    staleTime: STALE.transactions,
+  });
+}
+
 export function useTransactions(accountId: string) {
   const { user } = useAuth();
   return useQuery({

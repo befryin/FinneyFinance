@@ -5,6 +5,7 @@ import { eq, inArray, and, or, getTableColumns, desc, asc, isNull } from "drizzl
 import { requireAuth, AuthRequest } from "../middlewares/auth";
 import crypto from "crypto";
 import { computeAllowedDomains } from "../lib/domains";
+import { recalculateAccountHoldingsSync } from "../lib/holdingsSync";
 import { logger } from "../lib/logger";
 
 const router = Router();
@@ -279,20 +280,23 @@ router.get("/:table", async (req: AuthRequest, res) => {
 
     for (const [key, value] of Object.entries(req.query)) {
       if (key === 'sort' || key === 'limit') continue;
-      
+
       if (key.endsWith('_in')) {
         const fieldName = key.replace('_in', '');
-        if (table[fieldName]) {
-          filters.push(inArray(table[fieldName], (value as string).split(',')));
+        if (!table[fieldName]) {
+          res.status(400).json({ error: `Invalid filter column '${fieldName}' for table '${tableParam}'` });
+          return;
         }
+        filters.push(inArray(table[fieldName], (value as string).split(',')));
       } else {
-        if (table[key]) {
-          // If the field is boolean in drizzle, parse it
-          let val: any = value;
-          if (val === 'true') val = true;
-          if (val === 'false') val = false;
-          filters.push(eq(table[key], val));
+        if (!table[key]) {
+          res.status(400).json({ error: `Invalid filter column '${key}' for table '${tableParam}'` });
+          return;
         }
+        let val: any = value;
+        if (val === 'true') val = true;
+        if (val === 'false') val = false;
+        filters.push(eq(table[key], val));
       }
     }
 
@@ -321,6 +325,20 @@ router.get("/:table", async (req: AuthRequest, res) => {
 
     let results = await query;
 
+    // Deserialize JSON string fields on distributionImports for frontend consistency
+    if (tableParam === 'distributionImports') {
+      results = results.map((row: any) => {
+        if (typeof row.breakdown === 'string') {
+          try {
+            return { ...row, breakdown: JSON.parse(row.breakdown) };
+          } catch {
+            return { ...row, breakdown: {} };
+          }
+        }
+        return { ...row, breakdown: row.breakdown || {} };
+      });
+    }
+
     // Censorship/sanitization of sensitive fields in appSettings for non-admin users
     if (req.user?.role !== 'admin' && tableParam === 'appSettings') {
       results = results.map((row: any) => {
@@ -345,7 +363,7 @@ router.get("/:table", async (req: AuthRequest, res) => {
 async function checkEditAccessBulk(
   req: AuthRequest,
   table: any,
-  items: { id?: string; accountId?: string; portfolioId?: string; transactionId?: string }[]
+  items: { id?: string; accountId?: string; portfolioId?: string; transactionId?: string; transferAccountId?: string }[]
 ): Promise<boolean> {
   if (req.user?.role === 'admin') return true;
   if (!req.user?.id) return false;
@@ -463,9 +481,11 @@ async function checkEditAccessBulk(
       if (existing) {
         if (!existing.accountId || !editableAccounts.has(existing.accountId)) return false;
         if (item.accountId && !editableAccounts.has(item.accountId)) return false;
+        if (existing.transferAccountId && !editableAccounts.has(existing.transferAccountId)) return false;
       } else {
         if (!item.accountId || !editableAccounts.has(item.accountId)) return false;
       }
+      if (item.transferAccountId && !editableAccounts.has(item.transferAccountId)) return false;
       continue;
     }
 
@@ -486,7 +506,7 @@ async function checkEditAccessBulk(
 async function checkEditAccess(
   req: AuthRequest,
   table: any,
-  bodyOrId: { id?: string; accountId?: string; portfolioId?: string; transactionId?: string }
+  bodyOrId: { id?: string; accountId?: string; portfolioId?: string; transactionId?: string; transferAccountId?: string }
 ): Promise<boolean> {
   return checkEditAccessBulk(req, table, [bodyOrId]);
 }
@@ -507,6 +527,9 @@ router.post("/:table", async (req: AuthRequest, res) => {
     const serializedBody = serializeStringColumns(table, req.body);
     db.transaction((tx) => {
       tx.insert(table).values(serializedBody).run();
+      if (tableParam === 'transactions' && serializedBody.accountId) {
+        recalculateAccountHoldingsSync(serializedBody.accountId, tx);
+      }
       if (tableParam === 'accounts' && req.user?.id && serializedBody.id) {
         const existingPerm = tx
           .select()
@@ -562,6 +585,15 @@ router.post("/:table/bulk", async (req: AuthRequest, res) => {
       const normalizedPayload = normalizeBulkPayload(table, req.body);
       db.transaction((tx) => {
         tx.insert(table).values(normalizedPayload).run();
+        if (tableParam === 'transactions') {
+          const affectedAccounts = new Set<string>();
+          for (const row of normalizedPayload) {
+            if (row.accountId) affectedAccounts.add(row.accountId);
+          }
+          for (const accId of affectedAccounts) {
+            recalculateAccountHoldingsSync(accId, tx);
+          }
+        }
       }, { behavior: "immediate" });
 
       // Audit Log
@@ -602,6 +634,18 @@ router.put("/:table/bulk", async (req: AuthRequest, res) => {
           tx.delete(table).where(inArray(table.id, ids)).run();
         }
         tx.insert(table).values(normalizedPayload).run();
+        if (tableParam === 'transactions') {
+          const affectedAccounts = new Set<string>();
+          for (const row of oldItems) {
+            if (row.accountId) affectedAccounts.add(row.accountId);
+          }
+          for (const row of normalizedPayload) {
+            if (row.accountId) affectedAccounts.add(row.accountId);
+          }
+          for (const accId of affectedAccounts) {
+            recalculateAccountHoldingsSync(accId, tx);
+          }
+        }
       }, { behavior: "immediate" });
 
       // Audit Log
@@ -630,21 +674,30 @@ router.patch("/:table/:id", async (req: AuthRequest, res) => {
       return;
     }
 
-    // Fetch old record
-    let oldRecord = null;
-    if (table.id) {
-      const rows = await db.select().from(table).where(eq(table.id, req.params.id));
-      oldRecord = rows[0] || null;
-    }
-
+    let oldRecord: any = null;
     const serializedBody = serializeStringColumns(table, req.body);
-    if (tableParam === "appSettings") {
-      serializedBody.allowedDomains = computeAllowedDomains({
-        ...oldRecord,
-        ...serializedBody
-      });
-    }
-    await db.update(table).set(serializedBody).where(eq(table.id, req.params.id));
+
+    db.transaction((tx) => {
+      if (table.id) {
+        oldRecord = tx.select().from(table).where(eq(table.id, req.params.id)).get() || null;
+      }
+      if (tableParam === "appSettings") {
+        serializedBody.allowedDomains = computeAllowedDomains({
+          ...oldRecord,
+          ...serializedBody,
+        });
+      }
+      tx.update(table).set(serializedBody).where(eq(table.id, req.params.id)).run();
+
+      if (tableParam === "transactions") {
+        const affectedAccounts = new Set<string>();
+        if (oldRecord?.accountId) affectedAccounts.add(oldRecord.accountId);
+        if (serializedBody.accountId) affectedAccounts.add(serializedBody.accountId);
+        for (const accId of affectedAccounts) {
+          recalculateAccountHoldingsSync(accId, tx);
+        }
+      }
+    }, { behavior: "immediate" });
 
     // Audit Log
     await logAudit(req, "update", tableParam, req.params.id as string, oldRecord, req.body);
@@ -709,10 +762,26 @@ router.delete("/:table/:id", async (req: AuthRequest, res) => {
       return;
     }
 
+    const isAdmin = req.user?.role === 'admin';
+    const editableAccounts = isAdmin
+      ? null
+      : new Set(await getAllowedAccountIds(req.user!.id, true));
+
     let oldRecord: any = null;
     db.transaction((tx) => {
       if (table.id) {
         oldRecord = tx.select().from(table).where(eq(table.id, recordId)).get() || null;
+      }
+
+      if (tableParam === 'portfolios' && !isAdmin && editableAccounts) {
+        const childAccounts = tx
+          .select({ id: schema.accounts.id })
+          .from(schema.accounts)
+          .where(eq(schema.accounts.portfolioId, recordId))
+          .all();
+        if (childAccounts.some((a: { id: string }) => !editableAccounts.has(a.id))) {
+          throw new Error("FORBIDDEN_CASCADE");
+        }
       }
 
       if (tableParam === 'ledgerTransactions') {
@@ -723,7 +792,31 @@ router.delete("/:table/:id", async (req: AuthRequest, res) => {
         cascadeDeletePortfoliosInTx(tx, [recordId]);
       }
 
+      const affectedTxAccounts = new Set<string>();
+      if (tableParam === 'transactions' && oldRecord) {
+        if (oldRecord.accountId) affectedTxAccounts.add(oldRecord.accountId);
+        if (oldRecord.transferTransactionId) {
+          const paired = tx
+            .select()
+            .from(schema.transactions)
+            .where(eq(schema.transactions.transferTransactionId, oldRecord.transferTransactionId))
+            .all()
+            .filter((p: any) => p.id !== recordId);
+          for (const leg of paired) {
+            if (!isAdmin && editableAccounts && !editableAccounts.has(leg.accountId)) {
+              throw new Error("FORBIDDEN_CASCADE");
+            }
+            tx.delete(schema.transactions).where(eq(schema.transactions.id, leg.id)).run();
+            if (leg.accountId) affectedTxAccounts.add(leg.accountId);
+          }
+        }
+      }
+
       tx.delete(table).where(eq(table.id, recordId)).run();
+
+      for (const accId of affectedTxAccounts) {
+        recalculateAccountHoldingsSync(accId, tx);
+      }
     }, { behavior: "immediate" });
 
     // Audit Log
@@ -732,6 +825,10 @@ router.delete("/:table/:id", async (req: AuthRequest, res) => {
     res.json({ success: true });
     return;
   } catch (err: any) {
+    if (err?.message === "FORBIDDEN_CASCADE") {
+      res.status(403).json({ error: "You do not have edit permission for one or more related accounts" });
+      return;
+    }
     logger.error(err, `DELETE /db/${req.params.table}/${req.params.id} failed`);
     res.status(500).json({ error: "Internal Server Error" });
     return;
@@ -867,7 +964,17 @@ router.delete("/:table", async (req: AuthRequest, res) => {
       return;
     }
 
-    // Capture and delete atomically inside a synchronous transaction
+    const isAdmin = req.user?.role === 'admin';
+    const [editableAccountList, editablePortfolioList] = isAdmin
+      ? [[], []]
+      : await Promise.all([
+          getAllowedAccountIds(req.user!.id, true),
+          getAllowedPortfolioIds(req.user!.id, true),
+        ]);
+    const editableAccounts = new Set(editableAccountList);
+    const editablePortfolios = new Set(editablePortfolioList);
+
+    // Capture, authorize every matched row, and delete atomically inside a synchronous transaction
     let oldRecords: any[] = [];
     db.transaction((tx) => {
       let query = tx.select().from(table);
@@ -877,7 +984,63 @@ router.delete("/:table", async (req: AuthRequest, res) => {
       }
       oldRecords = query.all();
 
+      if (!isAdmin && oldRecords.length > 0) {
+        if (tableParam === 'accounts') {
+          if (oldRecords.some((r: any) => !editableAccounts.has(r.id))) {
+            throw new Error("FORBIDDEN_RECORD");
+          }
+        } else if (tableParam === 'portfolios') {
+          const pIds = oldRecords.map((r: any) => r.id).filter(Boolean);
+          if (pIds.some((pid: string) => !editablePortfolios.has(pid))) {
+            throw new Error("FORBIDDEN_RECORD");
+          }
+          if (pIds.length > 0) {
+            const childAccounts = tx
+              .select({ id: schema.accounts.id })
+              .from(schema.accounts)
+              .where(inArray(schema.accounts.portfolioId, pIds))
+              .all();
+            if (childAccounts.some((a: { id: string }) => !editableAccounts.has(a.id))) {
+              throw new Error("FORBIDDEN_RECORD");
+            }
+          }
+        } else if (tableParam === 'ledgerSplits') {
+          const parentTxIds = Array.from(
+            new Set(oldRecords.map((r: any) => r.transactionId).filter(Boolean) as string[])
+          );
+          const parentMap = new Map<string, string>();
+          if (parentTxIds.length > 0) {
+            const parents = tx
+              .select({ id: schema.ledgerTransactions.id, accountId: schema.ledgerTransactions.accountId })
+              .from(schema.ledgerTransactions)
+              .where(inArray(schema.ledgerTransactions.id, parentTxIds))
+              .all();
+            for (const p of parents) parentMap.set(p.id, p.accountId);
+          }
+          for (const r of oldRecords) {
+            if (r.accountId && !editableAccounts.has(r.accountId)) {
+              throw new Error("FORBIDDEN_RECORD");
+            }
+            const parentAcct = r.transactionId ? parentMap.get(r.transactionId) : undefined;
+            if (!parentAcct || !editableAccounts.has(parentAcct)) {
+              throw new Error("FORBIDDEN_RECORD");
+            }
+          }
+        } else if (table.accountId) {
+          if (oldRecords.some((r: any) => !r.accountId || !editableAccounts.has(r.accountId))) {
+            throw new Error("FORBIDDEN_RECORD");
+          }
+        } else if (table.portfolioId) {
+          if (oldRecords.some((r: any) => !r.portfolioId || !editablePortfolios.has(r.portfolioId))) {
+            throw new Error("FORBIDDEN_RECORD");
+          }
+        }
+      }
+
       const deletedIds = oldRecords.map((r: any) => r.id).filter(Boolean) as string[];
+      const deletedIdSet = new Set(deletedIds);
+      const affectedTxAccounts = new Set<string>();
+
       if (deletedIds.length > 0) {
         if (tableParam === 'ledgerTransactions') {
           tx.delete(schema.ledgerSplits).where(inArray(schema.ledgerSplits.transactionId, deletedIds)).run();
@@ -885,6 +1048,28 @@ router.delete("/:table", async (req: AuthRequest, res) => {
           cascadeDeleteAccountsInTx(tx, deletedIds);
         } else if (tableParam === 'portfolios') {
           cascadeDeletePortfoliosInTx(tx, deletedIds);
+        } else if (tableParam === 'transactions') {
+          const linkIds = Array.from(
+            new Set(oldRecords.map((r: any) => r.transferTransactionId).filter(Boolean) as string[])
+          );
+          for (const r of oldRecords) {
+            if (r.accountId) affectedTxAccounts.add(r.accountId);
+          }
+          if (linkIds.length > 0) {
+            const paired = tx
+              .select()
+              .from(schema.transactions)
+              .where(inArray(schema.transactions.transferTransactionId, linkIds))
+              .all()
+              .filter((p: any) => !deletedIdSet.has(p.id));
+            for (const leg of paired) {
+              if (!isAdmin && !editableAccounts.has(leg.accountId)) {
+                throw new Error("FORBIDDEN_RECORD");
+              }
+              tx.delete(schema.transactions).where(eq(schema.transactions.id, leg.id)).run();
+              if (leg.accountId) affectedTxAccounts.add(leg.accountId);
+            }
+          }
         }
       }
 
@@ -894,6 +1079,10 @@ router.delete("/:table", async (req: AuthRequest, res) => {
       } else {
         tx.delete(table).run();
       }
+
+      for (const accId of affectedTxAccounts) {
+        recalculateAccountHoldingsSync(accId, tx);
+      }
     }, { behavior: "immediate" });
     
     // Audit Log
@@ -902,6 +1091,10 @@ router.delete("/:table", async (req: AuthRequest, res) => {
     res.json({ success: true });
     return;
   } catch (err: any) {
+    if (err?.message === "FORBIDDEN_RECORD") {
+      res.status(403).json({ error: "You do not have edit permission for one or more matched records" });
+      return;
+    }
     logger.error(err, `DELETE /db/${req.params.table} failed`);
     res.status(500).json({ error: "Internal Server Error" });
   }

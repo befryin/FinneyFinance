@@ -1,0 +1,14 @@
+// Prevent Syncthing from syncing live SQLite WAL databases, build outputs, and OS-specific binaries
+/data
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+node_modules
+.pnpm-store
+dist
+build
+.env
+.env.*
+.DS_Store
+*.sync-conflict-*

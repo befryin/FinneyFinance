@@ -1,5 +1,8 @@
 import { useState, useEffect } from 'react';
 import { Input } from '@/components/ui/input';
+import { evaluateSafeMathExpression } from '@/lib/mathEval';
+
+export { evaluateSafeMathExpression };
 
 interface MathInputProps extends React.InputHTMLAttributes<HTMLInputElement> {
   onValueChange: (val: number) => void;
@@ -10,9 +13,8 @@ export function MathInput({ value, onValueChange, className, ...props }: MathInp
   const [displayValue, setDisplayValue] = useState(value === 0 ? '' : String(value));
 
   useEffect(() => {
-    // Only update if it doesn't match roughly (to not override user typing "10+")
     const currentNum = parseFloat(displayValue);
-    if (!isNaN(currentNum) && currentNum === value && !displayValue.match(/[\+\-\*\/\(\)]/)) {
+    if (!isNaN(currentNum) && currentNum === value && !displayValue.match(/[+\-*/()]/)) {
       // It's the same, do nothing
     } else if (value !== 0 && isNaN(currentNum)) {
       setDisplayValue(String(value));
@@ -20,7 +22,7 @@ export function MathInput({ value, onValueChange, className, ...props }: MathInp
   }, [value]);
 
   const handleBlur = (e: React.FocusEvent<HTMLInputElement>) => {
-    let expr = displayValue.trim();
+    const expr = displayValue.trim();
     if (!expr) {
       onValueChange(0);
       setDisplayValue('');
@@ -28,35 +30,19 @@ export function MathInput({ value, onValueChange, className, ...props }: MathInp
       return;
     }
 
-    try {
-      // Safe eval using Function
-      // Only allow numbers and basic math operators
-      if (/^[0-9\+\-\*\/\(\)\.\s]+$/.test(expr)) {
-        // eslint-disable-next-line no-new-func
-        const result = new Function(`return (${expr})`)();
-        if (typeof result === 'number' && !isNaN(result)) {
-          // Format to 2 decimal places
-          const rounded = Math.round(result * 100) / 100;
-          setDisplayValue(String(rounded));
-          onValueChange(rounded);
-        }
-      } else {
-        // If it's invalid, just try to parse float
-        const num = parseFloat(expr);
-        if (!isNaN(num)) {
-          setDisplayValue(String(num));
-          onValueChange(num);
-        }
-      }
-    } catch (err) {
-      // Ignore eval errors, just try to parse float
+    const result = evaluateSafeMathExpression(expr);
+    if (result !== null && Number.isFinite(result)) {
+      const rounded = Math.round(result * 100) / 100;
+      setDisplayValue(String(rounded));
+      onValueChange(rounded);
+    } else {
       const num = parseFloat(expr);
-      if (!isNaN(num)) {
+      if (Number.isFinite(num)) {
         setDisplayValue(String(num));
         onValueChange(num);
       }
     }
-    
+
     if (props.onBlur) props.onBlur(e);
   };
 

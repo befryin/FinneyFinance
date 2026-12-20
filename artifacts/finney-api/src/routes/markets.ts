@@ -1,10 +1,14 @@
 import { Router, type IRouter } from "express";
 import Parser from "rss-parser";
+import { db, appSettings } from "@workspace/db";
 import { requireAuth } from "../middlewares/auth";
-import { isPrivateOrLocalHost } from "../lib/domains";
+import { isPrivateOrLocalHost, safeFetch } from "../lib/domains";
 
 const router: IRouter = Router();
 router.use(requireAuth);
+
+const RSS_MAX_BYTES = 2 * 1024 * 1024; // 2 MB cap per RSS feed
+const FETCH_TIMEOUT_MS = 8000;
 
 function isSafeExternalFeedUrl(urlStr: unknown): urlStr is string {
   if (!urlStr || typeof urlStr !== "string") return false;
@@ -18,10 +22,35 @@ function isSafeExternalFeedUrl(urlStr: unknown): urlStr is string {
   }
 }
 
+async function fetchRssSafely(rssParser: Parser, urlStr: string) {
+  const resp = await safeFetch(urlStr, {
+    headers: {
+      "User-Agent":
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+      Accept: "application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8",
+    },
+    maxRedirects: 3,
+    timeoutMs: FETCH_TIMEOUT_MS,
+  });
+  if (!resp.ok) {
+    throw new Error(`RSS upstream returned HTTP ${resp.status}`);
+  }
+  const contentLength = Number(resp.headers.get("content-length") || 0);
+  if (contentLength > RSS_MAX_BYTES) {
+    throw new Error("RSS feed exceeds maximum size limit");
+  }
+  const xml = await resp.text();
+  if (Buffer.byteLength(xml, "utf8") > RSS_MAX_BYTES) {
+    throw new Error("RSS feed exceeds maximum size limit");
+  }
+  return rssParser.parseString(xml);
+}
+
 // ─── Server-side cache ───────────────────────────────────────────────────────
 interface CacheEntry<T> {
   data: T;
   fetchedAt: number;
+  feedHash?: string;
 }
 
 let overviewCache: CacheEntry<any[]> | null = null;
@@ -37,7 +66,7 @@ async function fetchOverviewData(): Promise<any[]> {
   const results = await Promise.all(SYMBOLS.map(async (symbol) => {
     try {
       const url = `https://query2.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=1d&range=1d`;
-      const r = await fetch(url);
+      const r = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
       if (!r.ok) return null;
       const j = await r.json() as any;
       return j.chart?.result?.[0] || null;
@@ -71,7 +100,7 @@ async function fetchOverviewData(): Promise<any[]> {
 router.get("/overview", async (req, res) => {
   try {
     const now = Date.now();
-    const forceRefresh = req.query.refresh === 'true';
+    const forceRefresh = req.query.refresh === "true";
 
     if (!forceRefresh && overviewCache && (now - overviewCache.fetchedAt) < OVERVIEW_TTL_MS) {
       res.json({ markets: overviewCache.data, cached: true });
@@ -82,7 +111,6 @@ router.get("/overview", async (req, res) => {
     overviewCache = { data: markets, fetchedAt: now };
     res.json({ markets, cached: false });
   } catch (error) {
-    // Return stale cache on error rather than failing
     if (overviewCache) {
       res.json({ markets: overviewCache.data, cached: true, stale: true });
       return;
@@ -93,12 +121,12 @@ router.get("/overview", async (req, res) => {
 
 // ─── Market News ──────────────────────────────────────────────────────────────
 const RSS_FEEDS = [
-  { url: 'https://feeds.a.dj.com/rss/RSSMarketsMain.xml', publisher: 'WSJ' },
-  { url: 'https://www.ft.com/markets?format=rss', publisher: 'FT' },
-  { url: 'https://rss.nytimes.com/services/xml/rss/nyt/Business.xml', publisher: 'NYT' },
-  { url: 'https://www.theglobeandmail.com/arc/outboundfeeds/rss/category/business/', publisher: 'The Globe and Mail' },
-  { url: 'https://www.economist.com/finance-and-economics/rss.xml', publisher: 'Economist' },
-  { url: 'https://www.scmp.com/rss/91/feed', publisher: 'South China Morning Post' }
+  { url: "https://feeds.a.dj.com/rss/RSSMarketsMain.xml", publisher: "WSJ" },
+  { url: "https://www.ft.com/markets?format=rss", publisher: "FT" },
+  { url: "https://rss.nytimes.com/services/xml/rss/nyt/Business.xml", publisher: "NYT" },
+  { url: "https://www.theglobeandmail.com/arc/outboundfeeds/rss/category/business/", publisher: "The Globe and Mail" },
+  { url: "https://www.economist.com/finance-and-economics/rss.xml", publisher: "Economist" },
+  { url: "https://www.scmp.com/rss/91/feed", publisher: "South China Morning Post" }
 ];
 
 const PREFERRED_PUBLISHERS = [
@@ -139,38 +167,53 @@ function getPublisherScore(publisher: string) {
   return 0;
 }
 
-async function fetchNewsData(customFeeds?: { url: string, publisher: string }[]): Promise<any[]> {
-  const rssParser = new Parser({
-    headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36' },
-    timeout: 5000
-  });
+function loadConfiguredFeedsFromDb(): { url: string; publisher: string }[] {
+  try {
+    const [settings] = db.select().from(appSettings).limit(1).all();
+    if (settings?.rssFeeds) {
+      const parsed = typeof settings.rssFeeds === "string"
+        ? JSON.parse(settings.rssFeeds)
+        : settings.rssFeeds;
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        const valid = parsed
+          .filter((f: any) => f && typeof f === "object" && isSafeExternalFeedUrl(f.url) && typeof f.publisher === "string")
+          .slice(0, 25);
+        if (valid.length > 0) return valid;
+      }
+    }
+  } catch {
+    // Fallback to built-in feeds on invalid JSON
+  }
+  return RSS_FEEDS;
+}
+
+async function fetchNewsData(feedsToUse: { url: string; publisher: string }[]): Promise<any[]> {
+  const rssParser = new Parser();
   const allNews: any[] = [];
-  const rawFeeds = (customFeeds && Array.isArray(customFeeds) && customFeeds.length > 0) ? customFeeds : RSS_FEEDS;
-  const feedsToUse = rawFeeds
-    .filter((f) => f && typeof f === "object" && isSafeExternalFeedUrl(f.url))
-    .slice(0, 25);
 
   const allowedNormalized = new Set(
-    feedsToUse.map(feed => normalizePublisher(feed.publisher).toLowerCase())
+    feedsToUse.map((feed) => normalizePublisher(feed.publisher).toLowerCase())
   );
 
   // Fetch Yahoo Finance News
   try {
-    const url = `https://query2.finance.yahoo.com/v1/finance/search?q=markets&newsCount=15`;
-    const r = await fetch(url);
+    const url = "https://query2.finance.yahoo.com/v1/finance/search?q=markets&newsCount=15";
+    const r = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
     if (r.ok) {
       const j = await r.json() as any;
       const yNews = (j.news || [])
         .map((n: any) => {
           const normPub = normalizePublisher(n.publisher);
-          const matchedFeed = feedsToUse.find(feed => normalizePublisher(feed.publisher).toLowerCase() === normPub.toLowerCase());
+          const matchedFeed = feedsToUse.find(
+            (feed) => normalizePublisher(feed.publisher).toLowerCase() === normPub.toLowerCase()
+          );
           return {
             uuid: n.uuid,
             title: n.title,
             publisher: matchedFeed ? matchedFeed.publisher : normPub,
             link: n.link,
             providerPublishTime: n.providerPublishTime,
-            snippet: n.summary || ''
+            snippet: n.summary || ""
           };
         })
         .filter((item: any) => allowedNormalized.has(normalizePublisher(item.publisher).toLowerCase()));
@@ -180,19 +223,19 @@ async function fetchNewsData(customFeeds?: { url: string, publisher: string }[])
     console.error("Yahoo News fetch error:", e);
   }
 
-  // Fetch RSS Feeds in parallel
+  // Fetch RSS Feeds in parallel via safeFetch (validates DNS + redirects on every hop)
   await Promise.allSettled(feedsToUse.map(async (feed) => {
     try {
-      const parsed = await rssParser.parseURL(feed.url);
+      const parsed = await fetchRssSafely(rssParser, feed.url);
       const items = parsed.items.slice(0, 10).map((item) => ({
         uuid: item.guid || item.id || item.link,
         title: item.title,
-        publisher: feed.publisher, // Keep exact configured publisher name
+        publisher: feed.publisher,
         link: item.link,
         providerPublishTime: item.isoDate
           ? Math.floor(new Date(item.isoDate).getTime() / 1000)
           : Math.floor(Date.now() / 1000),
-        snippet: item.contentSnippet || item.content || ''
+        snippet: item.contentSnippet || item.content || ""
       }));
       allNews.push(...items);
     } catch (e) {
@@ -223,23 +266,19 @@ async function fetchNewsData(customFeeds?: { url: string, publisher: string }[])
 router.get("/news", async (req, res) => {
   try {
     const now = Date.now();
-    const forceRefresh = req.query.refresh === 'true';
-    let customFeeds;
-    try {
-      if (req.query.feeds) {
-        customFeeds = JSON.parse(req.query.feeds as string);
-      }
-    } catch(e) {}
+    const forceRefresh = req.query.refresh === "true";
 
-    const cacheKeyString = customFeeds ? JSON.stringify(customFeeds) : 'default';
+    // Always read configured RSS feeds from server-side appSettings (never trust arbitrary ?feeds= query URLs)
+    const configuredFeeds = loadConfiguredFeedsFromDb();
+    const feedHash = JSON.stringify(configuredFeeds);
 
-    if (!forceRefresh && newsCache && (now - newsCache.fetchedAt) < NEWS_TTL_MS && (newsCache as any).feedHash === cacheKeyString) {
+    if (!forceRefresh && newsCache && (now - newsCache.fetchedAt) < NEWS_TTL_MS && newsCache.feedHash === feedHash) {
       res.json({ news: newsCache.data, cached: true });
       return;
     }
 
-    const news = await fetchNewsData(customFeeds);
-    newsCache = { data: news, fetchedAt: now, feedHash: cacheKeyString } as any;
+    const news = await fetchNewsData(configuredFeeds);
+    newsCache = { data: news, fetchedAt: now, feedHash };
     res.json({ news, cached: false });
   } catch (error) {
     if (newsCache) {
@@ -251,13 +290,16 @@ router.get("/news", async (req, res) => {
 });
 
 // ─── Symbol-specific news ─────────────────────────────────────────────────────
-// Per-symbol cache: key = symbol, value = CacheEntry
 const symbolNewsCache = new Map<string, CacheEntry<any[]>>();
 const SYMBOL_NEWS_TTL_MS = 15 * 60 * 1000; // 15 minutes
 
 router.get("/news/:symbol", async (req, res) => {
   try {
-    const symbol = req.params.symbol;
+    const symbol = (req.params.symbol || "").trim().slice(0, 32);
+    if (!symbol) {
+      res.status(400).json({ error: "Invalid symbol", news: [] });
+      return;
+    }
     const now = Date.now();
     const cached = symbolNewsCache.get(symbol);
 
@@ -266,20 +308,20 @@ router.get("/news/:symbol", async (req, res) => {
       return;
     }
 
-    const rssParser = new Parser({ timeout: 5000 });
+    const rssParser = new Parser();
     const query = encodeURIComponent(`${symbol} stock`);
     const url = `https://news.google.com/rss/search?q=${query}&hl=en-US&gl=US&ceid=US:en`;
-    
-    const parsed = await rssParser.parseURL(url);
+
+    const parsed = await fetchRssSafely(rssParser, url);
     const items = parsed.items.slice(0, 10).map((item) => ({
       uuid: item.guid || item.id || item.link,
       title: item.title,
-      publisher: item.source || 'Google News',
+      publisher: item.source || "Google News",
       link: item.link,
       providerPublishTime: item.isoDate
         ? Math.floor(new Date(item.isoDate).getTime() / 1000)
         : Math.floor(Date.now() / 1000),
-      snippet: item.contentSnippet || item.content || ''
+      snippet: item.contentSnippet || item.content || ""
     }));
 
     if (symbolNewsCache.size >= 200) {

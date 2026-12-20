@@ -471,8 +471,8 @@ export default function Ledger() {
     return Array.from(set).sort();
   }, [bankingAccounts]);
 
-  const catMap = new Map((categories || []).map((c) => [c.id, c]));
-  const accMap = new Map((accounts || []).map((a) => [a.id, a]));
+  const catMap = useMemo(() => new Map((categories || []).map((c) => [c.id, c])), [categories]);
+  const accMap = useMemo(() => new Map((accounts || []).map((a) => [a.id, a])), [accounts]);
 
   // O(1) index of splits by transactionId to eliminate O(T * S) nested filter loops
   const splitsByTxId = useMemo(() => {
@@ -1937,7 +1937,7 @@ export default function Ledger() {
         categoryId: isSplit || isTransfer ? null : form.categoryId || null,
         isSplit,
         memo: form.memo || null,
-        tags: [],
+        tags: dialog.editing?.tags ?? [],
         status: form.status || "cleared",
         transferAccountId: isTransfer ? form.transferAccountId || null : null,
       };
@@ -1955,9 +1955,14 @@ export default function Ledger() {
         : [];
 
       if (dialog.editing) {
+        const oldSplitIds = (dialog.editingSplits || []).map((s) => s.id).filter(Boolean);
+        // Insert replacement splits BEFORE removing old splits by ID so a failed insert never orphans data
+        if (isSplit && newSplitsPayload.length > 0) {
+          await db.ledgerSplits.bulkAdd(newSplitsPayload);
+        }
         await db.ledgerTransactions.update(txId, txData);
-        if (dialog.editingSplits && dialog.editingSplits.length > 0) {
-          await db.ledgerSplits.where("transactionId").equals(txId).delete();
+        if (oldSplitIds.length > 0) {
+          await db.ledgerSplits.where("id").anyOf(oldSplitIds).delete();
         }
         setLastMutation({
           type: "edit",
@@ -1972,15 +1977,14 @@ export default function Ledger() {
           createdAt: new Date().toISOString(),
         };
         await db.ledgerTransactions.add(newTx);
+        if (isSplit && newSplitsPayload.length > 0) {
+          await db.ledgerSplits.bulkAdd(newSplitsPayload);
+        }
         setLastMutation({
           type: "add",
           tx: newTx,
           splits: isSplit ? newSplitsPayload : undefined,
         });
-      }
-
-      if (isSplit && newSplitsPayload.length > 0) {
-        await db.ledgerSplits.bulkAdd(newSplitsPayload);
       }
 
       await Promise.all([

@@ -6,6 +6,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Bundle
 import android.view.View
+import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -109,7 +110,8 @@ class MainActivity : AppCompatActivity() {
             startActivity(intent)
         }
 
-        // Configure WebView
+        // Configure WebView and persist HttpOnly session cookies reliably across restarts
+        CookieManager.getInstance().setAcceptCookie(true)
         webView.settings.javaScriptEnabled = true
         webView.settings.domStorageEnabled = true
         webView.settings.databaseEnabled = true
@@ -269,8 +271,14 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onPause() {
+        super.onPause()
+        CookieManager.getInstance().flush()
+    }
+
     override fun onStop() {
         super.onStop()
+        CookieManager.getInstance().flush()
         if (useBiometric) {
             isAuthenticatedOfSession = false
         }
@@ -329,7 +337,8 @@ class MainActivity : AppCompatActivity() {
         } catch (e: Exception) {
             e.printStackTrace()
             isPromptShowing = false
-            hideLockOverlay() // Bypass if it throws unexpectedly to avoid lockout
+            showLockOverlay() // Fail closed on unexpected biometric errors
+            Toast.makeText(this@MainActivity, "Authentication unavailable. Tap Unlock to retry.", Toast.LENGTH_SHORT).show()
         }
     }
 

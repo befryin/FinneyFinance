@@ -28,47 +28,88 @@ export function parseCSV(file: File): Promise<{ headers: string[]; rows: Record<
   });
 }
 
+function isValidCalendarDate(year: number, month: number, day: number): boolean {
+  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) return false;
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  return (
+    dt.getUTCFullYear() === year &&
+    dt.getUTCMonth() === month - 1 &&
+    dt.getUTCDate() === day
+  );
+}
+
+export function formatDateYMD(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 export function parseDate(value: string): string | null {
   if (!value) return null;
   value = value.trim();
-  
-  const formats = [
-    /^(\d{4})-(\d{2})-(\d{2})$/,
-    /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/,
-    /^(\d{1,2})-(\d{1,2})-(\d{4})$/,
-  ];
 
-  for (const fmt of formats) {
-    const m = value.match(fmt);
-    if (m) {
-      if (m[1].length === 4) {
-        const isoStr = `${m[1]}-${m[2]}-${m[3]}`;
-        if (!isNaN(new Date(isoStr).getTime())) return isoStr;
-      } else {
-        const iso1 = `${m[3]}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}`;
-        const iso2 = `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
-        
-        const is1Valid = !isNaN(new Date(iso1).getTime()) && Number(m[1]) <= 12;
-        const is2Valid = !isNaN(new Date(iso2).getTime()) && Number(m[2]) <= 12;
-
-        if (is1Valid && !is2Valid) return iso1;
-        if (is2Valid && !is1Valid) return iso2;
-        if (is1Valid && is2Valid) return iso1; // Default to MM/DD/YYYY if ambiguous
-      }
+  const isoMatch = value.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T\s].*)?$/);
+  if (isoMatch) {
+    const y = Number(isoMatch[1]);
+    const m = Number(isoMatch[2]);
+    const d = Number(isoMatch[3]);
+    if (isValidCalendarDate(y, m, d)) {
+      return `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
     }
+    return null;
+  }
+
+  const slashOrDash = value.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+  if (slashOrDash) {
+    const p1 = Number(slashOrDash[1]);
+    const p2 = Number(slashOrDash[2]);
+    const y = Number(slashOrDash[3]);
+
+    const mdyValid = isValidCalendarDate(y, p1, p2);
+    const dmyValid = isValidCalendarDate(y, p2, p1);
+
+    if (mdyValid && !dmyValid) {
+      return `${y}-${String(p1).padStart(2, '0')}-${String(p2).padStart(2, '0')}`;
+    }
+    if (dmyValid && !mdyValid) {
+      return `${y}-${String(p2).padStart(2, '0')}-${String(p1).padStart(2, '0')}`;
+    }
+    if (mdyValid && dmyValid) {
+      // Default to MM/DD/YYYY when ambiguous
+      return `${y}-${String(p1).padStart(2, '0')}-${String(p2).padStart(2, '0')}`;
+    }
+    return null;
   }
 
   const d = new Date(value);
   if (!isNaN(d.getTime())) {
-    return d.toISOString().split('T')[0];
+    return formatDateYMD(d);
   }
   return null;
+}
+
+/**
+ * Neutralizes CSV formula injection (OWASP CSV Injection) on untrusted string cells
+ * while preserving numeric values (including negative numbers like -45.50).
+ */
+export function sanitizeCsvCell(value: unknown): unknown {
+  if (typeof value !== 'string') return value ?? '';
+  const trimmed = value.trim();
+  if (!trimmed) return value;
+  // Do not alter strings that are strictly numeric (e.g. "-45.50" or "+12.3")
+  if (/^[+-]?\d+(?:\.\d+)?$/.test(trimmed)) return value;
+  if (/^[=+\-@\t\r]/.test(value)) {
+    return `'${value}`;
+  }
+  return value;
 }
 
 export function exportToCSV(data: Record<string, unknown>[], columns: string[], filename: string): void {
   const rows = data.map(row => {
     const out: Record<string, unknown> = {};
-    for (const col of columns) out[col] = row[col] ?? '';
+    for (const col of columns) out[col] = sanitizeCsvCell(row[col]);
     return out;
   });
   const csv = Papa.unparse(rows, { columns });

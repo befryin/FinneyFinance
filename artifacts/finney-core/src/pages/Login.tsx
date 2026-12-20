@@ -29,7 +29,7 @@ export default function Login() {
         method: "POST",
         body: JSON.stringify({ username, password }),
       });
-      login(res.token, res.user);
+      login(res.user);
       setLocation("/");
     } catch (err: any) {
       setError(err.message || `Failed to ${isRegistering ? "register" : "login"}`);

@@ -232,7 +232,8 @@ function SecurityLookupPopover({
               <Badge variant="outline" className="text-[9px] font-mono px-1 py-0 h-4">
                 {currency}
               </Badge>
-              <Badge className="text-[9px] px-1 py-0 h-4 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30">
+              <Badge className="text-[9px] px-1 py-0 h-4 gap-0.5 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30">
+                <TrendingUp className="h-2.5 w-2.5" aria-hidden="true" />
                 BUY
               </Badge>
             </div>
@@ -765,6 +766,68 @@ export default function AllocationMatrixTab({
         salePrice: isNaN(parsed) ? 0 : Math.max(0, parsed),
       },
     }));
+  };
+
+  // =========================================================================
+  // BUY MODELING FROM EXISTING HOLDING ROW
+  // =========================================================================
+  const activateBuyForHolding = (row: HoldingMatrixRow) => {
+    const existingBuy = buyModels.find(
+      (b) =>
+        b.symbol.trim().length > 0 &&
+        b.accountId === row.accountId &&
+        ((row.securityId && b.securityId === row.securityId) ||
+          b.symbol.toUpperCase() === row.symbol.toUpperCase()),
+    );
+
+    let focusRowId = existingBuy?.id;
+
+    if (existingBuy) {
+      if (!existingBuy.included) {
+        updateBuyRowField(existingBuy.id, 'included', true);
+      }
+    } else {
+      const initialWeights: Record<string, number> = {};
+      for (const [catId, pct] of Object.entries(row.categoryWeights)) {
+        if (pct > 0) initialWeights[catId] = Number(pct.toFixed(1));
+      }
+
+      const firstBlank = buyModels.find((b) => !b.symbol.trim());
+      const targetId = firstBlank ? firstBlank.id : crypto.randomUUID();
+      focusRowId = targetId;
+
+      const populated: BuyModelInput = {
+        id: targetId,
+        accountId: row.accountId,
+        securityId: row.securityId,
+        symbol: row.symbol,
+        name: row.name,
+        currency: row.securityCurrency || homeCurrency,
+        price: Number(row.unitPrice.toFixed(4)),
+        shares: 0,
+        amount: 0,
+        included: true,
+        customWeights: initialWeights,
+      };
+
+      setBuyModels((prev) => {
+        const hasTarget = prev.some((r) => r.id === targetId);
+        const updated = hasTarget
+          ? prev.map((r) => (r.id === targetId ? populated : r))
+          : [...prev, populated];
+        return ensureTrailingBlankRow(updated);
+      });
+    }
+
+    if (focusRowId) {
+      const idToFocus = focusRowId;
+      requestAnimationFrame(() => {
+        const el = document.getElementById(`buy-row-${idToFocus}`);
+        el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        const input = el?.querySelector<HTMLInputElement>('input[data-buy-shares="true"]');
+        input?.focus();
+      });
+    }
   };
 
   // =========================================================================
@@ -1452,12 +1515,29 @@ export default function AllocationMatrixTab({
 
   const { summary } = matrix;
 
+  // Show the inline Model Sale / Buy input column once any sale is toggled on or any buy row has a security
+  const hasActiveTradeColumn = useMemo(
+    () =>
+      Object.values(sellModels).some((s) => s.enabled) ||
+      buyModels.some((b) => b.symbol.trim().length > 0),
+    [sellModels, buyModels],
+  );
+  const totalTableColumns = (hasActiveTradeColumn ? 5 : 4) + visibleCategories.length;
+
   // Render helper for a holding row (reused across Flat, By Account, and By Holding grouping modes)
   const renderHoldingRow = (row: HoldingMatrixRow) => {
     const sec = securityMap.get(row.securityId);
     const isSold = row.sellStatus !== 'none';
     const isFullSell = row.sellStatus === 'full';
     const isRefreshing = refreshingSecId === row.securityId;
+    const hasActiveBuy = buyModels.some(
+      (b) =>
+        b.symbol.trim().length > 0 &&
+        b.included &&
+        b.accountId === row.accountId &&
+        ((row.securityId && b.securityId === row.securityId) ||
+          b.symbol.toUpperCase() === row.symbol.toUpperCase()),
+    );
 
     return (
       <tr
@@ -1468,7 +1548,9 @@ export default function AllocationMatrixTab({
             ? 'bg-rose-500/[0.06] dark:bg-rose-500/[0.09]'
             : isSold
               ? 'bg-amber-500/[0.05] dark:bg-amber-500/[0.08]'
-              : 'hover:bg-muted/30',
+              : hasActiveBuy
+                ? 'bg-emerald-500/[0.04] dark:bg-emerald-500/[0.07]'
+                : 'hover:bg-muted/30',
         )}
       >
         {/* Sticky Account Column */}
@@ -1480,7 +1562,9 @@ export default function AllocationMatrixTab({
               ? 'bg-rose-50/95 dark:bg-rose-950/80'
               : isSold
                 ? 'bg-amber-50/95 dark:bg-amber-950/80'
-                : 'bg-card/95 backdrop-blur-xs',
+                : hasActiveBuy
+                  ? 'bg-emerald-50/95 dark:bg-emerald-950/80'
+                  : 'bg-card/95 backdrop-blur-xs',
           )}
         >
           <div className="font-semibold text-xs text-foreground truncate" title={row.accountName}>
@@ -1497,7 +1581,7 @@ export default function AllocationMatrixTab({
         </th>
 
         {/* Holding Column */}
-        <td className="px-3 py-2.5 align-top border-r border-border/30 min-w-[185px] max-w-[230px]">
+        <td className="px-3 py-2.5 align-top border-r border-border/30 min-w-[215px] max-w-[260px]">
           <div className="flex items-center justify-between gap-1">
             <div className="flex items-center gap-1.5 min-w-0">
               <span
@@ -1521,31 +1605,106 @@ export default function AllocationMatrixTab({
               )}
             </div>
             <div className="flex items-center gap-0.5 shrink-0">
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                className="h-6 w-6 text-muted-foreground hover:text-foreground"
-                onClick={() => openAllocationEditorForHolding(row)}
-                title={`Edit asset allocations for ${row.symbol}`}
-                aria-label={`Edit asset allocations for ${row.symbol}`}
-              >
-                <Pencil className="h-3 w-3" />
-              </Button>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="h-6 w-6 text-muted-foreground hover:text-foreground"
+                    onClick={() => openAllocationEditorForHolding(row)}
+                    aria-label={`Edit asset allocations for ${row.symbol}`}
+                  >
+                    <Pencil className="h-3 w-3" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="top" className="text-xs">
+                  Edit asset allocations for {row.symbol}
+                </TooltipContent>
+              </Tooltip>
+
               {sec && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  className="h-6 w-6 text-muted-foreground hover:text-foreground"
-                  onClick={() => handleRefreshYahoo(sec.id, sec.symbol)}
-                  disabled={isRefreshing}
-                  title={`Refresh Yahoo Finance allocations for ${row.symbol}`}
-                  aria-label={`Refresh Yahoo Finance allocations for ${row.symbol}`}
-                >
-                  <RefreshCw className={cn('h-3 w-3', isRefreshing && 'animate-spin text-primary')} />
-                </Button>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="h-6 w-6 text-muted-foreground hover:text-foreground"
+                      onClick={() => handleRefreshYahoo(sec.id, sec.symbol)}
+                      disabled={isRefreshing}
+                      aria-label={`Refresh Yahoo Finance allocations for ${row.symbol}`}
+                    >
+                      <RefreshCw
+                        className={cn('h-3 w-3', isRefreshing && 'animate-spin text-primary')}
+                      />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent side="top" className="text-xs">
+                    Refresh Yahoo Finance allocations
+                  </TooltipContent>
+                </Tooltip>
               )}
+
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-pressed={row.sellEnabled}
+                    className={cn(
+                      'h-6 w-6 transition-colors',
+                      row.sellEnabled
+                        ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300 ring-1 ring-rose-500/40 hover:bg-rose-500/25 hover:text-rose-800 dark:hover:text-rose-200'
+                        : 'text-rose-600/80 dark:text-rose-400/80 hover:bg-rose-500/15 hover:text-rose-700 dark:hover:text-rose-300',
+                    )}
+                    onClick={() =>
+                      row.sellEnabled
+                        ? cancelSellForHolding(row.holdingId)
+                        : activateSellForHolding(row)
+                    }
+                    aria-label={
+                      row.sellEnabled
+                        ? `Cancel modeled sale for ${row.symbol}`
+                        : `Model sale for ${row.symbol}`
+                    }
+                  >
+                    <TrendingDown className="h-3.5 w-3.5" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="top" className="text-xs">
+                  {row.sellEnabled ? `Cancel modeled sale (${row.symbol})` : `Model Sale (${row.symbol})`}
+                </TooltipContent>
+              </Tooltip>
+
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-pressed={hasActiveBuy}
+                    className={cn(
+                      'h-6 w-6 transition-colors',
+                      hasActiveBuy
+                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 ring-1 ring-emerald-500/40 hover:bg-emerald-500/25 hover:text-emerald-800 dark:hover:text-emerald-200'
+                        : 'text-emerald-600/80 dark:text-emerald-400/80 hover:bg-emerald-500/15 hover:text-emerald-700 dark:hover:text-emerald-300',
+                    )}
+                    onClick={() => activateBuyForHolding(row)}
+                    aria-label={
+                      hasActiveBuy
+                        ? `View modeled buy for ${row.symbol}`
+                        : `Model buy for ${row.symbol}`
+                    }
+                  >
+                    <TrendingUp className="h-3.5 w-3.5" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="top" className="text-xs">
+                  {hasActiveBuy ? `Jump to modeled buy (${row.symbol})` : `Model Buy (${row.symbol})`}
+                </TooltipContent>
+              </Tooltip>
             </div>
           </div>
           <p className="text-[10px] text-muted-foreground truncate" title={row.name}>
@@ -1592,129 +1751,123 @@ export default function AllocationMatrixTab({
           )}
         </td>
 
-        {/* Model Sale Column */}
-        <td className="px-2.5 py-2 align-top border-r border-border/40 min-w-[210px]">
-          {!row.sellEnabled ? (
-            <div className="flex items-center justify-center pt-1">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => activateSellForHolding(row)}
-                className="h-7 text-[11px] px-2.5 gap-1 border-rose-500/30 text-rose-700 dark:text-rose-400 hover:bg-rose-500/10 hover:text-rose-700"
-              >
-                <TrendingDown className="h-3 w-3" />
-                Model Sale
-              </Button>
-            </div>
-          ) : (
-            <div className="space-y-1.5 bg-background/80 p-2 rounded-lg border border-rose-500/30">
-              <div className="flex items-center justify-between gap-1">
-                <Badge
-                  variant="destructive"
-                  className={cn(
-                    'text-[9px] px-1.5 py-0 h-4 uppercase tracking-wider font-bold',
-                    row.sellStatus === 'partial' &&
-                      'bg-amber-500/20 text-amber-800 dark:text-amber-300 border-amber-500/40 hover:bg-amber-500/25',
-                  )}
-                >
-                  {row.sellStatus === 'full'
-                    ? 'Full Sale (100%)'
-                    : row.sellStatus === 'partial'
-                      ? `Partial (${((row.sharesToSell / row.currentShares) * 100).toFixed(0)}%)`
-                      : '0 Shares'}
-                </Badge>
-                <button
-                  type="button"
-                  onClick={() => cancelSellForHolding(row.holdingId)}
-                  className="text-muted-foreground hover:text-foreground p-0.5 rounded"
-                  title="Cancel modeled sale"
-                  aria-label={`Cancel modeled sale for ${row.symbol}`}
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
+        {/* Model Sale Column (shown when any trade is active) */}
+        {hasActiveTradeColumn && (
+          <td className="px-2.5 py-2 align-top border-r border-border/40 min-w-[215px]">
+            {!row.sellEnabled ? (
+              <div className="flex items-center justify-center pt-1.5 text-muted-foreground/35 text-xs select-none">
+                —
               </div>
-
-              {/* Shares & Price inputs */}
-              <div className="grid grid-cols-2 gap-1.5">
-                <div>
-                  <label className="text-[9px] text-muted-foreground block mb-0.5">
-                    Sell Shares (max {formatShares(row.currentShares)})
-                  </label>
-                  <Input
-                    type="number"
-                    min="0"
-                    max={row.currentShares}
-                    step="any"
-                    placeholder="0"
-                    value={row.sharesToSell === 0 ? '' : row.sharesToSell}
-                    onChange={(e) => updateSellShares(row, e.target.value)}
-                    className="h-6 text-[11px] px-1.5 num font-semibold"
-                    aria-label={`Shares to sell for ${row.symbol} in ${row.accountName}`}
-                  />
-                </div>
-                <div>
-                  <label className="text-[9px] text-muted-foreground block mb-0.5">
-                    Price ({row.priceCurrency})
-                  </label>
-                  <Input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    placeholder="0"
-                    value={row.effectiveSalePrice === 0 ? '' : row.effectiveSalePrice}
-                    onChange={(e) => updateSellPrice(row, e.target.value)}
-                    className="h-6 text-[11px] px-1.5 num"
-                    aria-label={`Sale price for ${row.symbol}`}
-                  />
-                </div>
-              </div>
-
-              {/* Quick partial / full chips */}
-              <div className="flex items-center gap-1 flex-wrap">
-                {[
-                  { label: '25%', frac: 0.25 },
-                  { label: '50%', frac: 0.5 },
-                  { label: '75%', frac: 0.75 },
-                  { label: 'Full', frac: 1 },
-                ].map((btn) => (
-                  <button
-                    key={btn.label}
-                    type="button"
-                    onClick={() => setSellFraction(row, btn.frac)}
-                    className="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-muted hover:bg-muted/80 text-muted-foreground hover:text-foreground transition-colors"
+            ) : (
+              <div className="space-y-1.5 bg-background/80 p-2 rounded-lg border border-rose-500/35">
+                <div className="flex items-center justify-between gap-1">
+                  <Badge
+                    variant="destructive"
+                    className={cn(
+                      'text-[9px] px-1.5 py-0 h-4 gap-0.5 uppercase tracking-wider font-bold',
+                      row.sellStatus === 'partial' &&
+                        'bg-amber-500/20 text-amber-800 dark:text-amber-300 border-amber-500/40 hover:bg-amber-500/25',
+                    )}
                   >
-                    {btn.label}
+                    <TrendingDown className="h-2.5 w-2.5" aria-hidden="true" />
+                    {row.sellStatus === 'full'
+                      ? 'Full Sale (100%)'
+                      : row.sellStatus === 'partial'
+                        ? `Partial Sale (${((row.sharesToSell / row.currentShares) * 100).toFixed(0)}%)`
+                        : 'Sale (0 sh)'}
+                  </Badge>
+                  <button
+                    type="button"
+                    onClick={() => cancelSellForHolding(row.holdingId)}
+                    className="text-muted-foreground hover:text-foreground p-0.5 rounded"
+                    title="Cancel modeled sale"
+                    aria-label={`Cancel modeled sale for ${row.symbol}`}
+                  >
+                    <X className="h-3.5 w-3.5" />
                   </button>
-                ))}
-                <span className="ml-auto text-[10px] font-bold num text-rose-600 dark:text-rose-400">
-                  +{formatCurrency(row.sellProceedsHome, homeCurrency)}
-                </span>
-              </div>
+                </div>
 
-              {/* Taxable Capital Gain / Loss Alert for Non-Registered accounts */}
-              {row.isTaxable && row.sellStatus !== 'none' && Math.abs(row.estimatedGainLossHome) > 0.5 && (
-                <div
-                  className={cn(
-                    'flex items-center gap-1 text-[9px] font-semibold px-1.5 py-0.5 rounded border',
-                    row.estimatedGainLossHome > 0
-                      ? 'bg-amber-500/10 border-amber-500/30 text-amber-700 dark:text-amber-300'
-                      : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300',
-                  )}
-                >
-                  <AlertTriangle className="h-2.5 w-2.5 shrink-0" />
-                  <span className="truncate">
-                    Taxable est. {row.estimatedGainLossHome > 0 ? 'gain' : 'loss'}:{' '}
-                    <span className="num">
-                      {row.estimatedGainLossHome > 0 ? '+' : ''}
-                      {formatCurrency(row.estimatedGainLossHome, homeCurrency)}
-                    </span>
+                {/* Shares & Price inputs */}
+                <div className="grid grid-cols-2 gap-1.5">
+                  <div>
+                    <label className="text-[9px] text-muted-foreground block mb-0.5">
+                      Sell Shares (max {formatShares(row.currentShares)})
+                    </label>
+                    <Input
+                      type="number"
+                      min="0"
+                      max={row.currentShares}
+                      step="any"
+                      placeholder="0"
+                      value={row.sharesToSell === 0 ? '' : row.sharesToSell}
+                      onChange={(e) => updateSellShares(row, e.target.value)}
+                      className="h-6 text-[11px] px-1.5 num font-semibold"
+                      aria-label={`Shares to sell for ${row.symbol} in ${row.accountName}`}
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[9px] text-muted-foreground block mb-0.5">
+                      Price ({row.priceCurrency})
+                    </label>
+                    <Input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      placeholder="0"
+                      value={row.effectiveSalePrice === 0 ? '' : row.effectiveSalePrice}
+                      onChange={(e) => updateSellPrice(row, e.target.value)}
+                      className="h-6 text-[11px] px-1.5 num"
+                      aria-label={`Sale price for ${row.symbol}`}
+                    />
+                  </div>
+                </div>
+
+                {/* Quick partial / full chips */}
+                <div className="flex items-center gap-1 flex-wrap">
+                  {[
+                    { label: '25%', frac: 0.25 },
+                    { label: '50%', frac: 0.5 },
+                    { label: '75%', frac: 0.75 },
+                    { label: 'Full', frac: 1 },
+                  ].map((btn) => (
+                    <button
+                      key={btn.label}
+                      type="button"
+                      onClick={() => setSellFraction(row, btn.frac)}
+                      className="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-muted hover:bg-muted/80 text-muted-foreground hover:text-foreground transition-colors"
+                    >
+                      {btn.label}
+                    </button>
+                  ))}
+                  <span className="ml-auto text-[10px] font-bold num text-rose-600 dark:text-rose-400">
+                    +{formatCurrency(row.sellProceedsHome, homeCurrency)}
                   </span>
                 </div>
-              )}
-            </div>
-          )}
-        </td>
+
+                {/* Taxable Capital Gain / Loss Alert for Non-Registered accounts */}
+                {row.isTaxable && row.sellStatus !== 'none' && Math.abs(row.estimatedGainLossHome) > 0.5 && (
+                  <div
+                    className={cn(
+                      'flex items-center gap-1 text-[9px] font-semibold px-1.5 py-0.5 rounded border',
+                      row.estimatedGainLossHome > 0
+                        ? 'bg-amber-500/10 border-amber-500/30 text-amber-700 dark:text-amber-300'
+                        : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300',
+                    )}
+                  >
+                    <AlertTriangle className="h-2.5 w-2.5 shrink-0" />
+                    <span className="truncate">
+                      Taxable est. {row.estimatedGainLossHome > 0 ? 'gain' : 'loss'}:{' '}
+                      <span className="num">
+                        {row.estimatedGainLossHome > 0 ? '+' : ''}
+                        {formatCurrency(row.estimatedGainLossHome, homeCurrency)}
+                      </span>
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+          </td>
+        )}
 
         {/* Dynamic Asset Category Columns */}
         {visibleCategories.map((cat) => {
@@ -2061,7 +2214,7 @@ export default function AllocationMatrixTab({
                       )}
                     </>
                   ) : (
-                    'Click "Model Sale" on any row'
+                    'Click red sell icon on any holding'
                   )}
                 </p>
               </div>
@@ -2085,7 +2238,7 @@ export default function AllocationMatrixTab({
                 <p className="text-[11px] text-muted-foreground mt-0.5">
                   {summary.activeBuyCount > 0
                     ? `${summary.activeBuyCount} active modeled ${summary.activeBuyCount === 1 ? 'buy' : 'buys'}`
-                    : 'Use blank rows below to add buys'}
+                    : 'Click green buy icon or use blank rows'}
                 </p>
               </div>
               <div className="p-2.5 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 shrink-0">
@@ -2220,7 +2373,7 @@ export default function AllocationMatrixTab({
                     <th
                       scope="col"
                       aria-sort={sortKey === 'holding' ? sortDir : undefined}
-                      className="border-b border-r border-border/50 p-0 min-w-[185px]"
+                      className="border-b border-r border-border/50 p-0 min-w-[215px]"
                     >
                       <button
                         type="button"
@@ -2266,13 +2419,25 @@ export default function AllocationMatrixTab({
                       </button>
                     </th>
 
-                    {/* Model Trade Header (non-sortable) */}
-                    <th
-                      scope="col"
-                      className="px-3 py-3 text-center border-b border-r border-border/60 min-w-[210px]"
-                    >
-                      Model Sale / Buy
-                    </th>
+                    {/* Model Trade Header (shown when any sale or buy is active) */}
+                    {hasActiveTradeColumn && (
+                      <th
+                        scope="col"
+                        className="px-3 py-3 text-center border-b border-r border-border/60 min-w-[215px]"
+                      >
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="inline-flex items-center gap-0.5 text-rose-600 dark:text-rose-400">
+                            <TrendingDown className="h-3 w-3" aria-hidden="true" />
+                            Sale
+                          </span>
+                          <span className="text-muted-foreground/60">/</span>
+                          <span className="inline-flex items-center gap-0.5 text-emerald-600 dark:text-emerald-400">
+                            <TrendingUp className="h-3 w-3" aria-hidden="true" />
+                            Buy
+                          </span>
+                        </span>
+                      </th>
+                    )}
 
                     {/* Dynamic Applicable Asset Category Headers */}
                     {visibleCategories.map((cat) => {
@@ -2332,7 +2497,7 @@ export default function AllocationMatrixTab({
                   {sortedHoldingRows.length === 0 ? (
                     <tr>
                       <td
-                        colSpan={5 + visibleCategories.length}
+                        colSpan={totalTableColumns}
                         className="px-6 py-8 text-center text-muted-foreground text-xs"
                       >
                         No holdings match the current portfolio &amp; account filter. Adjust filters
@@ -2377,10 +2542,12 @@ export default function AllocationMatrixTab({
                               % of filtered
                             </div>
                           </td>
-                          <td className="px-3 py-2 text-center text-[10px] text-muted-foreground border-r border-border/40">
-                            {group.rows.length}{' '}
-                            {group.rows.length === 1 ? 'position' : 'positions'}
-                          </td>
+                          {hasActiveTradeColumn && (
+                            <td className="px-3 py-2 text-center text-[10px] text-muted-foreground border-r border-border/40">
+                              {group.rows.length}{' '}
+                              {group.rows.length === 1 ? 'position' : 'positions'}
+                            </td>
+                          )}
                           {visibleCategories.map((cat) => {
                             const pct = summary.hasActiveTrades
                               ? group.modeledCatPcts[cat.id] || 0
@@ -2434,7 +2601,7 @@ export default function AllocationMatrixTab({
                       <>
                         <tr className="bg-slate-500/10 border-y border-border/60">
                           <td
-                            colSpan={5 + visibleCategories.length}
+                            colSpan={totalTableColumns}
                             className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground"
                           >
                             Account Cash &amp; Retained Sale Proceeds
@@ -2482,23 +2649,25 @@ export default function AllocationMatrixTab({
                                   </div>
                                 )}
                               </td>
-                              <td className="px-3 py-2 text-center text-[10px] text-muted-foreground border-r border-border/40">
-                                {cr.newCashRequiredHome > 0.01 ? (
-                                  <Badge
-                                    variant="outline"
-                                    className="text-[9px] text-violet-600 dark:text-violet-400 border-violet-500/30"
-                                  >
-                                    +{formatCurrency(cr.newCashRequiredHome, homeCurrency)} new cash
-                                  </Badge>
-                                ) : cr.sellProceedsHome > 0.01 ? (
-                                  <span>
-                                    Includes +{formatCurrency(cr.sellProceedsHome, homeCurrency)}{' '}
-                                    proceeds
-                                  </span>
-                                ) : (
-                                  'Cash reserve'
-                                )}
-                              </td>
+                              {hasActiveTradeColumn && (
+                                <td className="px-3 py-2 text-center text-[10px] text-muted-foreground border-r border-border/40">
+                                  {cr.newCashRequiredHome > 0.01 ? (
+                                    <Badge
+                                      variant="outline"
+                                      className="text-[9px] text-violet-600 dark:text-violet-400 border-violet-500/30"
+                                    >
+                                      +{formatCurrency(cr.newCashRequiredHome, homeCurrency)} new cash
+                                    </Badge>
+                                  ) : cr.sellProceedsHome > 0.01 ? (
+                                    <span>
+                                      Includes +{formatCurrency(cr.sellProceedsHome, homeCurrency)}{' '}
+                                      proceeds
+                                    </span>
+                                  ) : (
+                                    'Cash reserve'
+                                  )}
+                                </td>
+                              )}
                               {visibleCategories.map((cat) => (
                                 <td
                                   key={cat.id}
@@ -2534,7 +2703,7 @@ export default function AllocationMatrixTab({
                   {/* ======================================================== */}
                   <tr className="bg-emerald-500/[0.08] dark:bg-emerald-500/[0.12] border-y border-emerald-500/30">
                     <td
-                      colSpan={5 + visibleCategories.length}
+                      colSpan={totalTableColumns}
                       className="px-3 py-2"
                     >
                       <div className="flex items-center justify-between flex-wrap gap-2">
@@ -2572,6 +2741,7 @@ export default function AllocationMatrixTab({
                     return (
                       <tr
                         key={bm.id}
+                        id={`buy-row-${bm.id}`}
                         className={cn(
                           'border-b border-border/50 transition-colors',
                           isBlank
@@ -2613,7 +2783,7 @@ export default function AllocationMatrixTab({
                         </th>
 
                         {/* Security Lookup / Add Column */}
-                        <td className="px-2.5 py-2 align-top border-r border-border/30 min-w-[185px]">
+                        <td className="px-2.5 py-2 align-top border-r border-border/30 min-w-[215px]">
                           <div className="flex items-start gap-1">
                             <div className="flex-1 min-w-0">
                               <SecurityLookupPopover
@@ -2699,94 +2869,112 @@ export default function AllocationMatrixTab({
                         </td>
 
                         {/* Buy Inputs: Price / Shares / Amount + Deploy Proceeds */}
-                        <td className="px-2.5 py-2 align-top border-r border-border/40 min-w-[210px]">
-                          {isBlank ? (
-                            <div className="text-[10px] text-muted-foreground/60 text-center py-1.5">
-                              Select a security to model a buy
-                            </div>
-                          ) : (
-                            <div className="space-y-1.5">
-                              <div className="grid grid-cols-3 gap-1">
-                                <div>
-                                  <label className="text-[9px] text-muted-foreground block mb-0.5">
-                                    Price ({bm.currency})
-                                  </label>
-                                  <Input
-                                    type="number"
-                                    min="0"
-                                    step="0.01"
-                                    value={bm.price || ''}
-                                    onChange={(e) =>
-                                      updateBuyRowField(bm.id, 'price', e.target.value)
-                                    }
-                                    className="h-6 text-[11px] px-1.5 num"
-                                    aria-label={`Unit price for ${bm.symbol}`}
-                                  />
-                                </div>
-                                <div>
-                                  <label className="text-[9px] text-muted-foreground block mb-0.5">
-                                    Shares
-                                  </label>
-                                  <Input
-                                    type="number"
-                                    min="0"
-                                    step="any"
-                                    value={bm.shares || ''}
-                                    onChange={(e) =>
-                                      updateBuyRowField(bm.id, 'shares', e.target.value)
-                                    }
-                                    className="h-6 text-[11px] px-1.5 num font-semibold"
-                                    aria-label={`Shares to buy for ${bm.symbol}`}
-                                  />
-                                </div>
-                                <div>
-                                  <label className="text-[9px] text-muted-foreground block mb-0.5">
-                                    Amount ({bm.currency})
-                                  </label>
-                                  <Input
-                                    type="number"
-                                    min="0"
-                                    step="100"
-                                    value={bm.amount || ''}
-                                    onChange={(e) =>
-                                      updateBuyRowField(bm.id, 'amount', e.target.value)
-                                    }
-                                    className="h-6 text-[11px] px-1.5 num font-semibold"
-                                    aria-label={`Dollar amount to buy for ${bm.symbol}`}
-                                  />
-                                </div>
+                        {hasActiveTradeColumn && (
+                          <td className="px-2.5 py-2 align-top border-r border-border/40 min-w-[215px]">
+                            {isBlank ? (
+                              <div className="text-[10px] text-muted-foreground/60 text-center py-1.5">
+                                Select a security to model a buy
                               </div>
+                            ) : (
+                              <div className="space-y-1.5 bg-background/80 p-2 rounded-lg border border-emerald-500/35">
+                                <div className="flex items-center justify-between gap-1">
+                                  <Badge className="text-[9px] px-1.5 py-0 h-4 gap-0.5 uppercase tracking-wider font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/20">
+                                    <TrendingUp className="h-2.5 w-2.5" aria-hidden="true" />
+                                    Buy
+                                  </Badge>
+                                  <button
+                                    type="button"
+                                    onClick={() => clearOrRemoveBuyRow(bm.id)}
+                                    className="text-muted-foreground hover:text-destructive p-0.5 rounded"
+                                    title="Remove modeled buy"
+                                    aria-label={`Remove modeled buy for ${bm.symbol}`}
+                                  >
+                                    <X className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+                                <div className="grid grid-cols-3 gap-1">
+                                  <div>
+                                    <label className="text-[9px] text-muted-foreground block mb-0.5">
+                                      Price ({bm.currency})
+                                    </label>
+                                    <Input
+                                      type="number"
+                                      min="0"
+                                      step="0.01"
+                                      value={bm.price || ''}
+                                      onChange={(e) =>
+                                        updateBuyRowField(bm.id, 'price', e.target.value)
+                                      }
+                                      className="h-6 text-[11px] px-1.5 num"
+                                      aria-label={`Unit price for ${bm.symbol}`}
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="text-[9px] text-muted-foreground block mb-0.5">
+                                      Shares
+                                    </label>
+                                    <Input
+                                      type="number"
+                                      min="0"
+                                      step="any"
+                                      data-buy-shares="true"
+                                      value={bm.shares || ''}
+                                      onChange={(e) =>
+                                        updateBuyRowField(bm.id, 'shares', e.target.value)
+                                      }
+                                      className="h-6 text-[11px] px-1.5 num font-semibold"
+                                      aria-label={`Shares to buy for ${bm.symbol}`}
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="text-[9px] text-muted-foreground block mb-0.5">
+                                      Amount ({bm.currency})
+                                    </label>
+                                    <Input
+                                      type="number"
+                                      min="0"
+                                      step="100"
+                                      value={bm.amount || ''}
+                                      onChange={(e) =>
+                                        updateBuyRowField(bm.id, 'amount', e.target.value)
+                                      }
+                                      className="h-6 text-[11px] px-1.5 num font-semibold"
+                                      aria-label={`Dollar amount to buy for ${bm.symbol}`}
+                                    />
+                                  </div>
+                                </div>
 
-                              {/* Quick-fill helpers: Deploy Uninvested Proceeds + Quick amounts */}
-                              <div className="flex items-center gap-1 flex-wrap">
-                                {summary.uninvestedProceedsHome > 0.01 && (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      deployProceedsToBuyRow(bm.id, summary.uninvestedProceedsHome)
-                                    }
-                                    className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 transition-colors"
-                                  >
-                                    Deploy Proceeds (
-                                    {formatCurrency(summary.uninvestedProceedsHome, homeCurrency)})
-                                  </button>
-                                )}
-                                {[1000, 5000, 10000].map((preset) => (
-                                  <button
-                                    key={preset}
-                                    type="button"
-                                    onClick={() =>
-                                      updateBuyRowField(bm.id, 'amount', String(preset))
-                                    }
-                                    className="text-[9px] font-medium px-1.5 py-0.5 rounded bg-muted hover:bg-muted/80 text-muted-foreground hover:text-foreground"
-                                  >
-                                    ${preset / 1000}k
-                                  </button>
-                                ))}
+                                {/* Quick-fill helpers: Deploy Uninvested Proceeds + Quick amounts */}
+                                <div className="flex items-center gap-1 flex-wrap">
+                                  {summary.uninvestedProceedsHome > 0.01 && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        deployProceedsToBuyRow(bm.id, summary.uninvestedProceedsHome)
+                                      }
+                                      className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 transition-colors"
+                                    >
+                                      Deploy Proceeds (
+                                      {formatCurrency(summary.uninvestedProceedsHome, homeCurrency)})
+                                    </button>
+                                  )}
+                                  {[1000, 5000, 10000].map((preset) => (
+                                    <button
+                                      key={preset}
+                                      type="button"
+                                      onClick={() =>
+                                        updateBuyRowField(bm.id, 'amount', String(preset))
+                                      }
+                                      className="text-[9px] font-medium px-1.5 py-0.5 rounded bg-muted hover:bg-muted/80 text-muted-foreground hover:text-foreground"
+                                    >
+                                      ${preset / 1000}k
+                                    </button>
+                                  ))}
+                                </div>
                               </div>
-                            </div>
-                          )}
-                        </td>
+                            )}
+                          </td>
+                        )}
 
                         {/* Inline Editable Asset Category % Cells for Buy Row */}
                         {visibleCategories.map((cat) => {
@@ -2887,9 +3075,11 @@ export default function AllocationMatrixTab({
                       {formatCurrency(summary.currentTotalHome, homeCurrency)}
                       <div className="text-[10px] font-normal text-muted-foreground">100.0%</div>
                     </td>
-                    <td className="px-3 py-2.5 text-center text-[10px] text-muted-foreground border-r border-border/50">
-                      Baseline
-                    </td>
+                    {hasActiveTradeColumn && (
+                      <td className="px-3 py-2.5 text-center text-[10px] text-muted-foreground border-r border-border/50">
+                        Baseline
+                      </td>
+                    )}
                     {visibleCategories.map((cat) => {
                       const ct = matrix.categoryTotals.find((c) => c.categoryId === cat.id);
                       const curPct = ct?.currentPct || 0;
@@ -2928,15 +3118,17 @@ export default function AllocationMatrixTab({
                           {formatCurrency(summary.deltaTotalHome, homeCurrency)}
                         </div>
                       </td>
-                      <td className="px-3 py-2.5 text-center text-[10px] border-r border-violet-500/20 whitespace-nowrap">
-                        <span className="text-rose-600 dark:text-rose-400 num font-semibold">
-                          -{formatCurrency(summary.totalSellProceedsHome, homeCurrency)}
-                        </span>
-                        <span className="mx-1 text-muted-foreground">/</span>
-                        <span className="text-emerald-600 dark:text-emerald-400 num font-semibold">
-                          +{formatCurrency(summary.totalBuyCostHome, homeCurrency)}
-                        </span>
-                      </td>
+                      {hasActiveTradeColumn && (
+                        <td className="px-3 py-2.5 text-center text-[10px] border-r border-violet-500/20 whitespace-nowrap">
+                          <span className="text-rose-600 dark:text-rose-400 num font-semibold">
+                            -{formatCurrency(summary.totalSellProceedsHome, homeCurrency)}
+                          </span>
+                          <span className="mx-1 text-muted-foreground">/</span>
+                          <span className="text-emerald-600 dark:text-emerald-400 num font-semibold">
+                            +{formatCurrency(summary.totalBuyCostHome, homeCurrency)}
+                          </span>
+                        </td>
+                      )}
                       {visibleCategories.map((cat) => {
                         const ct = matrix.categoryTotals.find((c) => c.categoryId === cat.id);
                         const modPct = ct?.modeledPct || 0;

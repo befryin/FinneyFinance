@@ -44,7 +44,8 @@ export function UserAdminSettings() {
   const toggleSelectPortfolio = (pId: string) => {
     setSelectedPortfolios(prev => {
       const next = new Set(prev);
-      next.has(pId) ? next.delete(pId) : next.add(pId);
+      if (next.has(pId)) next.delete(pId);
+      else next.add(pId);
       return next;
     });
   };
@@ -52,7 +53,8 @@ export function UserAdminSettings() {
   const toggleSelectAccount = (aId: string) => {
     setSelectedAccounts(prev => {
       const next = new Set(prev);
-      next.has(aId) ? next.delete(aId) : next.add(aId);
+      if (next.has(aId)) next.delete(aId);
+      else next.add(aId);
       return next;
     });
   };

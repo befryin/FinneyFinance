@@ -840,7 +840,7 @@ export default function Ledger() {
             acc?.currency || "CAD",
           );
 
-          let categoryNames: string[] = [];
+          const categoryNames: string[] = [];
           if (t.transferAccountId) {
             categoryNames.push("transfer");
             const targetAcc = accMap.get(t.transferAccountId);
@@ -888,7 +888,7 @@ export default function Ledger() {
       } else {
         const lowerSearch = searchTerm.toLowerCase();
         res = res.filter((t) => {
-          let categoryNames: string[] = [];
+          const categoryNames: string[] = [];
           if (t.transferAccountId) {
             categoryNames.push("transfer");
             const targetAcc = accMap.get(t.transferAccountId);

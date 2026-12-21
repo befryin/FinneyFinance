@@ -59,7 +59,7 @@ export async function parseFile(file: File): Promise<ParseFileResult> {
           isNegative = true;
           amountStr = amountStr.substring(1);
         }
-        let parsedAmt = (parseFloat(amountStr) || 0) * (isNegative ? -1 : 1);
+        const parsedAmt = (parseFloat(amountStr) || 0) * (isNegative ? -1 : 1);
         current.amount = parsedAmt;
       } else if (type === 'P') {
         current.payee = val;

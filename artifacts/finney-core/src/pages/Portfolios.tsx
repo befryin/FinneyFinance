@@ -230,7 +230,8 @@ export default function Portfolios() {
   function togglePortfolio(id: string) {
     setExpandedPortfolios(prev => {
       const next = new Set(prev);
-      next.has(id) ? next.delete(id) : next.add(id);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
       return next;
     });
   }

@@ -77,7 +77,7 @@ function renderFormattedJson(json: any) {
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/("(\\u[a-zA-Z0-9]{4}|\\[^u]|[^\\"])*"(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d*)?(?:[eE][+\-]?\d+)?)/g, (match) => {
+    .replace(/("(\\u[a-zA-Z0-9]{4}|\\[^u]|[^\\"])*"(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d*)?(?:[eE][+-]?\d+)?)/g, (match) => {
       let cls = 'text-amber-600 dark:text-amber-400 font-mono'; // number
       if (/^"/.test(match)) {
         if (/:$/.test(match)) {
@@ -695,7 +695,7 @@ export default function Holdings() {
         let cashHome = 0;
         const rate = usdCadRate || 1;
         Object.entries(acct.balances).forEach(([ccy, bal]) => {
-          let amt = Number(bal) || 0;
+          const amt = Number(bal) || 0;
           if (ccy === homeCurrency) {
             cashHome += amt;
           } else {

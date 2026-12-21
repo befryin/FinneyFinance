@@ -862,7 +862,7 @@ export default function ExpenseImport() {
         isNegative = true;
         amountStr = amountStr.substring(1);
       }
-      let amountRaw = (parseFloat(amountStr) || 0) * (isNegative ? -1 : 1);
+      const amountRaw = (parseFloat(amountStr) || 0) * (isNegative ? -1 : 1);
       const payee = mapping.payee ? r[mapping.payee] : "Unknown Payee";
       const category = mapping.category ? r[mapping.category] : undefined;
       const memo = mapping.memo ? r[mapping.memo] : undefined;

@@ -1422,7 +1422,7 @@ export default function ImportPage() {
         );
       });
 
-      let results: SearchResult[] = [];
+      const results: SearchResult[] = [];
       if (localMatch) {
         results.push({
           symbol: localMatch.symbol,
@@ -1938,8 +1938,8 @@ export default function ImportPage() {
     if (!sortConfig) return sorted;
     const { key, direction } = sortConfig;
     sorted.sort((a, b) => {
-      let valA = a[key] as any;
-      let valB = b[key] as any;
+      const valA = a[key] as any;
+      const valB = b[key] as any;
 
       if (typeof valA === "string" && typeof valB === "string") {
         return direction === "asc"
@@ -1989,8 +1989,8 @@ export default function ImportPage() {
     if (sortConfig) {
       const { key, direction } = sortConfig;
       list.sort((a, b) => {
-        let valA = a[key] as any;
-        let valB = b[key] as any;
+        const valA = a[key] as any;
+        const valB = b[key] as any;
         if (typeof valA === "string" && typeof valB === "string") {
           return direction === "asc"
             ? valA.localeCompare(valB)

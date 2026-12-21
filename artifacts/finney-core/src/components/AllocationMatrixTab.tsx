@@ -912,7 +912,7 @@ export default function AllocationMatrixTab({
 
     setLoadingBuyRowId(rowId);
     try {
-      let quotes = await fetchQuotes([cleanSymbol]);
+      const quotes = await fetchQuotes([cleanSymbol]);
       let quote = quotes.find((q) => q.symbol.toUpperCase() === cleanSymbol);
       let effectiveSymbol = cleanSymbol;
 

@@ -1167,7 +1167,8 @@ export default function ExpenseReports() {
                           onClick={() => {
                             setExpandedExpenseGroups(prev => {
                               const next = new Set(prev);
-                              next.has(g.name) ? next.delete(g.name) : next.add(g.name);
+                              if (next.has(g.name)) next.delete(g.name);
+                              else next.add(g.name);
                               return next;
                             });
                           }}
@@ -1212,7 +1213,8 @@ export default function ExpenseReports() {
                           onClick={() => {
                             setExpandedIncomeGroups(prev => {
                               const next = new Set(prev);
-                              next.has(g.name) ? next.delete(g.name) : next.add(g.name);
+                              if (next.has(g.name)) next.delete(g.name);
+                              else next.add(g.name);
                               return next;
                             });
                           }}

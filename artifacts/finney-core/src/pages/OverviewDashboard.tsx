@@ -1596,7 +1596,7 @@ export default function OverviewDashboard() {
       if (price && price.price > 0) {
         const priceCcy =
           price.currency || sec.currency || acc?.currency || "CAD";
-        let rawDayChange = shares * (price.change || 0);
+        const rawDayChange = shares * (price.change || 0);
         let homeDayChange = rawDayChange;
         if (homeCurrency === "CAD" && priceCcy === "USD") homeDayChange *= rate;
         else if (homeCurrency === "USD" && priceCcy === "CAD")

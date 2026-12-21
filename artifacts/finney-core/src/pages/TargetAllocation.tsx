@@ -280,7 +280,7 @@ export default function TargetAllocation() {
 
       const shares = Number(adj.shares) || 0;
       const price = Number(adj.bidPrice) || 0;
-      let adjValueInSecCurrency = shares * price;
+      const adjValueInSecCurrency = shares * price;
 
       const secCcy = sec.currency || 'CAD';
       let adjValueInHomeCurrency = adjValueInSecCurrency;
@@ -757,7 +757,7 @@ export default function TargetAllocation() {
 
     setFetchingSymbol(true);
     try {
-      let quotes = await fetchQuotes([cleanSymbol]);
+      const quotes = await fetchQuotes([cleanSymbol]);
       let quote = quotes.find(q => q.symbol.toUpperCase() === cleanSymbol);
       let effectiveSymbol = cleanSymbol;
 
@@ -887,7 +887,7 @@ export default function TargetAllocation() {
     setModelFetchingSymbol(true);
     try {
       const cleanSymbol = cleanInput.toUpperCase();
-      let quotes = await fetchQuotes([cleanSymbol]);
+      const quotes = await fetchQuotes([cleanSymbol]);
       let quote = quotes.find(q => q.symbol.toUpperCase() === cleanSymbol);
       let effectiveSymbol = cleanSymbol;
 

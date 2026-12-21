@@ -1117,7 +1117,7 @@ export default function Transactions() {
 
       const isTransfer =
         form.type === "Transfer In" || form.type === "Transfer Out";
-      let originalTx = form.id
+      const originalTx = form.id
         ? allTx.find((x) => x.id === form.id)
         : undefined;
       let originalLinkedTx: any = null;

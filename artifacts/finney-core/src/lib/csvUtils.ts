@@ -61,7 +61,7 @@ export function parseDate(value: string): string | null {
     return null;
   }
 
-  const slashOrDash = value.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+  const slashOrDash = value.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
   if (slashOrDash) {
     const p1 = Number(slashOrDash[1]);
     const p2 = Number(slashOrDash[2]);

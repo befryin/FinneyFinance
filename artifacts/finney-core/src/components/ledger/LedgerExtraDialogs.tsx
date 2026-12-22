@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState, useEffect } from "react";
 import {
   type Account,
   type ExpenseCategory,
@@ -6,6 +6,8 @@ import {
   type LedgerRecurringTransaction,
 } from "@/lib/db";
 import { type SplitForm } from "./LedgerTransactionDialog";
+import { SplitTaxPopover, type AppliedTaxInfo } from "./SplitTaxPopover";
+import { formatTaxRate, type TaxRate } from "@/lib/taxRates";
 import { type TransactionDuplicateGroup } from "@workspace/finance-logic";
 import { formatCurrency } from "@/lib/csvUtils";
 import { cn } from "@/lib/utils";
@@ -67,6 +69,7 @@ interface LedgerRecurringDialogProps {
   payeeOptions: { value: string; label: string }[];
   categoryOptions: { value: string; label: string; group?: string }[];
   plainCategoryOptions: { value: string; label: string; group?: string }[];
+  taxRates?: TaxRate[];
   updateRecurringSplit: (
     idx: number,
     field: keyof SplitForm,
@@ -89,16 +92,92 @@ export function LedgerRecurringDialog({
   payeeOptions,
   categoryOptions,
   plainCategoryOptions,
+  taxRates = [],
   updateRecurringSplit,
   addRecurringSplit,
   saveRecurring,
 }: LedgerRecurringDialogProps) {
+  const [selectedTaxId, setSelectedTaxId] = useState<string>(() => taxRates[0]?.id || "");
+  const [appliedTaxByIdx, setAppliedTaxByIdx] = useState<Record<number, AppliedTaxInfo>>({});
+
+  useEffect(() => {
+    if (!recurringDialog.open) {
+      setAppliedTaxByIdx({});
+    }
+  }, [recurringDialog.open, recurringDialog.editing?.id]);
+
+  useEffect(() => {
+    if (taxRates.length > 0 && !taxRates.some((t) => t.id === selectedTaxId)) {
+      setSelectedTaxId(taxRates[0]!.id);
+    }
+  }, [taxRates, selectedTaxId]);
+
+  const selectedAccountCurrency =
+    ((accounts || []).find((a) => a.id === recurringForm.accountId)?.currency as "CAD" | "USD") || "CAD";
+
+  const handleRecurringSplitAmountChange = (idx: number, val: number) => {
+    setAppliedTaxByIdx((prev) => {
+      if (!(idx in prev)) return prev;
+      const next = { ...prev };
+      delete next[idx];
+      return next;
+    });
+    updateRecurringSplit(idx, "amount", val);
+  };
+
+  const handleRemoveRecurringSplit = (index: number) => {
+    setRecurringForm((f) => ({
+      ...f,
+      splits: f.splits.filter((_, idx) => idx !== index),
+    }));
+    setAppliedTaxByIdx((prev) => {
+      const next: Record<number, AppliedTaxInfo> = {};
+      Object.entries(prev).forEach(([k, info]) => {
+        const idx = Number(k);
+        if (idx < index) next[idx] = info;
+        else if (idx > index) next[idx - 1] = info;
+      });
+      return next;
+    });
+  };
+
+  const handleApplyRecurringSplitTax = (
+    idx: number,
+    tax: TaxRate,
+    newAmount: number,
+    taxAmount: number,
+  ) => {
+    const originalAmount = Number(recurringForm.splits[idx]?.amount) || 0;
+    updateRecurringSplit(idx, "amount", newAmount);
+    setAppliedTaxByIdx((prev) => ({
+      ...prev,
+      [idx]: {
+        taxId: tax.id,
+        name: tax.name,
+        rate: tax.rate,
+        originalAmount,
+        taxAmount,
+      },
+    }));
+  };
+
+  const handleRevertRecurringSplitTax = (idx: number) => {
+    const info = appliedTaxByIdx[idx];
+    if (!info) return;
+    updateRecurringSplit(idx, "amount", info.originalAmount);
+    setAppliedTaxByIdx((prev) => {
+      const next = { ...prev };
+      delete next[idx];
+      return next;
+    });
+  };
+
   return (
     <Dialog
       open={recurringDialog.open}
       onOpenChange={(o) => setRecurringDialog({ open: o })}
     >
-      <DialogContent className="max-w-[500px] max-h-[90vh] overflow-y-auto">
+      <DialogContent className="max-w-[540px] max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>
             {recurringDialog.editing
@@ -370,13 +449,15 @@ export function LedgerRecurringDialog({
                   )}
                 </span>
               </div>
-              {recurringForm.splits.map((split, i) => (
+              {recurringForm.splits.map((split, i) => {
+                const appliedTax = appliedTaxByIdx[i] || null;
+                return (
                 <div
                   key={i}
                   className="space-y-1.5 p-2.5 rounded-md bg-background/60 border border-border/30"
                 >
-                  <div className="flex gap-2 items-start">
-                    <div className="flex-1 space-y-1">
+                  <div className="flex gap-1.5 items-start">
+                    <div className="flex-1 min-w-0 space-y-1">
                       <SearchableSelect
                         options={plainCategoryOptions}
                         value={split.categoryId}
@@ -388,29 +469,58 @@ export function LedgerRecurringDialog({
                         className="h-8 text-xs py-0"
                       />
                     </div>
-                    <div className="w-24 space-y-1">
+                    <div className="w-24 shrink-0 space-y-1">
                       <MathInput
                         value={split.amount}
                         onValueChange={(v) =>
-                          updateRecurringSplit(i, "amount", v)
+                          handleRecurringSplitAmountChange(i, v)
                         }
                         className="h-8 text-xs"
                       />
                     </div>
+                    <SplitTaxPopover
+                      amount={Number(split.amount) || 0}
+                      currency={selectedAccountCurrency}
+                      taxRates={taxRates}
+                      selectedTaxId={selectedTaxId}
+                      onSelectedTaxIdChange={setSelectedTaxId}
+                      appliedTax={appliedTax}
+                      onApplyTax={(tax, newAmount, taxAmount) =>
+                        handleApplyRecurringSplitTax(i, tax, newAmount, taxAmount)
+                      }
+                      onRevertTax={() => handleRevertRecurringSplitTax(i)}
+                    />
                     <Button
+                      type="button"
                       variant="ghost"
                       size="icon"
-                      className="h-8 w-8 text-destructive"
-                      onClick={() =>
-                        setRecurringForm((f) => ({
-                          ...f,
-                          splits: f.splits.filter((_, idx) => idx !== i),
-                        }))
-                      }
+                      className="h-8 w-8 shrink-0 text-destructive"
+                      aria-label={`Remove split line ${i + 1}`}
+                      onClick={() => handleRemoveRecurringSplit(i)}
                     >
-                      <Trash2 className="h-3.5 w-3.5" />
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                     </Button>
                   </div>
+                  {appliedTax && (
+                    <div className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-primary/5 border border-primary/15 text-[11px]">
+                      <span className="text-muted-foreground truncate">
+                        <span className="font-medium text-foreground">{appliedTax.name}</span>{" "}
+                        <span className="font-mono">({formatTaxRate(appliedTax.rate)})</span>{" "}
+                        added{" "}
+                        <span className="font-mono text-foreground">
+                          {appliedTax.taxAmount >= 0 ? "+" : ""}
+                          {formatCurrency(appliedTax.taxAmount, selectedAccountCurrency)}
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleRevertRecurringSplitTax(i)}
+                        className="text-[11px] font-medium text-primary hover:underline shrink-0 cursor-pointer"
+                      >
+                        Undo
+                      </button>
+                    </div>
+                  )}
                   <div className="flex gap-2 items-center mt-1.5">
                     <span className="text-[10px] text-muted-foreground uppercase tracking-wider font-medium shrink-0 w-12">
                       Account
@@ -460,7 +570,8 @@ export function LedgerRecurringDialog({
                     />
                   </div>
                 </div>
-              ))}
+                );
+              })}
               <Button
                 type="button"
                 variant="outline"

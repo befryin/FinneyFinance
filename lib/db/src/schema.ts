@@ -233,6 +233,7 @@ export const appSettings = sqliteTable("app_settings", {
   menuConfig: text("menu_config"),
   allowedDomains: text("allowed_domains"), // Comma or space separated allowed domains
   bottomBarShortcuts: text("bottom_bar_shortcuts"),
+  taxRates: text("tax_rates"), // JSON array of { id, name, rate }
 });
 
 export const transactionTypes = sqliteTable("transaction_types", {

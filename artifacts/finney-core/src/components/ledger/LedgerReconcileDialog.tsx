@@ -185,7 +185,7 @@ export function LedgerReconcileDialog({
                             <div className="text-[10px] text-muted-foreground flex gap-2 mt-0.5">
                               <span>{t.date}</span>
                               <span>•</span>
-                              <span>{t.status === 'imported' ? 'Imported' : 'Cleared'}</span>
+                              <span>{t.status === 'imported' ? 'Imported' : t.status === 'pending' ? 'Not Cleared' : 'Cleared'}</span>
                             </div>
                           </div>
                         </div>

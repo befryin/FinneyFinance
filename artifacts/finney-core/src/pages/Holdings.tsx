@@ -23,8 +23,9 @@ import { apiFetch } from '@/lib/api';
 import { toSafeHttpUrl } from '@/lib/urlUtils';
 import { formatCurrency, formatPercent, formatNumber } from '@/lib/csvUtils';
 import { refreshAllPrices, fetchHistoricalPrices } from '@/lib/marketData';
-import { RefreshCw, TrendingUp, TrendingDown, Link2, Info, Globe, ChevronUp, ChevronDown, ChevronRight, ArrowUpDown } from 'lucide-react';
+import { RefreshCw, TrendingUp, TrendingDown, Link2, Info, Globe, ChevronUp, ChevronDown, ChevronRight, ArrowUpDown, CheckSquare, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Badge } from '@/components/ui/badge';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet';
@@ -278,6 +279,8 @@ export default function Holdings() {
   const [institutionFilter, setInstitutionFilter] = useState<string>('all');
   const [consolidated, setConsolidated] = useState(false);
   const [collapsedAccounts, setCollapsedAccounts] = useState<Record<string, boolean>>({});
+  const [selectedHoldingKeys, setSelectedHoldingKeys] = useState<Set<string>>(new Set());
+  const [lastSelectedHoldingKey, setLastSelectedHoldingKey] = useState<string | null>(null);
   const { user } = useAuth();
   const { isMasked, toggleMasking } = usePrivacy();
   const isBlurred = isMasked;
@@ -738,6 +741,170 @@ export default function Holdings() {
       : totalMarket;
   const getPortfolioWeightPct = (homeValue: number) =>
     filteredPortfolioTotal > 0 ? (homeValue / filteredPortfolioTotal) * 100 : 0;
+
+  const selectableItems = useMemo(() => {
+    const items: Array<{
+      key: string;
+      homeValue: number;
+      isCash: boolean;
+      label: string;
+      accountId?: string;
+    }> = [];
+    if (consolidated) {
+      for (const h of sortedRows) {
+        items.push({
+          key: `sec:${h.securityId}`,
+          homeValue: h.homeMarketValue,
+          isCash: false,
+          label: h.sec?.symbol || h.sec?.name || 'Holding',
+        });
+      }
+    } else if (grouped) {
+      const rate = usdCadRate || 1;
+      for (const [acctId, group] of Object.entries(grouped)) {
+        for (const h of group.rows) {
+          items.push({
+            key: `holding:${h.id}`,
+            homeValue: h.homeMarketValue,
+            isCash: false,
+            label: h.sec?.symbol || h.sec?.name || 'Holding',
+            accountId: acctId,
+          });
+        }
+        if (group.account?.balances) {
+          const ccyBalances = Object.entries(group.account.balances).filter(
+            ([_, bal]) => Math.abs(Number(bal)) > 0.001,
+          );
+          for (const [ccy, bal] of ccyBalances) {
+            const cashAmt = Number(bal);
+            let homeCashAmt = cashAmt;
+            if (homeCurrency === 'CAD' && ccy === 'USD') homeCashAmt *= rate;
+            else if (homeCurrency === 'USD' && ccy === 'CAD') homeCashAmt /= rate;
+            items.push({
+              key: `cash:${acctId}:${ccy}`,
+              homeValue: homeCashAmt,
+              isCash: true,
+              label: `Cash (${ccy})`,
+              accountId: acctId,
+            });
+          }
+        }
+      }
+    }
+    return items;
+  }, [consolidated, sortedRows, grouped, homeCurrency, usdCadRate]);
+
+  const selectableItemMap = useMemo(
+    () => new Map(selectableItems.map((item) => [item.key, item])),
+    [selectableItems],
+  );
+
+  // Prune any selected keys that are no longer visible under active filters or view mode
+  useEffect(() => {
+    setSelectedHoldingKeys((prev) => {
+      if (prev.size === 0) return prev;
+      let changed = false;
+      const next = new Set<string>();
+      for (const key of prev) {
+        if (selectableItemMap.has(key)) {
+          next.add(key);
+        } else {
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [selectableItemMap]);
+
+  const toggleSelectHolding = useCallback(
+    (key: string, shiftKey = false) => {
+      setSelectedHoldingKeys((prev) => {
+        const next = new Set(prev);
+        if (shiftKey && lastSelectedHoldingKey) {
+          const orderedKeys = selectableItems.map((i) => i.key);
+          const start = orderedKeys.indexOf(lastSelectedHoldingKey);
+          const end = orderedKeys.indexOf(key);
+          if (start !== -1 && end !== -1) {
+            const [lo, hi] = start < end ? [start, end] : [end, start];
+            const shouldSelect = !prev.has(key);
+            for (let idx = lo; idx <= hi; idx++) {
+              const k = orderedKeys[idx]!;
+              if (shouldSelect) next.add(k);
+              else next.delete(k);
+            }
+            return next;
+          }
+        }
+        if (next.has(key)) next.delete(key);
+        else next.add(key);
+        return next;
+      });
+      setLastSelectedHoldingKey(key);
+    },
+    [lastSelectedHoldingKey, selectableItems],
+  );
+
+  const toggleSelectAllHoldings = useCallback(() => {
+    setSelectedHoldingKeys((prev) => {
+      if (selectableItems.length > 0 && selectableItems.every((i) => prev.has(i.key))) {
+        return new Set();
+      }
+      return new Set(selectableItems.map((i) => i.key));
+    });
+    setLastSelectedHoldingKey(null);
+  }, [selectableItems]);
+
+  const toggleSelectAccountGroup = useCallback(
+    (acctId: string) => {
+      const groupKeys = selectableItems
+        .filter((i) => i.accountId === acctId)
+        .map((i) => i.key);
+      if (groupKeys.length === 0) return;
+      setSelectedHoldingKeys((prev) => {
+        const next = new Set(prev);
+        const allSelected = groupKeys.every((k) => prev.has(k));
+        for (const k of groupKeys) {
+          if (allSelected) next.delete(k);
+          else next.add(k);
+        }
+        return next;
+      });
+      setLastSelectedHoldingKey(null);
+    },
+    [selectableItems],
+  );
+
+  const isAllHoldingsSelected =
+    selectableItems.length > 0 &&
+    selectableItems.every((i) => selectedHoldingKeys.has(i.key));
+  const isSomeHoldingsSelected =
+    selectableItems.some((i) => selectedHoldingKeys.has(i.key)) &&
+    !isAllHoldingsSelected;
+
+  const selectedHoldingsSummary = useMemo(() => {
+    let count = 0;
+    let totalHomeValue = 0;
+    let hasCash = false;
+    for (const key of selectedHoldingKeys) {
+      const item = selectableItemMap.get(key);
+      if (!item) continue;
+      count += 1;
+      totalHomeValue += item.homeValue;
+      if (item.isCash) hasCash = true;
+    }
+    const pctOfTotalAssets =
+      filteredPortfolioTotal > 0 ? (totalHomeValue / filteredPortfolioTotal) * 100 : 0;
+    const pctOfHoldingsOnly =
+      !hasCash && totalMarket > 0 && Math.abs(holdingsCash.totalHome) > 0.01
+        ? (totalHomeValue / totalMarket) * 100
+        : null;
+    return {
+      count,
+      totalHomeValue,
+      pctOfTotalAssets,
+      pctOfHoldingsOnly,
+    };
+  }, [selectedHoldingKeys, selectableItemMap, filteredPortfolioTotal, totalMarket, holdingsCash.totalHome]);
 
   const missingSymbolsToFix = useMemo(() => {
     const missing = new Map<string, any>();
@@ -1697,43 +1864,61 @@ export default function Holdings() {
             No holdings found
           </div>
         ) : (
-          sortedRows.map((h) => (
+          sortedRows.map((h) => {
+            const rowKey = consolidated ? `sec:${h.securityId}` : `holding:${h.id}`;
+            const isSelected = selectedHoldingKeys.has(rowKey);
+            return (
             <div
               key={`mobile-${h.id}`}
-              className="glass-card rounded-xl p-3.5 space-y-2.5 border border-border/70"
+              className={cn(
+                "glass-card rounded-xl p-3.5 space-y-2.5 border transition-colors",
+                isSelected ? "border-primary/50 bg-primary/5" : "border-border/70"
+              )}
             >
               <div className="flex items-start justify-between gap-2">
-                <div
-                  className="min-w-0 cursor-pointer"
-                  onClick={() => {
-                    const sec = securityMap.get(h.securityId);
-                    openSecurityPanel(
-                      h.sec?.symbol || '',
-                      h.sec?.name || '',
-                      sec ? mapExchangeToGoogle(sec.exchange) : undefined
-                    );
-                  }}
-                >
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className="font-mono text-xs font-bold bg-muted px-1.5 py-0.5 rounded">
-                      {h.sec?.symbol || '—'}
-                    </span>
-                    {!consolidated && h.acct?.name && (
-                      <Badge variant="outline" className="text-[10px] py-0 px-1.5 font-normal">
-                        {h.acct.name}
-                      </Badge>
-                    )}
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <Checkbox
+                    checked={isSelected}
+                    onCheckedChange={() => {}}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      toggleSelectHolding(rowKey, e.shiftKey);
+                    }}
+                    aria-label={`Select ${h.sec?.symbol || h.sec?.name || 'holding'}`}
+                    className="mt-0.5 shrink-0 border-muted-foreground/50 data-[state=checked]:border-primary"
+                  />
+                  <div
+                    className="min-w-0 cursor-pointer"
+                    onClick={() => {
+                      const sec = securityMap.get(h.securityId);
+                      openSecurityPanel(
+                        h.sec?.symbol || '',
+                        h.sec?.name || '',
+                        sec ? mapExchangeToGoogle(sec.exchange) : undefined
+                      );
+                    }}
+                  >
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="font-mono text-xs font-bold bg-muted px-1.5 py-0.5 rounded">
+                        {h.sec?.symbol || '—'}
+                      </span>
+                      {!consolidated && h.acct?.name && (
+                        <Badge variant="outline" className="text-[10px] py-0 px-1.5 font-normal">
+                          {h.acct.name}
+                        </Badge>
+                      )}
+                    </div>
+                    <p className="text-xs font-medium text-foreground truncate mt-1">
+                      {h.sec?.name || 'Unknown'}
+                    </p>
+                    <p className="text-[10px] text-muted-foreground mt-0.5 flex items-center gap-1.5">
+                      <span>{h.sec?.type}</span>
+                      <span className="opacity-40">·</span>
+                      <span className="font-mono font-semibold text-primary/90">
+                        {getPortfolioWeightPct(h.homeMarketValue).toFixed(1)}% of portfolio
+                      </span>
+                    </p>
                   </div>
-                  <p className="text-xs font-medium text-foreground truncate mt-1">
-                    {h.sec?.name || 'Unknown'}
-                  </p>
-                  <p className="text-[10px] text-muted-foreground mt-0.5 flex items-center gap-1.5">
-                    <span>{h.sec?.type}</span>
-                    <span className="opacity-40">·</span>
-                    <span className="font-mono font-semibold text-primary/90">
-                      {getPortfolioWeightPct(h.homeMarketValue).toFixed(1)}% of portfolio
-                    </span>
-                  </p>
                 </div>
                 <div
                   className={cn(
@@ -1787,7 +1972,8 @@ export default function Holdings() {
                 </div>
               </div>
             </div>
-          ))
+            );
+          })
         )}
       </div>
 
@@ -1797,6 +1983,20 @@ export default function Holdings() {
           <table className="w-full text-sm">
             <thead className="sticky top-0 bg-background/95 backdrop-blur-sm z-10 shadow-sm border-b border-border/50">
               <tr className="group/headers">
+                <th scope="col" className="w-10 px-3 py-3 text-center">
+                  <Checkbox
+                    checked={
+                      isAllHoldingsSelected
+                        ? true
+                        : isSomeHoldingsSelected
+                          ? 'indeterminate'
+                          : false
+                    }
+                    onCheckedChange={toggleSelectAllHoldings}
+                    aria-label="Select all filtered holdings"
+                    className="border-muted-foreground/50 data-[state=checked]:border-primary"
+                  />
+                </th>
                 {!consolidated && (
                   <th 
                     className="text-left px-4 py-3 text-[11px] font-bold uppercase tracking-wider text-muted-foreground cursor-pointer hover:text-foreground select-none"
@@ -1913,13 +2113,31 @@ export default function Holdings() {
             <tbody className="divide-y divide-border/50">
               {sortedRows.length === 0 && (
                 <tr>
-                  <td colSpan={consolidated ? 12 : 13} className="text-center py-12 text-muted-foreground">No holdings found</td>
+                  <td colSpan={consolidated ? 13 : 14} className="text-center py-12 text-muted-foreground">No holdings found</td>
                 </tr>
               )}
               {consolidated ? (
-                sortedRows.map(h => (
+                sortedRows.map(h => {
+                  const rowKey = `sec:${h.securityId}`;
+                  const isSelected = selectedHoldingKeys.has(rowKey);
+                  return (
                   <tr key={h.id} data-testid={`row-holding-${h.id}`}
-                    className="border-b border-border last:border-0 hover:bg-muted/30 transition-colors">
+                    className={cn(
+                      "border-b border-border last:border-0 transition-colors",
+                      isSelected ? "bg-primary/5 hover:bg-primary/10" : "hover:bg-muted/30"
+                    )}>
+                    <td className="px-3 py-2 text-center">
+                      <Checkbox
+                        checked={isSelected}
+                        onCheckedChange={() => {}}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleSelectHolding(rowKey, e.shiftKey);
+                        }}
+                        aria-label={`Select ${h.sec?.symbol || h.sec?.name || 'holding'}`}
+                        className="border-muted-foreground/50 data-[state=checked]:border-primary"
+                      />
+                    </td>
                     {!consolidated && (
                       <td className="px-3 py-2">
                         <div>
@@ -2071,10 +2289,21 @@ export default function Holdings() {
                       </div>
                     </td>
                   </tr>
-                ))
+                  );
+                })
               ) : (
                 grouped && Object.entries(grouped).map(([acctId, group]) => {
                   const isCollapsed = !!collapsedAccounts[acctId];
+                  const groupKeys = selectableItems
+                    .filter((i) => i.accountId === acctId)
+                    .map((i) => i.key);
+                  const groupSelectedCount = groupKeys.filter((k) => selectedHoldingKeys.has(k)).length;
+                  const groupCheckedState =
+                    groupKeys.length > 0 && groupSelectedCount === groupKeys.length
+                      ? true
+                      : groupSelectedCount > 0
+                        ? 'indeterminate'
+                        : false;
                   return (
                     <React.Fragment key={acctId}>
                       {/* Collapsible Account Header Row */}
@@ -2082,6 +2311,17 @@ export default function Holdings() {
                         className="bg-muted/40 hover:bg-muted/65 transition-colors border-t border-b border-border/80 font-medium cursor-pointer select-none" 
                         onClick={() => toggleAccountCollapse(acctId)}
                       >
+                        <td
+                          className="px-3 py-2.5 text-center"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <Checkbox
+                            checked={groupCheckedState}
+                            onCheckedChange={() => toggleSelectAccountGroup(acctId)}
+                            aria-label={`Select all holdings in ${group.account?.name || 'account'}`}
+                            className="border-muted-foreground/50 data-[state=checked]:border-primary"
+                          />
+                        </td>
                         <td colSpan={6} className="px-4 py-2.5">
                           <div className="flex items-center gap-2">
                             {isCollapsed ? <ChevronRight className="h-4 w-4 text-muted-foreground" /> : <ChevronDown className="h-4 w-4 text-muted-foreground" />}
@@ -2136,9 +2376,27 @@ export default function Holdings() {
                       </tr>
 
                       {/* Group Child Rows */}
-                      {!isCollapsed && group.rows.map(h => (
+                      {!isCollapsed && group.rows.map(h => {
+                        const rowKey = `holding:${h.id}`;
+                        const isSelected = selectedHoldingKeys.has(rowKey);
+                        return (
                         <tr key={h.id} data-testid={`row-holding-${h.id}`}
-                          className="border-b border-border last:border-0 hover:bg-muted/20 transition-colors">
+                          className={cn(
+                            "border-b border-border last:border-0 transition-colors",
+                            isSelected ? "bg-primary/5 hover:bg-primary/10" : "hover:bg-muted/20"
+                          )}>
+                          <td className="px-3 py-2 text-center">
+                            <Checkbox
+                              checked={isSelected}
+                              onCheckedChange={() => {}}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggleSelectHolding(rowKey, e.shiftKey);
+                              }}
+                              aria-label={`Select ${h.sec?.symbol || h.sec?.name || 'holding'} in ${group.account?.name || 'account'}`}
+                              className="border-muted-foreground/50 data-[state=checked]:border-primary"
+                            />
+                          </td>
                           <td className="px-3 py-2">
                             <div className="flex items-center pl-4 text-xs text-muted-foreground/30 font-mono">└─</div>
                           </td>
@@ -2285,7 +2543,8 @@ export default function Holdings() {
                             </div>
                           </td>
                         </tr>
-                      ))}
+                        );
+                      })}
                       
                       {/* Cash Row for the Account */}
                       {!isCollapsed && (() => {
@@ -2301,9 +2560,29 @@ export default function Holdings() {
                           const rate = usdCadRate || 1;
                           if (homeCurrency === 'CAD' && ccy === 'USD') homeCashAmt *= rate;
                           else if (homeCurrency === 'USD' && ccy === 'CAD') homeCashAmt /= rate;
+                          const cashKey = `cash:${acct.id}:${ccy}`;
+                          const isCashSelected = selectedHoldingKeys.has(cashKey);
                           
                           return (
-                            <tr key={`cash-${acct.id}-${ccy}`} className="border-b border-border last:border-0 hover:bg-muted/10 transition-colors">
+                            <tr
+                              key={`cash-${acct.id}-${ccy}`}
+                              className={cn(
+                                "border-b border-border last:border-0 transition-colors",
+                                isCashSelected ? "bg-primary/5 hover:bg-primary/10" : "hover:bg-muted/10"
+                              )}
+                            >
+                              <td className="px-3 py-2 text-center">
+                                <Checkbox
+                                  checked={isCashSelected}
+                                  onCheckedChange={() => {}}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    toggleSelectHolding(cashKey, e.shiftKey);
+                                  }}
+                                  aria-label={`Select ${ccy} cash in ${acct.name}`}
+                                  className="border-muted-foreground/50 data-[state=checked]:border-primary"
+                                />
+                              </td>
                               <td className="px-3 py-2">
                                 <div className="flex items-center pl-4 text-xs text-muted-foreground/30 font-mono">└─</div>
                               </td>
@@ -2367,6 +2646,85 @@ export default function Holdings() {
           </table>
         </div>
       </div>
+
+      {/* Dynamic Selected Holdings Combined Weight Bar */}
+      {selectedHoldingsSummary.count > 0 && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-40 max-w-2xl w-[92%] sm:w-auto animate-in fade-in slide-in-from-bottom-5 duration-200"
+        >
+          <div className="flex items-center gap-2.5 sm:gap-3.5 px-3.5 sm:px-4 py-2.5 rounded-2xl bg-sidebar/95 backdrop-blur-md border border-sidebar-border shadow-2xl text-sidebar-foreground">
+            <div className="flex items-center gap-1.5 font-semibold text-xs sm:text-sm pl-0.5 shrink-0">
+              <CheckSquare className="h-4 w-4 text-emerald-400" aria-hidden="true" />
+              <span>{selectedHoldingsSummary.count}</span>
+              <span className="hidden sm:inline text-sidebar-foreground/70 font-normal">
+                selected
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2.5 px-2.5 py-1 rounded-lg bg-sidebar-accent/70 border border-sidebar-border text-xs font-mono">
+              <div className="hidden sm:block w-14 h-1.5 rounded-full bg-sidebar-foreground/20 overflow-hidden shrink-0">
+                <div
+                  className="h-full rounded-full bg-emerald-400 transition-all duration-300"
+                  style={{
+                    width: `${Math.min(100, Math.max(0, selectedHoldingsSummary.pctOfTotalAssets))}%`,
+                  }}
+                />
+              </div>
+              <div className="flex items-baseline gap-1.5">
+                <span className="font-bold text-emerald-400 text-sm">
+                  {selectedHoldingsSummary.pctOfTotalAssets.toFixed(2)}%
+                </span>
+                <span className="text-[10px] font-sans text-sidebar-foreground/80 whitespace-nowrap">
+                  of total assets
+                </span>
+                {selectedHoldingsSummary.pctOfHoldingsOnly !== null &&
+                  Math.abs(
+                    selectedHoldingsSummary.pctOfHoldingsOnly -
+                      selectedHoldingsSummary.pctOfTotalAssets,
+                  ) >= 0.05 && (
+                    <span
+                      className="hidden md:inline text-[10px] font-sans text-sidebar-foreground/65 whitespace-nowrap"
+                      title="Percentage of holdings market value excluding cash"
+                    >
+                      · {selectedHoldingsSummary.pctOfHoldingsOnly.toFixed(1)}% ex-cash
+                    </span>
+                  )}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-sidebar-accent/50 border border-sidebar-border/60 text-xs font-mono">
+              <span className="text-[10px] font-sans text-sidebar-foreground/60 uppercase tracking-tight hidden sm:inline">
+                Value:
+              </span>
+              <span
+                className={cn(
+                  "font-bold transition-all duration-300",
+                  isBlurred && "filter blur-sm select-none pointer-events-none",
+                )}
+              >
+                {formatCurrency(selectedHoldingsSummary.totalHomeValue, homeCurrency)}
+              </span>
+            </div>
+
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                setSelectedHoldingKeys(new Set());
+                setLastSelectedHoldingKey(null);
+              }}
+              className="h-8 w-8 p-0 rounded-full hover:bg-sidebar-accent text-sidebar-foreground/70 hover:text-sidebar-foreground cursor-pointer shrink-0 ml-auto"
+              title="Clear selection"
+              aria-label="Clear selected holdings"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </Button>
+          </div>
+        </div>
+      )}
 
       <Sheet open={!!selectedSecurity} onOpenChange={(open) => !open && setSelectedSecurity(null)}>
         <SheetContent style={{ maxWidth: "100vw", width: `${panelWidth}px` }} className="w-full sm:max-w-none sm: overflow-y-auto border-l border-border p-0 flex flex-col transition-all duration-300">

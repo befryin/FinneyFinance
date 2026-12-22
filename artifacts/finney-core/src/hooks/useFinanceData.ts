@@ -46,6 +46,13 @@ export function useAppSettings() {
           console.error("Failed to parse bottomBarShortcuts:", e);
         }
       }
+      if (data && typeof data.taxRates === 'string') {
+        try {
+          data.taxRates = JSON.parse(data.taxRates);
+        } catch (e) {
+          console.error("Failed to parse taxRates:", e);
+        }
+      }
       return data;
     }),
     enabled: !!user,

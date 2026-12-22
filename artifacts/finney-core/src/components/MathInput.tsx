@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Input } from '@/components/ui/input';
 import { evaluateSafeMathExpression } from '@/lib/mathEval';
 
@@ -9,24 +9,37 @@ interface MathInputProps extends React.InputHTMLAttributes<HTMLInputElement> {
   value: number;
 }
 
-export function MathInput({ value, onValueChange, className, ...props }: MathInputProps) {
+export function MathInput({ value, onValueChange, className, onFocus, onBlur, ...props }: MathInputProps) {
   const [displayValue, setDisplayValue] = useState(value === 0 ? '' : String(value));
+  const isFocusedRef = useRef(false);
 
   useEffect(() => {
+    if (isFocusedRef.current) return;
+    if (value === 0) {
+      if (displayValue !== '' && displayValue !== '0') {
+        setDisplayValue('');
+      }
+      return;
+    }
     const currentNum = parseFloat(displayValue);
-    if (!isNaN(currentNum) && currentNum === value && !displayValue.match(/[+\-*/()]/)) {
-      // It's the same, do nothing
-    } else if (value !== 0 && isNaN(currentNum)) {
+    const hasOperator = /[+\-*/()]/.test(displayValue.replace(/^-/, ''));
+    if (isNaN(currentNum) || currentNum !== value || hasOperator) {
       setDisplayValue(String(value));
     }
   }, [value]);
 
+  const handleFocus = (e: React.FocusEvent<HTMLInputElement>) => {
+    isFocusedRef.current = true;
+    onFocus?.(e);
+  };
+
   const handleBlur = (e: React.FocusEvent<HTMLInputElement>) => {
+    isFocusedRef.current = false;
     const expr = displayValue.trim();
     if (!expr) {
       onValueChange(0);
       setDisplayValue('');
-      if (props.onBlur) props.onBlur(e);
+      onBlur?.(e);
       return;
     }
 
@@ -43,7 +56,7 @@ export function MathInput({ value, onValueChange, className, ...props }: MathInp
       }
     }
 
-    if (props.onBlur) props.onBlur(e);
+    onBlur?.(e);
   };
 
   return (
@@ -53,6 +66,7 @@ export function MathInput({ value, onValueChange, className, ...props }: MathInp
       className={className}
       value={displayValue}
       onChange={(e) => setDisplayValue(e.target.value)}
+      onFocus={handleFocus}
       onBlur={handleBlur}
     />
   );

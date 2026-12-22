@@ -135,6 +135,7 @@ import {
   type InspectableTransaction,
 } from "@/components/TransactionInspectorDrawer";
 import { FloatingSelectionBar } from "@/components/FloatingSelectionBar";
+import { resolveTaxRates } from "@/lib/taxRates";
 
 const defaultTxForm: TransactionForm = {
   accountId: "",
@@ -400,6 +401,10 @@ export default function Ledger() {
     : null;
   const defaultExpenseAccountId =
     localDefault || appSettingsQuery.data?.defaultExpenseAccountId;
+  const configuredTaxRates = useMemo(
+    () => resolveTaxRates(appSettingsQuery.data?.taxRates, user?.id),
+    [appSettingsQuery.data?.taxRates, user?.id],
+  );
   const [filterInitialized, setFilterInitialized] = useState(false);
 
   const hasEditAccessForAccount = (accountId: string) => {
@@ -1574,6 +1579,54 @@ export default function Ledger() {
       console.error("Approve failed:", err);
       toast({
         title: "Failed to approve transactions",
+        description: err.message,
+        variant: "destructive",
+      });
+    }
+  };
+
+  const handleToggleClearedStatus = async (t: LedgerTransaction) => {
+    if (!hasEditAccessForAccount(t.accountId) || t.status === "reconciled") {
+      return;
+    }
+    const targetId = (t as any).isSplitItem
+      ? (t as any).originalTransactionId || t.id
+      : t.id;
+    const nextStatus: LedgerTransaction["status"] =
+      t.status === "cleared" ? "pending" : "cleared";
+
+    const previousTxs = queryClient.getQueryData<LedgerTransaction[]>([
+      "ledgerTransactions",
+    ]);
+
+    queryClient.setQueryData<LedgerTransaction[]>(
+      ["ledgerTransactions"],
+      (old) =>
+        old
+          ? old.map((tx) =>
+              tx.id === targetId ? { ...tx, status: nextStatus } : tx,
+            )
+          : old,
+    );
+
+    if (inspectingTx && inspectingTx.id === targetId) {
+      setInspectingTx((prev) => (prev ? { ...prev, status: nextStatus } : prev));
+    }
+
+    try {
+      await db.ledgerTransactions.update(targetId, { status: nextStatus });
+      await queryClient.invalidateQueries({ queryKey: ["ledgerTransactions"] });
+    } catch (err: any) {
+      if (previousTxs) {
+        queryClient.setQueryData(["ledgerTransactions"], previousTxs);
+      }
+      if (inspectingTx && inspectingTx.id === targetId) {
+        setInspectingTx((prev) =>
+          prev ? { ...prev, status: t.status } : prev,
+        );
+      }
+      toast({
+        title: "Failed to update transaction status",
         description: err.message,
         variant: "destructive",
       });
@@ -3771,29 +3824,62 @@ export default function Ledger() {
                         >
                           {t.status === "reconciled" ? (
                             <span
-                              className="inline-flex items-center justify-center h-5 w-5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-400"
+                              className="inline-flex items-center justify-center h-6 w-6 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-400"
                               title="Reconciled"
                             >
-                              <Check className="h-3 w-3" strokeWidth={3} />
+                              <Check className="h-3 w-3" strokeWidth={3} aria-hidden="true" />
+                              <span className="sr-only">Reconciled</span>
                             </span>
+                          ) : hasEditAccessForAccount(t.accountId) ? (
+                            t.status === "cleared" ? (
+                              <button
+                                type="button"
+                                onClick={() => handleToggleClearedStatus(t)}
+                                className="inline-flex items-center justify-center h-6 w-6 rounded-full bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 font-semibold text-[10px] cursor-pointer transition-all hover:bg-amber-100 hover:text-amber-800 dark:hover:bg-amber-950/50 dark:hover:text-amber-300 hover:ring-2 hover:ring-amber-400/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1"
+                                title="Cleared — click to mark as not cleared"
+                                aria-label="Cleared — click to mark as not cleared"
+                              >
+                                C
+                              </button>
+                            ) : t.status === "imported" ? (
+                              <button
+                                type="button"
+                                onClick={() => handleToggleClearedStatus(t)}
+                                className="inline-flex items-center justify-center h-6 w-6 rounded-full bg-cyan-100 text-cyan-800 dark:bg-cyan-950/40 dark:text-cyan-400 font-semibold text-[10px] cursor-pointer transition-all hover:bg-emerald-100 hover:text-emerald-800 dark:hover:bg-emerald-950/50 dark:hover:text-emerald-300 hover:ring-2 hover:ring-emerald-400/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1"
+                                title="Imported (Not Approved) — click to mark as cleared"
+                                aria-label="Imported — click to mark as cleared"
+                              >
+                                I
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => handleToggleClearedStatus(t)}
+                                className="inline-flex items-center justify-center h-6 w-6 rounded-full bg-amber-100/80 text-amber-800 dark:bg-amber-950/40 dark:text-amber-400 font-semibold text-[10px] cursor-pointer transition-all hover:bg-emerald-100 hover:text-emerald-800 dark:hover:bg-emerald-950/50 dark:hover:text-emerald-300 hover:ring-2 hover:ring-emerald-400/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1"
+                                title="Not Cleared (Pending) — click to mark as cleared"
+                                aria-label="Not cleared — click to mark as cleared"
+                              >
+                                P
+                              </button>
+                            )
                           ) : t.status === "cleared" ? (
                             <span
-                              className="inline-flex items-center justify-center h-5 w-5 rounded-full bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-400 font-semibold text-[10px]"
+                              className="inline-flex items-center justify-center h-6 w-6 rounded-full bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-400 font-semibold text-[10px]"
                               title="Cleared"
                             >
                               C
                             </span>
                           ) : t.status === "imported" ? (
                             <span
-                              className="inline-flex items-center justify-center h-5 w-5 rounded-full bg-cyan-100 text-cyan-800 dark:bg-cyan-950/40 dark:text-cyan-400 font-semibold text-[10px]"
+                              className="inline-flex items-center justify-center h-6 w-6 rounded-full bg-cyan-100 text-cyan-800 dark:bg-cyan-950/40 dark:text-cyan-400 font-semibold text-[10px]"
                               title="Imported (Not Approved)"
                             >
                               I
                             </span>
                           ) : (
                             <span
-                              className="inline-flex items-center justify-center h-5 w-5 rounded-full bg-amber-50 text-amber-700 dark:bg-amber-950/20 dark:text-amber-500 font-semibold text-[10px]"
-                              title="Pending"
+                              className="inline-flex items-center justify-center h-6 w-6 rounded-full bg-amber-50 text-amber-700 dark:bg-amber-950/20 dark:text-amber-500 font-semibold text-[10px]"
+                              title="Not Cleared (Pending)"
                             >
                               P
                             </span>
@@ -4014,6 +4100,7 @@ export default function Ledger() {
         payeeOptions={payeeOptions}
         categoryOptions={categoryOptions}
         plainCategoryOptions={plainCategoryOptions}
+        taxRates={configuredTaxRates}
         handleCreateCategory={handleCreateCategory}
         addAnother={addAnother}
         setAddAnother={setAddAnother}
@@ -4034,6 +4121,7 @@ export default function Ledger() {
         payeeOptions={payeeOptions}
         categoryOptions={categoryOptions}
         plainCategoryOptions={plainCategoryOptions}
+        taxRates={configuredTaxRates}
         updateRecurringSplit={updateRecurringSplit}
         addRecurringSplit={addRecurringSplit}
         saveRecurring={saveRecurring}

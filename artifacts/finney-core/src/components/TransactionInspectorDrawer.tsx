@@ -95,9 +95,17 @@ export function TransactionInspectorDrawer({
             </Badge>
 
             <div className="flex items-center gap-1.5 text-xs text-muted-foreground font-medium">
-              {transaction.status === 'cleared' ? (
+              {transaction.status === 'reconciled' ? (
+                <span className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
+                  <CheckCircle2 className="h-3.5 w-3.5" /> Reconciled
+                </span>
+              ) : transaction.status === 'cleared' ? (
                 <span className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
                   <CheckCircle2 className="h-3.5 w-3.5" /> Cleared
+                </span>
+              ) : transaction.status === 'pending' ? (
+                <span className="flex items-center gap-1 text-amber-600 dark:text-amber-400">
+                  <Clock className="h-3.5 w-3.5" /> Not Cleared
                 </span>
               ) : (
                 <span className="flex items-center gap-1 text-muted-foreground">

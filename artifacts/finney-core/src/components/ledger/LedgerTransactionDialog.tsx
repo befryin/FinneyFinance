@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
@@ -7,7 +7,9 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { SearchableSelect } from '@/components/SearchableSelect';
 import { MathInput } from '@/components/MathInput';
+import { SplitTaxPopover, type AppliedTaxInfo } from '@/components/ledger/SplitTaxPopover';
 import { formatCurrency } from '@/lib/csvUtils';
+import { formatTaxRate, type TaxRate } from '@/lib/taxRates';
 import { cn } from '@/lib/utils';
 import { Plus, Trash2 } from 'lucide-react';
 import type { Account, LedgerTransaction } from '@/lib/db';
@@ -40,6 +42,7 @@ export interface LedgerTransactionDialogProps {
   payeeOptions: Array<{ value: string; label: string }>;
   categoryOptions: Array<{ value: string; label: string }>;
   plainCategoryOptions: Array<{ value: string; label: string }>;
+  taxRates?: TaxRate[];
   handleCreateCategory?: (query: string) => Promise<string | null>;
   addAnother: boolean;
   setAddAnother: (b: boolean) => void;
@@ -60,16 +63,92 @@ export function LedgerTransactionDialog({
   payeeOptions,
   categoryOptions,
   plainCategoryOptions,
+  taxRates = [],
   handleCreateCategory,
   addAnother,
   setAddAnother,
   onSave,
 }: LedgerTransactionDialogProps) {
+  const [selectedTaxId, setSelectedTaxId] = useState<string>(() => taxRates[0]?.id || '');
+  const [appliedTaxByIdx, setAppliedTaxByIdx] = useState<Record<number, AppliedTaxInfo>>({});
+
+  useEffect(() => {
+    if (!open) {
+      setAppliedTaxByIdx({});
+    }
+  }, [open, editing?.id]);
+
+  useEffect(() => {
+    if (taxRates.length > 0 && !taxRates.some((t) => t.id === selectedTaxId)) {
+      setSelectedTaxId(taxRates[0]!.id);
+    }
+  }, [taxRates, selectedTaxId]);
+
+  const selectedAccountCurrency =
+    ((accounts || []).find((a) => a.id === form.accountId)?.currency as 'CAD' | 'USD') || 'CAD';
+
   function updateSplit(index: number, field: keyof SplitForm, value: any) {
+    if (field === 'amount') {
+      setAppliedTaxByIdx((prev) => {
+        if (!(index in prev)) return prev;
+        const next = { ...prev };
+        delete next[index];
+        return next;
+      });
+    }
     setForm(f => {
       const nextSplits = [...f.splits];
       nextSplits[index] = { ...nextSplits[index], [field]: value };
       return { ...f, splits: nextSplits };
+    });
+  }
+
+  function removeSplit(index: number) {
+    setForm(f => ({ ...f, splits: f.splits.filter((_, idx) => idx !== index) }));
+    setAppliedTaxByIdx((prev) => {
+      const next: Record<number, AppliedTaxInfo> = {};
+      Object.entries(prev).forEach(([k, info]) => {
+        const idx = Number(k);
+        if (idx < index) next[idx] = info;
+        else if (idx > index) next[idx - 1] = info;
+      });
+      return next;
+    });
+  }
+
+  function applySplitTax(index: number, tax: TaxRate, newAmount: number, taxAmount: number) {
+    const originalAmount = Number(form.splits[index]?.amount) || 0;
+    setForm(f => {
+      const nextSplits = [...f.splits];
+      if (!nextSplits[index]) return f;
+      nextSplits[index] = { ...nextSplits[index], amount: newAmount };
+      return { ...f, splits: nextSplits };
+    });
+    setAppliedTaxByIdx((prev) => ({
+      ...prev,
+      [index]: {
+        taxId: tax.id,
+        name: tax.name,
+        rate: tax.rate,
+        originalAmount,
+        taxAmount,
+      },
+    }));
+  }
+
+  function revertSplitTax(index: number) {
+    const info = appliedTaxByIdx[index];
+    if (!info) return;
+    setForm(f => {
+      const nextSplits = [...f.splits];
+      if (!nextSplits[index]) return f;
+      nextSplits[index] = { ...nextSplits[index], amount: info.originalAmount };
+      return { ...f, splits: nextSplits };
+    });
+    setAppliedTaxByIdx((prev) => {
+      const next = { ...prev };
+      delete next[index];
+      return next;
     });
   }
 
@@ -87,7 +166,7 @@ export function LedgerTransactionDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-[500px] max-h-[90vh] overflow-y-auto">
+      <DialogContent className="max-w-[540px] max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{editing ? 'Edit Transaction' : 'New Transaction'}</DialogTitle>
         </DialogHeader>
@@ -246,10 +325,12 @@ export function LedgerTransactionDialog({
                     {isBalanced ? "✓ Balanced" : `${formatCurrency(remaining)} remaining`}
                   </span>
                 </div>
-                {form.splits.map((split, i) => (
+                {form.splits.map((split, i) => {
+                  const appliedTax = appliedTaxByIdx[i] || null;
+                  return (
                   <div key={i} className="space-y-1.5 p-2.5 rounded-md bg-background/60 border border-border/30">
-                    <div className="flex gap-2 items-start">
-                      <div className="flex-1 space-y-1">
+                    <div className="flex gap-1.5 items-start">
+                      <div className="flex-1 min-w-0 space-y-1">
                         <SearchableSelect
                           options={plainCategoryOptions}
                           value={split.categoryId}
@@ -260,17 +341,54 @@ export function LedgerTransactionDialog({
                           onCreateNew={handleCreateCategory}
                         />
                       </div>
-                      <div className="w-24 space-y-1">
+                      <div className="w-24 shrink-0 space-y-1">
                         <MathInput 
                           value={split.amount} 
                           onValueChange={(v: number) => updateSplit(i, 'amount', v)} 
                           className="h-8 text-xs"
                         />
                       </div>
-                      <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive" onClick={() => setForm(f => ({...f, splits: f.splits.filter((_, idx) => idx !== i)}))}>
-                        <Trash2 className="h-3.5 w-3.5" />
+                      <SplitTaxPopover
+                        amount={Number(split.amount) || 0}
+                        currency={selectedAccountCurrency}
+                        taxRates={taxRates}
+                        selectedTaxId={selectedTaxId}
+                        onSelectedTaxIdChange={setSelectedTaxId}
+                        appliedTax={appliedTax}
+                        onApplyTax={(tax, newAmount, taxAmount) => applySplitTax(i, tax, newAmount, taxAmount)}
+                        onRevertTax={() => revertSplitTax(i)}
+                      />
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="h-8 w-8 shrink-0 text-destructive"
+                        aria-label={`Remove split line ${i + 1}`}
+                        onClick={() => removeSplit(i)}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                       </Button>
                     </div>
+                    {appliedTax && (
+                      <div className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-primary/5 border border-primary/15 text-[11px]">
+                        <span className="text-muted-foreground truncate">
+                          <span className="font-medium text-foreground">{appliedTax.name}</span>{' '}
+                          <span className="font-mono">({formatTaxRate(appliedTax.rate)})</span>{' '}
+                          added{' '}
+                          <span className="font-mono text-foreground">
+                            {appliedTax.taxAmount >= 0 ? '+' : ''}
+                            {formatCurrency(appliedTax.taxAmount, selectedAccountCurrency)}
+                          </span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => revertSplitTax(i)}
+                          className="text-[11px] font-medium text-primary hover:underline shrink-0 cursor-pointer"
+                        >
+                          Undo
+                        </button>
+                      </div>
+                    )}
                     <div className="flex gap-2 items-center mt-1.5">
                       <span className="text-[10px] text-muted-foreground uppercase tracking-wider font-medium shrink-0 w-12">Account</span>
                       <Select value={split.accountId || '__parent__'} onValueChange={v => updateSplit(i, 'accountId', v === '__parent__' ? '' : v)}>
@@ -295,7 +413,8 @@ export function LedgerTransactionDialog({
                       />
                     </div>
                   </div>
-                ))}
+                  );
+                })}
                 <Button type="button" variant="outline" size="sm" onClick={addSplit} className="w-full text-xs h-8">
                   <Plus className="h-3 w-3 mr-1" /> Add Split Line
                 </Button>

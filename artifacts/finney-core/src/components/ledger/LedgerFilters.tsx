@@ -421,7 +421,7 @@ export function LedgerFilters({
                 <SelectItem value="imported">Imported (Pending Approval)</SelectItem>
                 <SelectItem value="cleared">Cleared</SelectItem>
                 <SelectItem value="reconciled">Reconciled</SelectItem>
-                <SelectItem value="pending">Pending</SelectItem>
+                <SelectItem value="pending">Not Cleared (Pending)</SelectItem>
               </SelectContent>
             </Select>
           </div>

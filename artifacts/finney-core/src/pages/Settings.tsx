@@ -16,6 +16,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { DEFAULT_MENU_CONFIG, type MenuItem, type MenuSection } from '../lib/defaultMenu';
 import { getMdiIconPath } from '@/lib/mdiIcons';
 import { RssFeedSettings } from '@/components/RssFeedSettings';
+import { TaxRatesSettings } from '@/components/TaxRatesSettings';
+import { getUserTaxRatesStorageKey, resolveTaxRates, type TaxRate } from '@/lib/taxRates';
 import { UserAdminSettings } from '@/components/UserAdminSettings';
 import { TransactionTypesSettings } from '@/components/TransactionTypesSettings';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -907,6 +909,7 @@ export default function SettingsPage() {
     setAppSettingsState(newSettings);
 
     if (user && user.role !== 'admin') {
+      let savedLocal = false;
       if ('defaultExpenseAccountId' in updates) {
         const val = updates.defaultExpenseAccountId;
         if (val === null) {
@@ -914,6 +917,16 @@ export default function SettingsPage() {
         } else {
           localStorage.setItem(`finney_${user.id}_default_expense_account_id`, val);
         }
+        savedLocal = true;
+      }
+      if ('taxRates' in updates) {
+        localStorage.setItem(
+          getUserTaxRatesStorageKey(user.id),
+          JSON.stringify(updates.taxRates)
+        );
+        savedLocal = true;
+      }
+      if (savedLocal) {
         toast({ title: 'Settings saved' });
       }
       return;
@@ -929,6 +942,9 @@ export default function SettingsPage() {
       localStorage.setItem('finney_app_settings', JSON.stringify(safeSavedSettings));
       if (user) {
         localStorage.removeItem(`finney_${user.id}_default_expense_account_id`);
+        if ('taxRates' in updates) {
+          localStorage.removeItem(getUserTaxRatesStorageKey(user.id));
+        }
       }
       queryClient.invalidateQueries({ queryKey: ['appSettings'] });
       toast({ title: 'Settings saved' });
@@ -936,6 +952,11 @@ export default function SettingsPage() {
       toast({ title: 'Error saving settings', description: e.message, variant: 'destructive' });
     }
   };
+
+  const configuredTaxRates = useMemo<TaxRate[]>(
+    () => resolveTaxRates(appSettingsState.taxRates, user?.id),
+    [appSettingsState.taxRates, user?.id]
+  );
   
   const { getSetting, getJsonSetting, setSetting, setJsonSetting, removeSetting } = useUserLocalStorage();
 
@@ -1549,6 +1570,11 @@ export default function SettingsPage() {
                       </div>
                     </CardContent>
                   </Card>
+
+                  <TaxRatesSettings
+                    taxRates={configuredTaxRates}
+                    onSave={(rates) => saveSettings({ taxRates: rates })}
+                  />
                 </div>
               </>
             ) : (
@@ -1734,6 +1760,11 @@ export default function SettingsPage() {
                 </div>
 
                 <div className="space-y-5">
+                  <TaxRatesSettings
+                    taxRates={configuredTaxRates}
+                    onSave={(rates) => saveSettings({ taxRates: rates })}
+                  />
+
                   <Card>
                     <CardHeader className="pb-2">
                       <CardTitle className="text-base">About Finney</CardTitle>
